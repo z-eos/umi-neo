@@ -481,29 +481,19 @@ sub search_projects  ($self) {
 
     ### MACHINES
     # Populates $entries->{$p}->{machines} with data from the LDAP 'machines' branch
-    # where a value of the attribute `host' of ou=hosts,cn=$p,ou=Project, contains
-    # a value of 'grayHostName' corresponding machine.
+    # where a value of the attribute `grayAssociatedProject' of ou=machines, contains
+    # a value of project name.
     # (Restricted to 'admin' and 'coadmin' roles).
     if ( $self->is_role('admin') or  $self->is_role('coadmin') ) {
       $entries->{$p}->{machines} = {};
 
-      $search_arg = { base => sprintf("ou=hosts,cn=%s,%s",$p,$self->{app}->{cfg}->{ldap}->{base}->{project}),
-		      filter => '(host=*)', attrs => ['host'], };
+      $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{machines},
+		      filter => sprintf("(grayAssociatedProject=*%s*)", $p),
+		      attrs => ['*'], };
+      # $self->h_log($search_arg);
       $search = $ldap->search( $search_arg );
       $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-
-      if ( $search->count > 0 ) {
-	foreach my $h (sort(@{$search->entry->get_value('host', asref => 1)})) {
-	  # $self->h_log($h);
-	  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{machines},
-			  filter => sprintf("(cn=*%s)", $h),
-			  attrs => ['*'], };
-	  # $self->h_log($search_arg);
-	  $search = $ldap->search( $search_arg );
-	  $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-	  %{$entries->{$p}->{machines}} = (%{$entries->{$p}->{machines}}, %{$search->as_struct});
-	}
-      }
+      %{$entries->{$p}->{machines}} = (%{$entries->{$p}->{machines}}, %{$search->as_struct});
     }
   }
 

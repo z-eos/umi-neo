@@ -139,7 +139,6 @@ sub delete ($self) {
 	    sprintf('<mark>%s</mark> successfully deleted from %s',
 		    $p->{delete_dn}, $mesg->{message}->{html});
 	}
-
       }
     }
   }
@@ -168,7 +167,6 @@ Rename the entry given by "DN" on the server.
 =cut
 
 sub moddn ($self) {
-
   my $par = $self->req->params->to_hash;
   # $self->h_log($par);
 
@@ -635,40 +633,42 @@ sub pwdgen ($self) {
   my $v = $self->validation;
 
   if ( ! exists $par->{pwd_vrf} ) {
-    $v->error( xk_num_words => ['can not be empty']) if ! exists $par->{xk_num_words} || ( exists $par->{xk_num_words} && length($par->{xk_num_words}) < 1 );
+    if ( $par->{pwd_alg} ne 'alg-userdefined' ) {
+      $v->error( xk_num_words => ['can not be empty']) if ! exists $par->{xk_num_words} || ( exists $par->{xk_num_words} && length($par->{xk_num_words}) < 1 );
 
-    $v->error( xk_separator_character_char => ['can not be empty'] )
-      if exists $par->{xk_separator_character} && $par->{xk_separator_character} eq 'sep-char'
-      && exists $par->{xk_separator_character_char} && $par->{xk_separator_character_char} eq '';
+      $v->error( xk_separator_character_char => ['can not be empty'] )
+	if exists $par->{xk_separator_character} && $par->{xk_separator_character} eq 'sep-char'
+	&& exists $par->{xk_separator_character_char} && $par->{xk_separator_character_char} eq '';
 
-    $v->error( xk_separator_alphabet => ['can not be empty'])
-      if exists $par->{xk_separator_character} && $par->{xk_separator_character} eq 'sep-random'
-      && exists $par->{xk_separator_alphabet} && length($par->{xk_separator_alphabet}) < 1;
+      $v->error( xk_separator_alphabet => ['can not be empty'])
+	if exists $par->{xk_separator_character} && $par->{xk_separator_character} eq 'sep-random'
+	&& exists $par->{xk_separator_alphabet} && length($par->{xk_separator_alphabet}) < 1;
 
-    $v->error( xk_padding_digits_before => ['can not be empty']) if exists $par->{xk_padding_digits_before} && length($par->{xk_padding_digits_before}) < 1;
-    $v->error( xk_padding_digits_after => ['can not be empty']) if exists $par->{xk_padding_digits_after} && length($par->{xk_padding_digits_after}) < 1;
+      $v->error( xk_padding_digits_before => ['can not be empty']) if exists $par->{xk_padding_digits_before} && length($par->{xk_padding_digits_before}) < 1;
+      $v->error( xk_padding_digits_after => ['can not be empty']) if exists $par->{xk_padding_digits_after} && length($par->{xk_padding_digits_after}) < 1;
 
-    $v->error( xk_padding_characters_before => ['can not be empty'])
-      if exists $par->{xk_padding_type} && $par->{xk_padding_type} eq 'pad-fixed'
-      && exists $par->{xk_padding_characters_before} && length($par->{xk_padding_characters_before}) < 1;
-    $v->error( xk_padding_characters_after => ['can not be empty'])
-      if exists $par->{xk_padding_type} && $par->{xk_padding_type} eq 'pad-fixed'
-      && exists $par->{xk_padding_characters_after} && length($par->{xk_padding_characters_after}) < 1;
+      $v->error( xk_padding_characters_before => ['can not be empty'])
+	if exists $par->{xk_padding_type} && $par->{xk_padding_type} eq 'pad-fixed'
+	&& exists $par->{xk_padding_characters_before} && length($par->{xk_padding_characters_before}) < 1;
+      $v->error( xk_padding_characters_after => ['can not be empty'])
+	if exists $par->{xk_padding_type} && $par->{xk_padding_type} eq 'pad-fixed'
+	&& exists $par->{xk_padding_characters_after} && length($par->{xk_padding_characters_after}) < 1;
 
-    $v->error( xk_padding_character_char => ['can not be empty'])
-      if exists $par->{xk_padding_character} && $par->{xk_padding_character} eq 'pch-character'
-      && exists $par->{xk_padding_character_char} && length($par->{xk_padding_character_char}) < 1;
-    $v->error( xk_padding_alphabet => ['can not be empty'])
-      if exists $par->{xk_padding_character} && $par->{xk_padding_character} eq 'pch-random'
-      && exists $par->{xk_padding_alphabet} && length($par->{xk_padding_alphabet}) < 1;
+      $v->error( xk_padding_character_char => ['can not be empty'])
+	if exists $par->{xk_padding_character} && $par->{xk_padding_character} eq 'pch-character'
+	&& exists $par->{xk_padding_character_char} && length($par->{xk_padding_character_char}) < 1;
+      $v->error( xk_padding_alphabet => ['can not be empty'])
+	if exists $par->{xk_padding_character} && $par->{xk_padding_character} eq 'pch-random'
+	&& exists $par->{xk_padding_alphabet} && length($par->{xk_padding_alphabet}) < 1;
 
-    $v->error( xk_pad_to_length => ['can not be empty'])
-      if exists $par->{xk_padding_type} && $par->{xk_padding_type} eq 'pad-adaptive'
-      && exists $par->{xk_pad_to_length} && length($par->{xk_pad_to_length}) < 1;
-
-    $v->error( pwd_userdefined => ['can not be empty'])
-      if $par->{pwd_alg} eq 'alg-userdefined'
-      && exists $par->{pwd_userdefined} && length($par->{pwd_userdefined}) < 1;
+      $v->error( xk_pad_to_length => ['can not be empty'])
+	if exists $par->{xk_padding_type} && $par->{xk_padding_type} eq 'pad-adaptive'
+	&& exists $par->{xk_pad_to_length} && length($par->{xk_pad_to_length}) < 1;
+    } else {
+      $v->error( pwd_userdefined => ['can not be empty'])
+	if $par->{pwd_alg} eq 'alg-userdefined'
+	&& exists $par->{pwd_userdefined} && length($par->{pwd_userdefined}) < 1;
+    }
   }
 
   my $pwdgen;
@@ -1964,6 +1964,37 @@ sub project_modify ($self) {
   $self->render(template => 'protected/project/new', debug => $debug); # , layout => undef);
 }
 
+=head2 resolve
+
+  GET /resolve?name=example.com&type=A
+
+Handles a DNS resource record lookup request and renders the results as
+newline-delimited plain text without a layout.
+
+B<Request Parameters:>
+
+=over 4
+
+=item * C<name> - The fully qualified domain name (FQDN) to query.
+
+=item * C<type> - The DNS record type to look up (e.g., C<A>, C<AAAA>, C<MX>, C<TXT>).
+
+=back
+
+B<Behavior:>
+
+Logs the incoming request parameters via the C<h_log> helper, then delegates
+the DNS lookup to C<h_dns_rr>. Extracted C<rdstring> values from any
+C<success> records are collected, followed by the C<errstr> value if an error
+other than C<NOERROR> occurred.
+
+B<Response:>
+
+Renders plain text (C<layout =E<gt> undef>) containing one record or error
+string per line, or an empty string if no results were returned.
+
+=cut
+
 sub resolve ($self) {
   my $p = $self->req->params->to_hash;
   $self->h_log($p);
@@ -1981,6 +2012,66 @@ sub resolve ($self) {
 		 layout => undef,
 		 text => join("\n", @r) // '' );
 }
+
+=head2 groups
+
+  POST /groups
+
+Displays and updates LDAP group memberships (C<memberUid>) for a target user
+DN, then renders the group management form.
+
+B<Request Parameters:>
+
+=over 4
+
+=item * C<dn_to_group> - Required. The LDAP Distinguished Name (DN) of the user
+whose group memberships are being managed. If omitted, renders
+C<protected/home>.
+
+=item * C<group> - Optional. A single group C<cn> or an array of group C<cn>
+values representing the desired group memberships.
+
+=back
+
+B<Behavior:>
+
+=over 4
+
+=item 1.
+
+Logs incoming parameters and normalizes C<group> into an array reference if
+present.
+
+=item 2.
+
+Connects to LDAP via C<Umi::Ldap> using the current session credentials
+(C<uid> and C<pwd>).
+
+=item 3.
+
+Queries the user's current group memberships and fetches all available groups
+under the configured LDAP group base, sorted by C<cn>.
+
+=item 4.
+
+Computes the difference between current and submitted memberships via
+C<h_array_diff>, then executes LDAP C<modify> operations to add or remove
+the user's RDN value from each affected group's C<memberUid> attribute.
+
+=item 5.
+
+Re-queries the user's updated memberships and builds the C<select_options>
+list (marking active memberships as C<selected>).
+
+=back
+
+B<Stash & Response:>
+
+Stashes C<dn_to_group>, C<select_options>, and C<debug> (a hash reference of
+LDAP modification messages grouped by status), then renders
+C<protected/profile/groups>.
+
+=cut
 
 sub groups ($self) {
   my $p = $self->req->params->to_hash;
@@ -2963,6 +3054,7 @@ sub docker_registry_group ($self) {
 ###  $self->render(template => 'protected/docker/registry/docker_registry_group_new'); #, layout => undef);
 ###}
 ###
+
 =head1 docker_registry_namespace
 
 create/modify docker repository namespace infrastructure
@@ -3202,7 +3294,7 @@ sub docker_registry_namespace ($self) {
       push @{$debug{$msg->{status}}}, $msg->{message};
     }
 
-} else {
+  } else {
     ####################################################
     # MODIFICATION MODE (LDAP Updates)                  #
     ####################################################
