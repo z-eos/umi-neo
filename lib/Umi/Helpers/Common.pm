@@ -8,8 +8,8 @@ use Mojo::Util qw( b64_encode b64_decode encode decode url_escape xml_escape );
 use Umi::Constants qw(RE TRANSLIT);
 
 use Crypt::HSXKPasswd;
-use Crypt::X509;
-use Crypt::X509::CRL;
+use Crypt::X509 ();
+use Crypt::X509::CRL ();
 use File::Temp qw/ tempfile tempdir :POSIX /;
 use File::Which qw(which);
 use GD::Barcode::QRcode;
