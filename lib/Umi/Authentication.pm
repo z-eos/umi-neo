@@ -3,6 +3,7 @@
 package Umi::Authentication;
 
 use Mojo::Base qw( -base -signatures );
+use Scalar::Util qw( blessed );
 
 sub new {
     my ($class, $app) = @_;
@@ -16,20 +17,24 @@ sub load_user ($self, $uid) {
     return $uid
 }
 
+=head1 METHODS
+
+=head2 validate_user
+
+  $uid = $auth->validate_user($username, $password, { ldap => $ldap });
+
+Return I<$username> if I<$ldap> is a bound L<Umi::Ldap> object,
+otherwise C<undef>. The bind itself is done by L<Umi::Ldap/new>, which
+returns C<undef> on failure.
+
+=cut
+
 sub validate_user ($self, $username, $password, $extra) {
-  # $self->{app}->h_log("Authentication.pm: validate_user() HAS BEEN CALLED");
-  # $self->{app}->h_log($extra->{ldap});
-  if ( defined $extra->{ldap} ) {
-    if ( $extra->{ldap}->isa('Net::LDAP') ) {
-      return $username;
-    } else {
-      # $self->{app}->h_log($extra->{ldap});
-      # $self->{app}->h_log( $self->{app}->h_ldap_err($extra->{ldap}, {}) );
-    }
-  } else {
-      my $msg = 'ERROR: not defined $extra->{ldap}';
-      $self->{app}->h_log($msg);
-  }
+  return $username
+    if blessed($extra->{ldap}) && $extra->{ldap}->isa('Umi::Ldap');
+
+  $self->{app}->h_log('Authentication.pm: validate_user(): no bound LDAP connection');
+  return undef;
 }
 
 1;

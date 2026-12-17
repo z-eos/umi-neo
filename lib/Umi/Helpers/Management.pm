@@ -38,8 +38,8 @@ Returns a simple health status hash with HTTP status:
 
 		  my $ldap = Umi::Ldap->new( $self->{app}, $cf->{binddn}, $cf->{bindpw}, 1 );
 
-		  return { status => 500, message => $ldap }
-		    unless ( ref($ldap->ldap) eq 'Net::LDAP' );
+		  return { status => 500, message => 'FATAL: LDAP connect or bind failed' }
+		    unless defined $ldap;
 
 		  my $mesg = $ldap->compare( $cf->{healthcheck_dn},
 					     $cf->{healthcheck_attr},

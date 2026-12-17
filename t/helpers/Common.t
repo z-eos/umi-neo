@@ -4,9 +4,11 @@
 use Mojo::Base -strict;
 
 use Test::More;
-use Test::Mojo;
+use File::Which ();
+use lib q(t/lib);
+use Test::Umi;
 
-my $t = Test::Mojo->new('Umi');
+my $t = Test::Umi->new;
 
 my $h = $t->app->h_compact({ empty => '', nonempty => '123'});
 is exists $h->{empty} ? 1 : 0,                      0, '[h_compact]: empty element removed from hash';
@@ -19,11 +21,13 @@ is $t->app->h_is_ip_pair('1.2222.3.4 555.6.777.8'), 0, '[h_is_ip_pair]: string i
 is $t->app->h_is_ip('1.2.3.4'),                     1, '[h_is_ip]: string is     an IP address';
 is $t->app->h_is_ip('1.2222.3.4'),                  0, '[h_is_ip]: string is not an IP address';
 
-is $t->app->h_macnorm({ mac => '01:23:45:67:89:AB' }), '0123456789ab', '[h_macnorm]: colon-delimited normalized';
-is $t->app->h_macnorm({ mac => '01-23-45-67-89-ab' }), '0123456789ab', '[h_macnorm]: dash-delimited normalized';
-is $t->app->h_macnorm({ mac => '0123.4567.89AB' }),    '0123456789ab', '[h_macnorm]: Cisco-dotted normalized';
-is $t->app->h_macnorm({ mac => 'not-a-mac' }),         0,              '[h_macnorm]: invalid format';
-is $t->app->h_macnorm({ mac => '01:23:45:67:89' }),    0,              '[h_macnorm]: too few octets';
+is $t->app->h_macnorm({ mac => '01:23:45:67:89:AB' })->{mac}, '0123456789ab', '[h_macnorm]: colon-delimited normalized';
+is $t->app->h_macnorm({ mac => '01-23-45-67-89-ab' })->{mac}, '0123456789ab', '[h_macnorm]: dash-delimited normalized';
+is $t->app->h_macnorm({ mac => '0123.4567.89AB' })->{mac},    '0123456789ab', '[h_macnorm]: Cisco-dotted normalized';
+is $t->app->h_macnorm({ mac => '01:23:45:67:89:ab', dlm => '-' })->{mac}, '01-23-45-67-89-ab', '[h_macnorm]: re-delimited';
+is $t->app->h_macnorm({ mac => 'not-a-mac' })->{mac},         undef,          '[h_macnorm]: invalid format';
+ok $t->app->h_macnorm({ mac => 'not-a-mac' })->{error},                       '[h_macnorm]: invalid format: error set';
+is $t->app->h_macnorm({ mac => '01:23:45:67:89' })->{mac},    undef,          '[h_macnorm]: too few octets';
 
 
 my $r1 = $t->app->h_qrcode({ toqr => 'HelloWorld' });
@@ -36,8 +40,12 @@ is substr($r2->{qr}, 0, 5),                            'iVBOR',        '[h_qrcod
 is $t->app->h_get_rdn('uid=abc,ou=Defg,dc=ij'), 'uid', '[h_get_rdn]: RDN for uid=abc,ou=Defg,dc=ij is uid';
 is $t->app->h_get_rdn_val('uid=abc,ou=Defg,dc=ij'), 'abc', '[h_get_rdn_val]: value of RDN for uid=abc,ou=Defg,dc=ij is abc';
 
-my $k = $t->app->h_keygen_ssh;
-like $k->{public}, qr/^ssh-ed25519 /, '[h_keygen_ssh]: ' . $k->{public};
+my $k;
+SKIP: {
+  skip 'ssh-keygen not found', 1 unless File::Which::which('ssh-keygen');
+  $k = $t->app->h_keygen_ssh;
+  like $k->{public}, qr/^ssh-ed25519 /, '[h_keygen_ssh]: ' . $k->{public};
+}
 
 $k = $t->app->h_keygen_gpg;
 like $k->{public}, qr/^-----BEGIN PGP PUBLIC KEY BLOCK-----/, '[h_keygen_gpg]: ' . $k->{public};

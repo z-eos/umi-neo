@@ -17,13 +17,12 @@ sub do_login ($self) {
     # $self->h_log(sprintf("DEBUG: uid<%s> pwd<%s>", $username, $password));
 
     ## NB
-    # the very authentication is a result of bind with credentials provided
-    # the bind is done here, though the check is being done in
-    # Umi::Authentication::validate_user() which is called by
+    # authentication is the bind with the credentials provided; it is
+    # done here by Umi::Ldap->new (undef on failure) and checked in
+    # Umi::Authentication::validate_user(), which is called by
     # Mojolicious::Plugin::Authentication::authenticate()
     my $ldap = Umi::Ldap->new( $self->{app}, $username, $password );
-    # $self->h_log($ldap->{ldap});
-    if ($self->authenticate($username, $password, {ldap => $ldap->ldap})) {
+    if ($self->authenticate($username, $password, {ldap => $ldap})) {
       my ($search_arg, $search, $user_obj, $role, %privileges);
 
       ### user's role
@@ -32,8 +31,10 @@ sub do_login ($self) {
 		      scope => 'one',
 		      attrs => [qw(uid givenName sn cn gecos mail title description)] };
       $search = $ldap->search($search_arg);
-      if ( $search->code ) {
-	$self->{app}->h_log( $self->{app}->h_ldap_err($search, $search_arg) );
+      if ( $search->code || ! $search->count ) {
+	$self->{app}->h_log( $search->code
+			     ? $self->{app}->h_ldap_err($search, $search_arg)
+			     : "Public.pm: do_login(): bound as $username, but own entry not found or not readable under $search_arg->{base}" );
 	$self->session( debug => { error => ['Authentication failed'] } );
 	return $self->redirect_to('public_root');
       }

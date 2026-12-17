@@ -1,0 +1,973 @@
+---
+plugin:
+  CHI:
+    fs:
+      driver: Memory
+      global: 1
+      expires_in: '7 days'
+  StaticCache:
+    even_in_dev: 0
+
+secrets:
+  - test-secret
+session:
+  expiration: 86400
+jwt:
+  secret: test-jwt-secret
+debug:
+  log_level: fatal
+  level: 0
+remap_env: 1
+
+ldap:
+  conn:
+    host: ldap.test
+    options:
+      timeout: 120
+      async: 1
+      onerror: warn
+      debug: 0
+    management:
+      # ro credentials
+      binddn: cn=umi-ro,ou=bind,ou=system,dc=example,dc=org
+      bindpw: test-bind-pw
+      healthcheck_dn: dc=example,dc=org
+      healthcheck_attr: o
+      healthcheck_value: 'Example Org'
+      cidr_allowed:
+        - 127.0.0.1
+        - 192.0.2.0/24
+  defaults:
+    ldif:
+      # options are all options "new" in Net::LDAP::LDIF allows
+      onerror: warn
+      sort: 1
+      version: 1
+      wrap: 30
+
+    # this `attrs` item stays for attributes array for search request
+    # to retrieve the default and additional attributes, use `'*', attr1, ...`.
+    # to retrieve no attributes (only DNs of matching entries), use `'1.1'`
+    attrs:
+      - "*"
+      - createTimestamp
+      - creatorsName
+      - entryCSN
+      - entryDN
+      - entryExpireTimestamp
+      - entryTtl
+      - entryUUID
+      - modifiersName
+      - modifyTimestamp
+    deref: 'never'
+    filter: '(objectClass=*)'
+
+    group:
+      blocked:
+        gidnumber: 10198
+        cn: disabled
+        col: danger
+        ico: fa-user-xmark
+      occasional:
+        gidnumber: 10040
+        cn: guest
+        col: warning
+        ico: fa-user-clock
+      onboardee:
+        gidnumber: 10001
+        cn: nxconboarding
+        col: info
+        ico: fa-person-circle-question
+
+    scope: 'sub'
+    sizelimit: 0
+    timelimit: 0
+    typesonly: 0
+
+    rdn: uid
+    attr:
+      associatedDomain:
+        - .example.org
+      jpegPhoto:
+        stub: 'user-6-128x128.jpg'
+        max_size: 51200
+        max_side: 300
+        quality: 87
+      gidNumber:
+        acc_root: 10000
+        onboarding: 10001
+      homeDirectory:
+        val: /home/
+      loginShell:
+        val: /bin/sh
+  accesslog: 'cn=accesslog'
+  base:
+    dc: 'dc=example,dc=org'
+    acc_root: 'ou=People,dc=example,dc=org'
+    acc_svc_branch: 'ou=People,dc=example,dc=org'
+    acc_svc_common: 'ou=People,dc=example,dc=org'
+    alias: 'ou=alias,dc=example,dc=org'
+    dhcp: 'ou=DHCP,dc=example,dc=org'
+    docker_registry_group: 'ou=Group,ou=DockerRegistry,dc=example,dc=org'
+    docker_registry_namespace: 'ou=Namespace,ou=DockerRegistry,dc=example,dc=org'
+    gitacl: 'ou=GitACL,dc=example,dc=org'
+    group: 'ou=group,dc=example,dc=org'
+    inventory: 'ou=hw,ou=Inventory,dc=example,dc=org'
+    machines: 'ou=machines,dc=example,dc=org'
+    mta: 'ou=Sendmail,dc=example,dc=org'
+    netgroup: 'ou=Netgroups,dc=example,dc=org'
+    org: 'ou=Organizations,dc=example,dc=org'
+    ovpn: 'ou=OpenVPN,dc=example,dc=org'
+    people: 'ou=People,dc=example,dc=org'
+    pgp: 'ou=Keys,ou=PGP,dc=example,dc=org'
+    project: 'ou=Project,dc=example,dc=org'
+    project_groups: 'ou=group,ou=Project,dc=example,dc=org'
+    rad_groups: 'ou=groups,ou=RADIUS,dc=example,dc=org'
+    rad_profiles: 'ou=profiles,ou=RADIUS,dc=example,dc=org'
+    sargon: 'ou=sargon,dc=example,dc=org'
+    sudo: 'ou=SUDOers,dc=example,dc=org'
+    system_bind: 'ou=bind,ou=system,dc=example,dc=org'
+    system_group: 'ou=group,ou=system,dc=example,dc=org'
+    system_role: 'ou=roles,ou=group,ou=system,dc=example,dc=org'
+    system_priv: 'ou=privileges,ou=group,ou=system,dc=example,dc=org'
+  objectClass:
+    acc_root:
+      - grayAccount
+      - inetLocalMailRecipient
+      - inetOrgPerson
+      - organizationalPerson
+      - person
+      - posixAccount
+      - umiUser
+    acc_svc_branch:
+      - account
+      - authorizedServiceObject
+      - domainRelatedObject
+    acc_svc_common:
+      - authorizedServiceObject
+      - domainRelatedObject
+      - inetOrgPerson
+      - posixAccount
+      - shadowAccount
+    docker_registry_group:
+      - ostiariusGroup
+    docker_registry_namespace:
+      - ostiariusNamespace
+    gitacl:
+      - gitACL
+    group:
+      - posixGroup
+    dhcp:
+      - dhcpHost
+      - uidObject
+    machines:
+      - domainRelatedObject
+      - grayMachine
+      - uidObject
+    matrix:
+      - simpleSecurityObject
+      - uidObject
+    netgroup:
+      - nisNetgroup
+    org:
+      - domainRelatedObject
+      - organizationalUnit
+    project:
+      - domainRelatedObject
+      - organizationalRole
+    project_groups:
+      - posixGroup
+    sargon:
+      - sargonACL
+    sudo:
+      - sudoRole
+  err:
+    0: '<div class="alert alert-success" role="alert"><i class="fas fa-info-circle fa-lg"></i>&nbsp;<b>Your request returned no result. Try to change query parameter/s.</b></div>'
+    50: 'Do not panic! This situation needs your security officer and system administrator attention, please contact them to solve the issue.'
+
+  authorizedService:
+    # add/modify forms for services are expecting these settings
+    ## service-name:
+    ##   auth:            --- whether a password necessary
+    ##   delim_mandatory: --- wheather login delimeter used like
+    ##                        for logins with domain part
+    ##   descr:           --- description
+    ##   disabled:        --- enabled or disabled
+    ##   login_delim:     --- the very delimiter like '@'
+    ##   homeDirectory_prefix:
+    ##   gidNumber:
+    ##   icon:            --- fontawesome class 'fa-solid fa-...'
+    ##   data_fields:     --- html form fields mandatory for the service,
+    ##                        like 'login,login_complex,password1,password2'
+    ##                        if original LDAP attribute is binary like `XXXX;binary`
+    ##                        then `;` must be changed to `_`
+    ##   data_relation:   --- which field data_fields are bound to, like 'passw'
+    ##   attr             --- mandatory attributes of objectClasses and
+    ##                        sup classes of theirs
+    ##     attr:          --- attributes and values which can contain
+    ##                        placeholders like `%attributeName%`
+
+    mail:
+      auth: 1
+      data_fields:
+        - associatedDomain
+        # we use logins with domain part, email address itself is the login
+        - login
+        - userPassword
+        - description
+      data_relation: "passw"
+      delim_mandatory: 1
+      descr: "Email Account"
+      disabled: 0
+      login_delim: "@"
+      icon: "fa-solid fa-envelope"
+      # WARNING: here must be present all of attributes used by email software stack
+      # absent attributes here must be mentioned in ldap {} section of mailutils.conf
+      attr:
+        cn:  "%login%"
+        homeDirectory: "/mail/fast/imap/%associatedDomain%/%login%"
+        gecos: "%givenName% %sn%"
+        gidNumber: 26
+        givenName: "%givenName%"
+        'mu-mailBox': "maildir:/var/mail/%associatedDomain%/%login%"
+        loginShell: "/usr/sbin/nologin"
+        objectClass:
+          - authorizedServiceObject
+          - domainRelatedObject
+          - inetOrgPerson
+          - mailutilsAccount
+          - posixAccount
+          - shadowAccount
+        sn: "%sn%"
+        uid: "%login%"
+    xmpp:
+      auth: 1
+      delim_mandatory: 1
+      descr: "XMPP Account"
+      disabled: 0
+      login_delim: "@"
+      jpegPhoto_noavatar: "/assets/images/avatar-xmpp.png"
+      icon: "fa-solid fa-lightbulb"
+      data_fields:
+        - associatedDomain
+        - login
+        - userPassword
+        - description
+      data_relation: "passw"
+      attr:
+        cn:  "%login%"
+        homeDirectory: "/home/nonexistent"
+        gidNumber: 10106
+        objectClass:
+          - authorizedServiceObject
+          - domainRelatedObject
+          - inetOrgPerson
+          - posixAccount
+          - shadowAccount
+        givenName: "%givenName%"
+        sn: "%sn%"
+        uid: "%login%"
+    matrix:
+      auth: 1
+      descr: "Matrix Account"
+      disabled: 1
+      icon: "fa-solid fa-globe-europe"
+      data_fields:
+        - associatedDomain
+        - login
+        - userPassword
+        - description
+      data_relation: "passw"
+      attr:
+        gidNumber: 10113
+        objectClass:
+          - authorizedServiceObject
+          - domainRelatedObject
+          - inetOrgPerson
+          - posixAccount
+          - shadowAccount
+    dot1x-eap-md5:
+      auth: 1
+      descr: "802.1x EAP-MD5 (MAC)"
+      disabled: 0
+      icon: "fa-solid fa-shield-alt"
+      data_fields:
+        - associatedDomain
+        - login
+        - radiusGroupName
+        - radiusProfileDn
+        - description
+      data_relation: "dot1x"
+      attr:
+        cn: "%uid%"
+        objectClass:
+          - account
+          - authorizedServiceObject
+          - domainRelatedObject
+          - radiusprofile
+          - simpleSecurityObject
+        userPassword: "%uid%"
+    dot1x-eap-tls:
+      auth: 1
+      descr: "802.1x EAP-TLS"
+      disabled: 0
+      icon: "fa-solid fa-shield-alt"
+      data_fields:
+        - associatedDomain
+        - login
+        - userPassword
+        - radiusGroupName
+        - radiusProfileDn
+        - userCertificate_binary
+        - description
+      data_relation: "dot1x-eap-tls"
+      attr:
+        cn: "%cn%"
+        umiUserCertificateSn: "%umiUserCertificateSn%"
+        umiUserCertificateNotBefore: "%umiUserCertificateNotBefore%"
+        umiUserCertificateNotAfter: "%umiUserCertificateNotAfter%"
+        umiUserCertificateSubject: "%umiUserCertificateSubject%"
+        umiUserCertificateIssuer: "%umiUserCertificateIssuer%"
+        'userCertificate;binary': "%userCertificate;binary%"
+        userPassword: "%cn%"
+        uid: "%cn%"
+        objectClass:
+          - account
+          - authorizedServiceObject
+          - domainRelatedObject
+          - strongAuthenticationUser
+          - radiusprofile
+          - simpleSecurityObject
+          - umiUserCertificate
+      rdn: uid
+    ovpn:
+      auth: 0
+      data_fields:
+        - associatedDomain
+        - umiOvpnAddStatus
+        - umiOvpnCfgIfconfigPush
+        - umiOvpnCfgIroute
+        - umiOvpnCfgPush
+        - umiOvpnAddDevType
+        - umiOvpnAddDevOS
+        - umiOvpnCfgConfig
+        - umiOvpnAddDevMake
+        - umiOvpnAddDevModel
+        - umiOvpnAddDevOSVer
+        - userCertificate_binary
+        - description
+      descr: "OpenVPN client"
+      disabled: 0
+      icon: "fa-solid fa-certificate"
+      attr:
+        cn: "%cn%"
+        umiUserCertificateSn: "%umiUserCertificateSn%"
+        umiUserCertificateNotBefore: "%umiUserCertificateNotBefore%"
+        umiUserCertificateNotAfter: "%umiUserCertificateNotAfter%"
+        umiUserCertificateSubject: "%umiUserCertificateSubject%"
+        umiUserCertificateIssuer: "%umiUserCertificateIssuer%"
+        'userCertificate;binary': "%userCertificate;binary%"
+        objectClass:
+          - authorizedServiceObject
+          - domainRelatedObject
+          - organizationalRole
+          - strongAuthenticationUser
+          - umiOvpnCfg
+          - umiUserCertificate
+      rdn: cn
+    gitlab:
+      auth: 1
+      descr: "GitLab Account"
+      disabled: 0
+      icon: "fa-brands fa-gitlab"
+      login_delim: "@"
+      data_fields:
+        - associatedDomain
+        - login
+        - userPassword
+        - description
+      data_relation: "passw"
+      attr:
+        cn: "%cn%"
+        mailLocalAddress: "%mailLocalAddress%"
+        objectClass:
+          - applicationProcess
+          - authorizedServiceObject
+          - domainRelatedObject
+          - inetLocalMailRecipient
+          - simpleSecurityObject
+          - uidObject
+        sn: "%sn%"
+    otrs:
+      auth: 1
+      descr: "OTRS"
+      disabled: 1
+      icon: "fa-solid fa-ticket-alt"
+      data_fields:
+        - associatedDomain
+        - login
+        - userPassword
+        - description
+    web:
+      auth: 1
+      descr: "Web Account"
+      disabled: 0
+      icon: "fa-solid fa-globe-europe"
+      login_delim: "@"
+      data_fields:
+        - associatedDomain
+        - login
+        - userPassword
+        - description
+      data_relation: "passw"
+      attr:
+        cn: "%gecos%"
+        objectClass:
+          - authorizedServiceObject
+          - domainRelatedObject
+          - inetOrgPerson
+        sn: "%sn%"
+    sms:
+      auth: 1
+      descr: "SMSter"
+      disabled: 1
+      data_fields:
+        - login
+        - userPassword
+        - description
+    comm-acc:
+      auth: 1
+      descr: "CISCO Commutator Account"
+      disabled: 0
+      icon: "fa-solid fa-terminal"
+      data_fields:
+        - associatedDomain
+        - login
+        - userPassword
+        - description
+      data_relation: "passw"
+    ssh-acc:
+      auth: 1
+      data_fields:
+        - associatedDomain
+        - login
+        - userPassword
+        - sshKeyText
+        - sshKeyFile
+        - homeDirectory
+        - loginShell
+        - description
+      data_relation: "sshacc"
+      descr: "SSH Account"
+      disabled: 0
+      last_num_filter: "(&(uid=*)(authorizedService=ssh-acc@*))"
+      login_delim: "_"
+      uidNumberShift: 10000
+      icon: "fa-solid fa-terminal"
+      attr:
+        cn: "%uid%"
+        gidNumber: 11102
+        givenName: "%givenName%"
+        homeDirectory: "/usr/local/home/%uid%"
+        loginShell: "/bin/sh"
+        objectClass:
+          - authorizedServiceObject
+          - domainRelatedObject
+          - inetOrgPerson
+          - ldapPublicKey
+          - posixAccount
+          - shadowAccount
+        sn: "%sn%"
+        sshPublicKey: "%sshPublicKey%"
+    gpg:
+      auth: 0
+      descr: "GPG key"
+      disabled: 1
+      icon: "fa-solid fa-key"
+
+tool:
+  dns:
+    # Default resolver settings (can be overridden per query)
+    resolver:
+      debug: 0
+      force_v4: 1
+      ns_custom: 1
+      persistent_tcp: 1
+      persistent_udp: 1
+      recurse: 1
+      retry: 1
+      tcp_timeout: 1
+      udp_timeout: 1
+
+    # Default nameservers for general queries
+    default_nameservers:
+      - 192.0.2.53
+      - 8.8.8.8
+      - 1.1.1.1
+
+    # Zone-specific configuration
+    zones:
+      # Zone hosted on first set of nameservers
+      example.org:
+        nameservers:
+          - ns1.example.org
+        description: "Main zone"
+      aws.example.org:
+        nameservers:
+          - ns1.example.org
+        description: "Main AWS zone"
+
+    chart:
+      type: pie
+      top_number: 15
+
+  pwdgen:
+    # used in:
+    #   lib/Umi/Helpers/Common.pm helper pwdgen
+    #   templates/protected/tool/pwdgen.html.ep
+    pnum: 1
+    sha: # look Digest::SHA
+      alg: 1
+      salt: test-salt
+
+    xk:
+      # POD Crypt::HSXKPasswd -> MODULE CONFIGURATION
+      cfg:
+        DEBUG: 0
+        LOG_ERRORS: 1
+        ENTROPY_WARNINGS: 'NONE'
+        password_entropy_blind_min: 150
+        password_entropy_blind_max: 250
+        password_entropy_seen: 52
+
+      # Configuration defaults for Crypt::HSXKPasswd
+      preset:
+        XKCD: 'quiet-children-OCTOBER-today-HOPE'
+        APPLEID: '-25,favor,MANY,BEAR,53-'
+        NTLM: '0=mAYAN=sCART@'
+        SECURITYQ: 'Wales outside full month minutes gentle?'
+        WEB16: 'tube+NICE+iron+02'
+        WEB32: '+93-took-CASE-money-AHEAD-31+'
+        WIFI: '2736_ITSELF_PARTIAL_QUICKLY_SCOTLAND_wild_people_7441!!!!!!!!!!'
+      case_transforms:
+        NONE: 'as is, no case transformation'
+        ALTERNATE: 'alternating WORD case'
+        CAPITALISE: 'Capitalise First Letter'
+        INVERT: 'cAPITALISE eVERY lETTER eXCEPT tHe fIRST'
+        LOWER: 'lower case'
+        UPPER: 'UPPER CASE'
+        RANDOM: 'EVERY word randomly CAPITALISED or NOT'
+
+      preset_default: 'XKCD'
+
+      allow_accents: 0
+      word_length_min: 4
+      word_length_max: 13
+      # num_words: 5
+      case_transform: RANDOM
+      padding_characters_before: 0
+      padding_characters_after: 0
+      padding_digits_before: 0
+      padding_digits_after: 0
+      padding_type: NONE
+      separator_character: '-'
+
+      num_words:
+        val: 5
+        min: 2
+        max: 15
+
+      d_padd:
+        min: 0
+        max: 5
+      s_padd:
+        min: 0
+        max: 5
+        type:
+          - NONE
+          - FIXED
+          - ADAPTIVE
+        type_default: NONE
+
+      symbol_alphabet:
+        - '!'
+        - '@'
+        - '$'
+        - '%'
+        - '^'
+        - '&'
+        - '*'
+        - '-'
+        - '_'
+        - '+'
+        - '='
+        - ':'
+        - '|'
+        - '~'
+        - '?'
+        - '/'
+        - '.'
+        - ';'
+
+  ssh:
+    type: qr/ssh-rsa|ssh-dss|ssh-ed25519|ecdsa-\S+/
+    id: "[a-zA-Z_][a-zA-Z0-9_-]+"
+    base64: "[A-Za-z0-9+/]"
+    comment: "by umi for"
+  gpg:
+    expire: '2y'
+    comment: 'by umi'
+    type:
+      1: 'RSA'
+      22: 'ed25519'
+
+  translit:
+    default: 'GOST 7.79 UKR'
+    tables:
+      - 'ISO 9'
+      - 'DIN 1460 RUS'
+      - 'DIN 1460 UKR'
+      - 'GOST 7.79 RUS'
+      - 'GOST 7.79 UKR'
+
+ui:
+  cdn: 1
+  icon:
+    stub: 'fa-solid fa-shapes'
+    attr:
+      userPassword: 'fa-solid fa-fingerprint'
+    brands:
+      atlas: 'fa-brands fa-confluence'
+      github: 'fa-brands fa-github'
+      gitlab: 'fa-brands fa-gitlab'
+      google: 'fa-brands fa-google'
+      jenkins: 'fa-brands fa-jenkins'
+      portus: 'fa-brands fa-docker'
+      testrail: 'fa-solid fa-stethoscope'
+
+  page:
+    header:
+      css: "py-4"
+
+    debug:
+      status:
+        ok: success
+        warn: warning
+        error: danger
+        debug: info
+      ico:
+        ok: circle-check
+        warn: triangle-exclamation
+        error: circle-exclamation
+        debug: circle-info
+
+    search:
+      # object attributes render in templates/protected/search/common
+      attr:
+        # attr-value-assignee of bootstrap class text-break (value of those
+        # attributes represented with <pre>)
+        break:
+          # - certificateRevocationList;binary
+          - description
+          - mu-sieveOnReceive
+          - pgpKey
+          - umiUserBackup
+        # attr-value-assignee of bootstrap class text-wrap (to prevent line wrap)
+        wrap:
+          - grayPublicKey
+          - reqMod
+          - sshPublicKey
+
+    # substitutions for improving clarity of the attribute value
+    # format: attributeName => { attrValueOriginal => attrValueToSubstituteWith }
+    subst:
+      umiOvpnAddStatus:
+        # dis/enabled values deprecated
+        0: 'disabled'
+        1: 'enabled'
+        disabled: 'disabled'
+        enabled: 'enabled'
+
+  onboarding:
+    services:
+      gitlab:
+        svc: gitlab
+        fqdn:
+          - gitlab.example.org
+        icon: "fa-brands fa-gitlab"
+      docker:
+        svc: web
+        fqdn:
+          - tools.example.org
+        icon: "fa-brands fa-docker"
+      jenkins:
+        svc: web
+        fqdn:
+          - jenkins.example.org
+        icon: "fa-brands fa-jenkins"
+      ssh-acc:
+        svc: "ssh-acc"
+        fqdn:
+          - .example.org
+        icon: "fa-solid fa-terminal"
+    keys:
+      - gpg
+      - ssh
+
+  # sidebar elements state
+  sidebar:
+    new:
+      dhcp: 1
+      docker-registry: 1
+      group: 1
+      netgroup: 1
+      org: 1
+      project: 1
+      sargon: 1
+      sudo: 1
+    audit:
+      projects: 1
+      server-driven-rows: 1
+      user-driven-rows: 1
+      users-by-server: 1
+    tools:
+      onboarding: 1
+
+  # menu of operations available for the selected object
+  #   act: form action or keyword 'modal' for calling modals
+  #   affinity: which type of object item applicable to (root, branch, leaf)
+  #             empty - applicable to all
+  #   class: item CSS classes
+  #   col: color of item icon
+  #   ico: item icon (Font Awesome classes)
+  menu:
+    block:
+      act: modal
+      affinity: []
+      class: ''
+      col: text-danger
+      ico: fa-user-slash
+    clone:
+      act: /tool/clone
+      affinity: []
+      class: ''
+      col: umi-text-orange
+      ico: fa-clone
+    delete:
+      act: modal
+      affinity: []
+      class: ''
+      col: text-danger
+      ico: fa-skull
+    dhcp:
+      act: /tool/dhcp
+      affinity:
+        - root
+      class: disabled
+      col: text-info
+      ico: fa-ethernet
+    fire:
+      act: modal
+      affinity:
+        - root
+      class: ''
+      col: text-danger
+      ico: fa-fire
+    group:
+      act: /profile/groups
+      affinity:
+        - root
+      class: ''
+      col: text-warning
+      ico: fa-users-gear
+    history:
+      act: /search/common
+      affinity: []
+      class: ''
+      col: text-info
+      ico: fa-history
+    image:
+      act: /profile
+      affinity:
+        - root
+      class: ''
+      col: text-warning
+      ico: fa-image
+    ldif:
+      act: modal
+      affinity: []
+      class: ''
+      col: text-info
+      ico: fa-code
+    moddn:
+      act: modal
+      affinity:
+        - branch
+        - leaf
+      class: ''
+      col: text-danger
+      ico: fa-recycle
+    modify:
+      act: /tool/modify
+      affinity: []
+      class: ''
+      col: text-warning
+      ico: fa-screwdriver-wrench
+    modify_docker_registry_group:
+      act: /docker/registry/group/new
+      affinity:
+        - leaf
+      class: ''
+      col: umi-text-orange
+      ico: fa-wand-magic-sparkles
+      re: ou=Group,ou=DockerRegistry
+    modify_docker_registry_namespace:
+      act: /docker/registry/namespace
+      affinity:
+        - leaf
+      class: ''
+      col: umi-text-orange
+      ico: fa-wand-magic-sparkles
+      re: ou=Namespace,ou=DockerRegistry
+    modify_netgr:
+      act: /netgroup/new
+      affinity:
+        - leaf
+      class: ''
+      col: umi-text-orange
+      ico: fa-wand-magic-sparkles
+      re: ou=Netgroups
+    new_svc:
+      act: /profile/newsvc
+      affinity:
+        - root
+      class: ''
+      col: text-success
+      ico: fa-file-circle-plus
+    password:
+      act: /tool/pwdgen
+      affinity:
+        - root
+        - leaf
+      class: ''
+      col: text-danger
+      ico: fa-fingerprint
+    profile:
+      act: ''
+      affinity: []
+      class: ''
+      col: text-success
+      ico: fa-stethoscope
+    undo:
+      act: /tool/undo
+      affinity: []
+      class: ''
+      col: umi-text-orange
+      ico: fa-rotate-left
+    vCard:
+      act: /profile
+      affinity:
+        - root
+      class: disabled
+      col: text-info
+      ico: fa-upload
+
+  # project page structure
+  project:
+    team:
+      roles:
+        back:
+          ico: fa-flask-vial
+          title: BackEnd
+        cs:
+          ico: fa-headset
+          title: "Customer Support"
+        devops:
+          ico: fa-user-doctor
+          title: DevOps
+        front:
+          ico: fa-palette
+          title: FrontEnd
+        pm:
+          ico: fa-person-military-pointing
+          title: "Project Managers"
+        qa:
+          ico: fa-bug-slash
+          title: "Quality Assurance"
+        tl:
+          ico: fa-person-through-window
+          title: "Team Leads"
+
+  # html form fields ('ph' is for placeholder)
+  form_fields:
+    description:
+      type: 'textarea'
+      ph: ''
+    associatedDomain:
+      type: 'select'
+      ph: ''
+    homeDirectory:
+      type: 'text'
+      title: 'Absolute path to home directory'
+      ph: ''
+    login:
+      type: 'text'
+      ph: ''
+    loginShell:
+      type: 'text'
+      title: 'Absolute path to login shell'
+      ph: ''
+    umiOvpnAddStatus:
+      type: 'select'
+      ph: ''
+    umiOvpnCfgConfig:
+      type: 'text'
+      ph: ''
+    umiOvpnAddDevMake:
+      type: 'text'
+      ph: ''
+    umiOvpnAddDevModel:
+      type: 'text'
+      ph: ''
+    umiOvpnAddDevOS:
+      type: 'select'
+      ph: ''
+    umiOvpnAddDevOSVer:
+      type: 'text'
+      ph: ''
+    umiOvpnCfgIfconfigPush:
+      type: 'text'
+      ph: ''
+    umiOvpnCfgIroute:
+      type: 'text'
+      ph: ''
+    umiOvpnCfgPush:
+      type: 'text'
+      ph: ''
+    umiOvpnAddDevType:
+      type: 'select'
+      ph: ''
+    userPassword:
+      type: 'text'
+      ph: ''
+    radiusGroupName:
+      type: 'select'
+      ph: ''
+    radiusProfileDn:
+      type: 'select'
+      ph: ''
+    sshKeyFile:
+      type: 'file'
+      ph: 'Publick key file'
+    sshKeyText:
+      type: 'textarea'
+      ph: 'ssh-rsa AAAAB3Nza ... sdfKg my key @ my host'
+    status:
+      type: 'select'
+      ph: ''
+    userCertificate:
+      type: 'file'
+      ph: ''
+    userCertificate_binary:
+      type: 'file'
+      ph: ''
