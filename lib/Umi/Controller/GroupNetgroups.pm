@@ -3,6 +3,8 @@
 package Umi::Controller::Group;
 
 use Mojo::Base 'Mojolicious::Controller', -signatures;
+
+use Umi::Html;
 use Mojolicious::Validator;
 
 use Net::LDAP::Constant qw(
@@ -278,13 +280,13 @@ sub ngt {
 
   # Push warnings for users not in %memberUid_hash
   my @memberUid_warnings = map {
-    sprintf("no active user <mark>%s</mark> was found, corresponding tuple will be removed on submit", $_)
+    Umi::Html->fmt("no active user <mark>%s</mark> was found, corresponding tuple will be removed on submit", $_)
   } grep { ! exists $memberUid_hash{$_} } @all_object_unique_tuples_users;
   push @{$debug->{warn}}, @memberUid_warnings if @memberUid_warnings;
 
   # Push warnings for hosts not in %hosts_hash
   my @hosts_warnings = map {
-    sprintf("no host <mark>%s</mark> was found, corresponding tuple will be removed on submit", $_)
+    Umi::Html->fmt("no host <mark>%s</mark> was found, corresponding tuple will be removed on submit", $_)
   } grep { ! exists $hosts_hash{$_} } @all_object_unique_tuples_hosts;
   push @{$debug->{warn}}, @hosts_warnings if @hosts_warnings;
 

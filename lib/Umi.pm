@@ -5,10 +5,12 @@ package Umi;
 
 use Umi::Authentication;
 use Umi::Constants qw(COUNTRIES);
+use Umi::Html;
 use Umi::Ldap;
 
 use Mojo::Base qw( Mojolicious -signatures );
 use Mojo::Util qw( dumper );
+use Scalar::Util qw( blessed );
 
 use Net::CIDR::Set;
 
@@ -33,7 +35,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.11.3';
+our $VERSION = '0.12.0';
 
 has 'cfg' => sub { {} };
 
@@ -177,11 +179,37 @@ sub _startup_session ($self) {
 		  my $ret;
 		  my $np = np $data, caller_info => 0, show_dualvar => 'off';
 		  if ( $html == 1 ) {
-		    $ret = sprintf('<pre class="%s">%s</pre>', $class, $np );
+		    $ret = Umi::Html->fmt('<pre class="%s">%s</pre>', $class, $np );
 		  } else {
 		    $ret = $np;
 		  }
 		  return $ret;
+		});
+
+  # markup with escaped arguments, see Umi::Html
+  $self->helper( h_html => sub ($c, @a) { Umi::Html->fmt(@a) } );
+
+  # markup in messages kept for the next request would become text in
+  # the JSON session cookie: keep it as { html => ... } (see h_msg)
+  $self->hook( after_dispatch => sub ($c) {
+		 my $s = $c->session;
+		 Umi::Html::freeze($s->{debug}) if $s->{debug};
+		 Umi::Html::freeze($s->{new_flash}->{debug})
+		   if ref $s->{new_flash} eq 'HASH' && $s->{new_flash}->{debug};
+	       });
+
+  # one debug message item, ready for <%= %>: markup stays markup
+  # (Umi::Html, or { html => ... } after a trip through the session),
+  # anything else is text
+  $self->helper(
+		h_msg => sub ($c, $item) {
+		  return $item if blessed $item && $item->isa('Mojo::ByteStream');
+		  if ( ref $item eq 'HASH' && defined $item->{html} ) {
+		    my $h = $item->{html};
+		    return $h if blessed $h && $h->isa('Mojo::ByteStream');
+		    return Umi::Html->new($h) unless ref $h;
+		  }
+		  return ref $item ? dumper($item) : $item // '';
 		});
 
   # Helper to set user session after successful authentication

@@ -111,14 +111,9 @@
 		</span>
 	      </form>
 	    </td>
-	    % my $uids = join(', ',
-	    %                   @{[ map { sprintf('<a %s href="/profile/%s">%s</a>',
-	    %                                     $a_class,
-	    %                                     h_get_rdn_val($_),
-	    %                                     h_get_rdn_val($_)) }
-	    %                             sort @{$u_by_s->{$s}} ]}
-	    %                );
-	    <td id="UIDs"><%== $uids %></td>
+	    % my @us = map { h_get_rdn_val($_) } sort @{$u_by_s->{$s}};
+	    % my $uids = h_html(join(', ', ('<a ' . $a_class . ' href="/profile/%s">%s</a>') x @us), map { ($_) x 2 } @us);
+	    <td id="UIDs"><%= $uids %></td>
 	  </tr>
 	% }
 
@@ -157,8 +152,8 @@
 	      <td id="LName"><%= h_decode_text $v->{sn}->[0]  %></td>
 	      <td id="FName"><%= h_decode_text $v->{givenname}->[0] %></td>
 	      <td id="ST" class="text-center"><i class="fa-solid <%= $ico %> fa-fw text-secondary" title="<%= $title %>"></i></td>
-	      <td id="Email"><%== exists $v->{mail} ? sprintf('<a %s href="mailto:%s">%s</a>', $a_class, $v->{mail}->[0], $v->{mail}->[0]) : 'unavailable' %></td>
-	      <td id="UID"><%== sprintf('<a %s href="/profile/%s">%s</a>', $a_class, $v->{uid}->[0], $v->{uid}->[0]) =%></td>
+	      <td id="Email"><%= exists $v->{mail} ? h_html('<a ' . $a_class . ' href="mailto:%s">%s</a>', ($v->{mail}->[0]) x 2) : 'unavailable' %></td>
+	      <td id="UID"><%= h_html('<a ' . $a_class . ' href="/profile/%s">%s</a>', ($v->{uid}->[0]) x 2) =%></td>
 	      <td id="Projects">
 		% if ( exists $projects->{$dn} ) {
 		  % foreach (sort @{$projects->{$dn}}) {
@@ -187,7 +182,7 @@
 		% if ( defined $services && exists $services->{$dn} ) {
 		  % foreach my $k (sort keys %{$services->{$dn}}) {
 		    % my $svc = $services->{$dn}->{$k}->{obj};
-		    <span class="badge text-bg-secondary fw-normal"><%== $k . '&colon;' =%>
+		    <span class="badge text-bg-secondary fw-normal"><%= $k =%>&colon;
 		      % foreach my $s (sort keys %$svc) {
 			<%== '&colon;' =%><%= exists $svc->{$s}->{uid} ? $svc->{$s}->{uid}->[0] : $svc->{$s}->{cn}->[0] =%>
 		      % }
@@ -195,9 +190,9 @@
 		  % }
 		% }
 	      </td>
-	      <td id="BD"><%== exists $v->{umiuserdateofbirth} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateofbirth}->[0]))) : 'unavailable' %></td>
-	      <td id="HD"><%== exists $v->{umiuserdateofemployment} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateofemployment}->[0]))) : 'unavailable' %></td>
-	      <td id="TD"><%== exists $v->{umiuserdateoftermination} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateoftermination}->[0]))) : 'unavailable' %></td>
+	      <td id="BD"><%= exists $v->{umiuserdateofbirth} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateofbirth}->[0]))) : 'unavailable' %></td>
+	      <td id="HD"><%= exists $v->{umiuserdateofemployment} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateofemployment}->[0]))) : 'unavailable' %></td>
+	      <td id="TD"><%= exists $v->{umiuserdateoftermination} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateoftermination}->[0]))) : 'unavailable' %></td>
 	    </tr>
 
 	  % } elsif (exists stash->{type} && stash->{type} eq 'server-driven-rows')
@@ -210,8 +205,8 @@
 		<td id="LName"><%= h_decode_text $v->{sn}->[0] %></td>
 		<td id="FName"><%= h_decode_text $v->{givenname}->[0] %></td>
 		<td id="ST" class="mono"><%= $card_col eq 'danger' ? 'yes' : 'no' %></td>
-		<td id="Email"><%== exists $v->{mail} ? sprintf('<a %s href="mailto:%s">%s</a>', $a_class, $v->{mail}->[0], $v->{mail}->[0]) : 'unavailable' %></td>
-		<td id="UID"><%== sprintf('<a %s href="/profile/%s">%s</a>', $a_class, $v->{uid}->[0], $v->{uid}->[0]) %></td>
+		<td id="Email"><%= exists $v->{mail} ? h_html('<a ' . $a_class . ' href="mailto:%s">%s</a>', ($v->{mail}->[0]) x 2) : 'unavailable' %></td>
+		<td id="UID"><%= h_html('<a ' . $a_class . ' href="/profile/%s">%s</a>', ($v->{uid}->[0]) x 2) %></td>
 		<td id="Projects">
 		  % if ( exists $projects->{$dn} ) {
 		    % foreach (sort @{$projects->{$dn}}) {
@@ -236,9 +231,9 @@
 		  % }
 		</td>
 		<td id="Services"></td>
-		<td id="BD"><%== exists $v->{umiuserdateofbirth} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateofbirth}->[0]))) : 'unavailable' %></td>
-		<td id="HD"><%== exists $v->{umiuserdateofemployment} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateofemployment}->[0]))) : 'unavailable' %></td>
-		<td id="TD"><%== exists $v->{umiuserdateoftermination} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateoftermination}->[0]))) : 'unavailable' %></td>
+		<td id="BD"><%= exists $v->{umiuserdateofbirth} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateofbirth}->[0]))) : 'unavailable' %></td>
+		<td id="HD"><%= exists $v->{umiuserdateofemployment} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateofemployment}->[0]))) : 'unavailable' %></td>
+		<td id="TD"><%= exists $v->{umiuserdateoftermination} ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateoftermination}->[0]))) : 'unavailable' %></td>
 	      </tr>
 	    % }
 

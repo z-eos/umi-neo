@@ -3,6 +3,8 @@
 package Umi::Helpers::Common;
 
 use Mojo::Base 'Mojolicious::Plugin';
+
+use Umi::Html;
 use Mojo::Util qw( b64_encode b64_decode encode decode url_escape xml_escape );
 
 use Umi::Constants qw(RE TRANSLIT);
@@ -748,11 +750,11 @@ Safely extracts and UTF-8 decodes the first scalar value of an LDAP attribute fr
 
 =item * C<$attr> (String) - Target LDAP attribute name.
 
-=item * C<$na> (String, Optional) - Fallback string if attribute is missing (Default: HTML C<"unavailable"> tag).
+=item * C<$na> (String, Optional) - Fallback if attribute is missing (default: an L<Umi::Html> C<unavailable> tag).
 
 =back
 
-=item B<Returns>: String - Decoded value string or fallback HTML.
+=item B<Returns>: decoded value as text (print with C<< <%= %> >>), or the fallback.
 
 =back
 
@@ -760,7 +762,7 @@ Safely extracts and UTF-8 decodes the first scalar value of an LDAP attribute fr
 
   $app->helper( h_as_struct_decode => sub {
 		  my  ($self, $obj_hash, $attr, $na) = @_;
-		  $na = '<i class="text-muted text-opacity-50">unavailable</i>' if ! defined $na;
+		  $na = Umi::Html->new('<i class="text-muted text-opacity-50">unavailable</i>') if ! defined $na;
 		  my $res = '';
 
 		  if ( defined $obj_hash && ref($obj_hash) eq 'HASH' && exists $obj_hash->{$attr} ) {
@@ -826,7 +828,7 @@ Generates a Base64-encoded PNG QR code image.
 		    $arg->{gd}->transparent($arg->{white});
 		    $arg->{gd}->interlaced('true');
 		    $arg->{ret}->{qr} = b64_encode $arg->{gd}->png;
-		    $arg->{ret}->{html} = sprintf('<div id="pwd-qr" class="mt-3"><img src="data:image/png;base64,%s" class="img-thumbnail bg-light align-top"></div>',
+		    $arg->{ret}->{html} = Umi::Html->fmt('<div id="pwd-qr" class="mt-3"><img src="data:image/png;base64,%s" class="img-thumbnail bg-light align-top"></div>',
 						  $arg->{ret}->{qr})
 		      if $arg->{html} == 1;
 		  }
@@ -967,7 +969,7 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 		  if ( defined $ssh_bin ) {
 		    push @ssh, $ssh_bin;
 		  } else {
-		    push @{$res->{error}},  "command <code>$to_which</code> not found";
+		    push @{$res->{error}},  Umi::Html->fmt(q{command <code>%s</code> not found}, $to_which);
 		    return $res;
 		  }
 
@@ -1014,7 +1016,7 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 		  # # log_debug { np($arg) };
 
 		  push @{$res->{error}},
-		    sprintf('<code>%s</code> exited with:
+		    Umi::Html->fmt('<code>%s</code> exited with:
 <dl class="row mt-4">
   <dt class="col-2 text-right">STDERR:</dt>
   <dd class="col-10 text-monospace"><small><pre>%s</pre></small></dd>
@@ -1119,7 +1121,7 @@ Generates or imports a GPG keypair using system C<gpg(1)>.
 		    push @gpg, $gpg_bin, '--no-tty', '--yes', '--quiet', '--status-fd=2';
 		  } else {
 		    # GPG binary not found - log error
-		    push @{$res->{debug}->{error}},  "command <code>$to_which</code> not found";
+		    push @{$res->{debug}->{error}},  Umi::Html->fmt(q{command <code>%s</code> not found}, $to_which);
 		    $self->h_log($res);
 		  }
 
@@ -1200,7 +1202,7 @@ END_INPUT
 		    # $self->h_log(\@run);
 		    $exitcode = run \@run, '>', \$stdout, '2>', \$stderr;
 		    push @{$res->{debug}->{error}},
-		      sprintf('<code>%s</code> exited with:
+		      Umi::Html->fmt('<code>%s</code> exited with:
 <dl class="row mt-4">
   <dt class="col-2 text-right">ERROR:</dt>
   <dd class="col-10 text-monospace"><small><pre>%s</pre></small></dd>
@@ -2155,6 +2157,9 @@ Normalizes certificate serial numbers into OpenSSL-style colon-separated upperca
   my $html = $c->h_btns_cp_save_from_element($target_id, $file_name, $button_class, $wrapper_class, $mimetype, $qrcode);
 
 Renders HTML action buttons to copy an element's text to the clipboard, download it as a file, and optionally show a QR code.
+I<$target_id> and I<$file_name> are reduced to C<[\w.\-@+]> (others become C<_>),
+the classes and MIME type to their safe characters: they end up in JavaScript
+strings inside C<onclick>.
 
 =over 4
 
@@ -2192,6 +2197,13 @@ Renders HTML action buttons to copy an element's text to the clipboard, download
 		  $wrapper_class ||= '';
 		  $mimetype      ||= 'text/plain';
 		  $qrcode        ||= '';
+
+		  # these land in HTML attributes and in JS strings inside
+		  # onclick, where HTML escaping is not enough: allow only
+		  # characters that need no escaping in either
+		  s/[^\w.\-\@+]/_/g for $target_id, $file_name;
+		  s/[^\w.\-+\/]//g  for $mimetype;
+		  s/[^\w\- ]//g     for $button_class, $wrapper_class;
 
 		  my $qr_button = '';
 		  $qr_button = '<a href="/tool/qrcode?toqr='
@@ -2839,7 +2851,7 @@ Constructs and provisions a new LDAP authorized service entry with schema valida
 		  my $if_exist = $ldap->search({ base => $svc_dn, scope => 'base', attrs => [qw(uid authorizedService)] });
 		  # If an entry exists, do nothing.
 		  if ( $if_exist->count ) {
-		    push @{$debug->{warn}}, '<mark>' . $svc_dn . '</mark> exists';
+		    push @{$debug->{warn}}, Umi::Html->fmt(q{<mark>%s</mark> exists}, $svc_dn);
 		    return { svc_dn => $svc_dn };
 		  }
 
@@ -3061,7 +3073,7 @@ Constructs and provisions a new LDAP authorized service entry with schema valida
 		    push @{$debug->{$msg->{status}}},$msg->{message};
 		    if ($msg->{status} eq 'ok') {
 		      push @{$debug->{$msg->{status}}},
-			sprintf('password: <span class="badge text-bg-secondary user-select-all">%s</span>', $pwd->{clear});
+			Umi::Html->fmt('password: <span class="badge text-bg-secondary user-select-all">%s</span>', $pwd->{clear});
 
 		      if ( $p->{authorizedService} =~ /^dot1x-eap-.*$/ ) {
 			my $search_arg = { base =>$svc_attrs->{radiusGroupName},
@@ -3074,22 +3086,22 @@ Constructs and provisions a new LDAP authorized service entry with schema valida
 			    $mesg =$ldap->modify( $svc_attrs->{radiusGroupName}, [ add => [ member =>$svc_dn, ], ], );
 			    if ( $mesg->{status} eq 'error' ) {
 			      push @{$debug->{error}},
-				sprintf('Error during <mark>%s</mark> group modification:</br>%s',
+				Umi::Html->fmt('Error during <mark>%s</mark> group modification:</br>%s',
 					$svc_attrs->{radiusGroupName},$mesg->{message}->{html});
 			    } else {
 			      push @{$debug->{ok}},
-				sprintf('Group <mark>%s</mark> successfully modified with %s',
+				Umi::Html->fmt('Group <mark>%s</mark> successfully modified with %s',
 					$svc_attrs->{radiusGroupName},$mesg->{message}->{html});
 			    }
 			  } else {
 			    push @{$debug->{ok}},
-			      sprintf('DRYRUN: RADIUS group <mark>%s</mark> modify:<br> [ add => [ member => <mark>%s</mark>, ], ]',
+			      Umi::Html->fmt('DRYRUN: RADIUS group <mark>%s</mark> modify:<br> [ add => [ member => <mark>%s</mark>, ], ]',
 				      $svc_attrs->{radiusGroupName},$mesg->{message}->{html});
 			  }
 
 			} else {
 			  push @{$debug->{error}},
-			    sprintf('object <mark>%s</mark> is already a member of %s', $svc_dn, $self->h_np($svc_attrs->{radiusGroupName}));
+			    Umi::Html->fmt('object <mark>%s</mark> is already a member of %s', $svc_dn, $self->h_np($svc_attrs->{radiusGroupName}));
 
 			}
 		      }

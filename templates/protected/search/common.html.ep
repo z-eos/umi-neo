@@ -168,7 +168,7 @@
 		% }
 	      % } else {
 	      % }
-	      <%== h_rewrite_dn($e->dn,'<i class="fa-solid fa-square fa-2xs text-secondary text-opacity-50 mx-2"></i>') %>
+	      <%= h_rewrite_dn($e->dn,'<i class="fa-solid fa-square fa-2xs text-secondary text-opacity-50 mx-2"></i>') %>
 	    </button>
 	  % end
 	</div>
@@ -179,10 +179,10 @@
 	  % $mn = $e->exists('modifiersName')   ? h_get_root_uid_val($e->get_value('modifiersName')) // substr($e->get_value('modifiersName'), 0, 7) : 'na';
 	  <ul class="list-unstyled fa-ul umi-text-tiny font-monospace float-end m-0 pe-2 pt-1">
 	    <li title="created GMT: <%= $ct %> by <%= $cn %>">
-	      <span class="fa-li"><i class="fa-solid fa-hourglass-start fa-sm"></i></span><%= $ct %> <%== length($cn) >= 7 ? substr($cn, 0, 7) . '&mldr;' : $cn %>
+	      <span class="fa-li"><i class="fa-solid fa-hourglass-start fa-sm"></i></span><%= $ct %> <%= length($cn) >= 7 ? substr($cn, 0, 7) . "\x{2026}" : $cn %>
 	    </li>
 	    <li title="modified, GMT: <%= $mt %> by <%= $mn %>">
-	      <span class="fa-li"><i class="fa-solid fa-hourglass-half fa-sm"></i></span><%= $mt %> <%== length($mn) >= 7 ? substr($mn, 0, 7) . '&mldr;' : $mn %>
+	      <span class="fa-li"><i class="fa-solid fa-hourglass-half fa-sm"></i></span><%= $mt %> <%= length($mn) >= 7 ? substr($mn, 0, 7) . "\x{2026}" : $mn %>
 	    </li>
 	  </ul>
 	% }
@@ -240,7 +240,7 @@
 		       class="btn btn-link btn-sm px-0<%= ' text-danger fw-bold'
 						      if $attr_val eq app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber} %>"
 		    >
-		      <%== h_subst_attr_value 'groups', $attr_val, { groups => $groups }, 'gr.num.' %>
+		      <%= h_subst_attr_value 'groups', $attr_val, { groups => $groups }, 'gr.num.' %>
 		    </a>
 
 		  % } elsif ( $attr eq 'userPassword' )
@@ -332,8 +332,7 @@
 		      </small>
 		    </div>
 		  % } else {
-%#		    <div class="col-12 font-monospace pb-1"><%== xml_escape( h_decode_text( h_subst_attr_value( $attr, $attr_val))) %></div>
-		    <div class="col-12 font-monospace pb-1"><%== h_subst_attr_value $attr, $attr_val %></div>
+		    <div class="col-12 font-monospace pb-1"><%= h_subst_attr_value $attr, $attr_val %></div>
 		  % }
 		  % $j++
 		% }

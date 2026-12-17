@@ -28,6 +28,7 @@ use Net::LDAP::Util qw(
 			time_to_generalizedTime
 		     );
 
+use Umi::Html;
 use Try::Tiny;
 
 =head1 METHODS
@@ -157,13 +158,13 @@ sub err {
 	     supplementary => '',
 	    };
 
-  $err->{supplementary} .= sprintf('<li><h6><b>matchedDN:</b><small> %s</small><h6></li>', $err->{matchedDN})
+  $err->{supplementary} = Umi::Html->fmt('<li><h6><b>matchedDN:</b><small> %s</small><h6></li>', $err->{matchedDN})
     if $err->{matchedDN} ne '';
 
-  $err->{supplementary} = '<div class=""><ul class="list-unstyled">' . $err->{supplementary} . '</ul></div>'
+  $err->{supplementary} = Umi::Html->fmt('<div class=""><ul class="list-unstyled">%s</ul></div>', $err->{supplementary})
     if $err->{supplementary} ne '';
 
-  $err->{html} = sprintf( 'call from <b><em>%s</em></b>: <dl class="row mt-3 w-100">
+  $err->{html} = Umi::Html->fmt( 'call from <b><em>%s</em></b>: <dl class="row mt-3 w-100">
   <dt class="col-2 text-end">DN</dt>
   <dd class="col-10 font-monospace">%s</dd>
   <dt class="col-2 text-end">admin note</dt>
@@ -186,7 +187,7 @@ sub err {
 
 			  defined $self->{app}->{cfg}->{ldap}->{err}->{$mesg->code} &&
 			  $self->{app}->{cfg}->{ldap}->{err}->{$mesg->code} ne ''
-			  ? $self->{app}->{cfg}->{ldap}->{err}->{$mesg->code}
+			  ? Umi::Html->new($self->{app}->{cfg}->{ldap}->{err}->{$mesg->code}) # config: trusted markup
 			  : '',
 
 			  $err->{supplementary},
@@ -247,7 +248,7 @@ sub add {
     $message->{caller} = 'call to Umi::Ldap::add from ' . (caller(1))[3] . ': ';
     $status = 'error';
   } else {
-    $message->{html} = sprintf('DN: %s has been successfully added.', $dn);
+    $message->{html} = Umi::Html->fmt('DN: %s has been successfully added.', $dn);
     $status = 'ok';
   }
   return {status => $status, message => $message->{html}};
@@ -305,7 +306,7 @@ sub modify {
     $message->{caller} = 'call to Umi::Ldap::modify from ' . (caller(1))[3] . ': ';
     $status = 'error';
   } else {
-    $message->{html} = sprintf('DN: %s has been successfully modified.', $dn);
+    $message->{html} = Umi::Html->fmt('DN: %s has been successfully modified.', $dn);
     $status = 'ok';
   }
   return {status => $status, message => $message};
@@ -344,7 +345,7 @@ sub moddn {
   if ($msg->is_error()) {
     $return = { status => 'error', message => $self->err( $msg, 0, $args->{src_dn} )->{html} };
   } else {
-    $return = { status => 'ok', message => sprintf('Entry with DN: <mark>%s</mark> successfully renamed, new RDN: <mark class="bg-success">%s</mark>',
+    $return = { status => 'ok', message => Umi::Html->fmt('Entry with DN: <mark>%s</mark> successfully renamed, new RDN: <mark class="bg-success">%s</mark>',
 						   $args->{src_dn}, $args->{newrdn}) };
   }
   # $self->{app}->h_log($return);
@@ -808,7 +809,7 @@ sub ldif_read {
 	$self->{app}->h_log( $self->err($mesg) );
 	return {debug => {error => [ $self->err($mesg)->{html} ]}};
       } else {
-	push @{$res->{debug}->{ok}}, '<mark>' . $entry->dn . '</mark> successfully added';
+	push @{$res->{debug}->{ok}}, Umi::Html->fmt('<mark>%s</mark> successfully added', $entry->dn);
       }
     }
   }

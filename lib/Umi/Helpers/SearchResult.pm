@@ -3,6 +3,8 @@
 package Umi::Helpers::SearchResult;
 
 use Mojo::Base 'Mojolicious::Plugin';
+
+use Umi::Html;
 use Mojo::Util qw( b64_decode );
 
 use Umi::Constants qw( DNS UMIAUTH );
@@ -18,7 +20,12 @@ sub register {
 
 =head1 h_rewrite_dn
 
-returns dn rewritten to be used in a header of the object on a search page
+  $html = $c->h_rewrite_dn($dn [, $delim]);
+
+RDN values of I<$dn> joined with I<$delim> (default C<< > >>), for the
+header of an entry on the search page. The two topmost RDNs are dropped
+unless I<$dn> is under C<cn=accesslog>. Values are escaped; I<$delim>
+is trusted markup. Returns L<Umi::Html>.
 
 =cut
 
@@ -31,7 +38,8 @@ returns dn rewritten to be used in a header of the object on a search page
 		   pop @x;
 		 }
 		 my @y = map { substr($_, index($_, '=') + 1) } @x;
-		 return join($delim, @y);
+		 # parts are text, $delim is trusted markup
+		 return Umi::Html->new(join $delim, map { Umi::Html::esc($_) } @y);
 	       });
 
 =head1 h_dn_color
@@ -85,9 +93,12 @@ converts color class to bg color class
 
 =head1 h_subst_attr_value
 
-helper to return a substitution string for an attribute value if exists in
-config $app->{cfg}->{ui}->{page}->{subst}->{$attr}->{$attr_val} or hash
-passed to the helper
+  $out = $c->h_subst_attr_value($attr, $value [, \%subst, $label]);
+
+If I<$value> has a substitute in I<%subst> (default
+C<ui.page.subst>), return the substitute with the original value in a
+badge, as L<Umi::Html> with both escaped. Otherwise return I<$value>
+unchanged, as text: print it with C<< <%= %> >>.
 
 hash format defined for $app->{cfg}->{ui}->{page}->{subst} and is:
 
@@ -97,7 +108,7 @@ hash format defined for $app->{cfg}->{ui}->{page}->{subst} and is:
 
 usage:
 
-   <%== h_subst_attr_value 'groups', $attr_val, { groups => $groups }, 'gr.num.' %>
+   <%= h_subst_attr_value 'groups', $attr_val, { groups => $groups }, 'gr.num.' %>
 
 =cut
 
@@ -106,7 +117,7 @@ usage:
 		  $text = 'orig. value' if ! defined $text;
 		  $hash = $app->{cfg}->{ui}->{page}->{subst} if ! defined $hash;
 		  if ( exists $hash->{$attr}->{$attr_val} ) {
-		    return sprintf('%s <span id="h_subst_attr_value" class="badge text-bg-secondary umi-text-tiny align-middle ms-2" title="substitution of an attribute original value with a human friendly something"><i class="fa-solid fa-rotate umi-text-sm"></i> %s: %s</span>',
+		    return Umi::Html->fmt('%s <span id="h_subst_attr_value" class="badge text-bg-secondary umi-text-tiny align-middle ms-2" title="substitution of an attribute original value with a human friendly something"><i class="fa-solid fa-rotate umi-text-sm"></i> %s: %s</span>',
 				   $hash->{$attr}->{$attr_val},
 				   $text,
 				   $attr_val);
