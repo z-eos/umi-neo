@@ -1,0 +1,201 @@
+# -*- mode: cperl; eval: (follow-mode 1); -*-
+
+package Test::Umi;
+
+use Mojo::Base -strict, -signatures;
+
+use CPAN::Meta::YAML;
+use Exporter qw( import );
+use Mojo::File qw( curfile );
+use Net::LDAP;
+use Net::LDAP::Constant qw( LDAP_COMPARE_TRUE LDAP_COMPARE_FALSE );
+use Storable qw( dclone );
+use Test::Mojo;
+
+our @EXPORT_OK = qw( fake_ldap test_config );
+
+my $CONF = curfile->dirname->dirname->dirname->child('conf', 'umi.yml');
+my $YAML;
+
+sub test_config () {
+  $YAML //= CPAN::Meta::YAML->read("$CONF")
+    or die "Test::Umi: cannot read $CONF: " . CPAN::Meta::YAML->errstr;
+  return dclone $YAML->[0];
+}
+
+sub new ($class, %o) {
+  my $cfg = test_config();
+  $o{config}->($cfg) if $o{config};
+  Test::Umi::FakeLDAP->reset;
+  return Test::Mojo->new('Umi', $cfg);
+}
+
+sub fake_ldap () { 'Test::Umi::FakeLDAP' }
+
+package Test::Umi::FakeLDAP;
+
+use Mojo::Base -strict, -signatures;
+
+our %S;
+
+sub reset ($class) {
+  my $p = 'ou=People,dc=example,dc=org';
+  %S = (
+	users => {
+		  "uid=jdoe,$p" => { pwd   => 'secret',
+				     attrs => { uid => 'jdoe', givenName => 'John', sn => 'Doe',
+						cn  => 'John Doe', mail => 'jdoe@example.org' } },
+		  'cn=umi-ro,ou=bind,ou=system,dc=example,dc=org' => { pwd => 'test-bind-pw', attrs => {} },
+		 },
+	roles    => { jdoe => 'admin' },
+	privs    => { jdoe => ['ldap-all'] },
+	hidden   => {},     # uid => 1: own entry not readable after bind
+	down     => 0,      # 1: Net::LDAP->new fails
+	tls      => 0,      # STARTTLS result code, or 'die'
+	compare  => 1,      # healthcheck compare result
+	calls    => [],     # [ method, args... ]
+       );
+  return $class;
+}
+
+sub calls ($class, $method = undef) {
+  return [ grep { ! defined $method || $_->[0] eq $method } @{$S{calls}} ];
+}
+
+sub _new ($class, $host, %o) {
+  push @{$S{calls}}, [ new => $host ];
+  if ( $S{down} ) { $@ = 'connection refused (fake)'; return undef }
+  return bless { bound => undef }, 'Test::Umi::FakeLDAP::Conn';
+}
+
+{
+  no warnings qw( redefine );
+  *Net::LDAP::new = sub { Test::Umi::FakeLDAP->_new(@_[1..$#_]) };
+}
+
+package Test::Umi::FakeLDAP::Conn;
+
+use Mojo::Base -strict, -signatures;
+use parent -norequire, q(Net::LDAP);
+use Net::LDAP::Constant qw( LDAP_COMPARE_TRUE LDAP_COMPARE_FALSE );
+
+sub start_tls ($self, %o) {
+  push @{$Test::Umi::FakeLDAP::S{calls}}, [ start_tls => \%o ];
+  my $r = $Test::Umi::FakeLDAP::S{tls};
+  die "SSL connect attempt failed (fake)\n" if $r eq 'die';
+  return Test::Umi::FakeLDAP::Msg->new($r, 'TLS negotiation failure (fake)');
+}
+
+sub bind ($self, $dn, %o) {
+  push @{$Test::Umi::FakeLDAP::S{calls}}, [ bind => $dn, $o{password} ];
+  my $u = $Test::Umi::FakeLDAP::S{users}->{$dn};
+  return Test::Umi::FakeLDAP::Msg->new(49, 'invalid credentials (fake)')
+    unless $u && defined $o{password} && length $o{password} && $o{password} eq $u->{pwd};
+  $self->{bound} = $dn;
+  return Test::Umi::FakeLDAP::Msg->new(0);
+}
+
+sub disconnect ($self) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ 'disconnect' ]; 1 }
+sub unbind     ($self) { $self->disconnect }
+
+sub compare ($self, $dn, %o) {
+  push @{$Test::Umi::FakeLDAP::S{calls}}, [ compare => $dn, $o{attr}, $o{value} ];
+  return Test::Umi::FakeLDAP::Msg->new($Test::Umi::FakeLDAP::S{compare}
+				       ? LDAP_COMPARE_TRUE : LDAP_COMPARE_FALSE);
+}
+
+sub search ($self, %o) {
+  my $S = \%Test::Umi::FakeLDAP::S;
+  push @{$S->{calls}}, [ search => $o{base}, $o{filter} ];
+  my @e;
+  if ( $o{filter} =~ /^\(uid=([^)]*)\)$/ ) {
+    my $uid = $1;
+    @e = map  { Test::Umi::FakeLDAP::Entry->new($_, $S->{users}->{$_}->{attrs}) }
+         grep { ($S->{users}->{$_}->{attrs}->{uid} // '') eq $uid && ! $S->{hidden}->{$uid} }
+         sort keys %{$S->{users}};
+  } elsif ( $o{filter} =~ /^\(memberUid=([^)]*)\)$/ ) {
+    my $uid = $1;
+    my @cn = $o{base} =~ /^ou=roles,/      ? grep { defined } $S->{roles}->{$uid}
+           : $o{base} =~ /^ou=privileges,/ ? @{$S->{privs}->{$uid} // []}
+           : ();
+    @e = map { Test::Umi::FakeLDAP::Entry->new("cn=$_,$o{base}", { cn => $_ }) } @cn;
+  }
+  return Test::Umi::FakeLDAP::Search->new(@e);
+}
+
+package Test::Umi::FakeLDAP::Msg;
+
+use Mojo::Base -strict, -signatures;
+
+sub new ($class, $code, $text = '') { bless { code => $code, text => $text }, $class }
+sub code       ($self) { $self->{code} }
+sub is_error   ($self) { $self->{code} != 0 }
+sub error      ($self) { $self->{text} }
+sub error_name ($self) { $self->{code} ? 'LDAP_FAKE_ERROR' : 'LDAP_SUCCESS' }
+sub error_text ($self) { $self->{text} }
+sub error_desc ($self) { $self->{text} }
+
+package Test::Umi::FakeLDAP::Search;
+
+use Mojo::Base 'Test::Umi::FakeLDAP::Msg', -signatures;
+
+sub new ($class, @e) { my $s = $class->SUPER::new(0); $s->{entries} = \@e; $s }
+sub count   ($self) { scalar @{$self->{entries}} }
+sub entries ($self) { @{$self->{entries}} }
+sub entry   ($self, $i = 0) { $self->{entries}->[$i] }
+sub sorted  ($self, @a) { $self->entries }
+
+package Test::Umi::FakeLDAP::Entry;
+
+use Mojo::Base -strict, -signatures;
+
+sub new ($class, $dn, $attrs) { bless { dn => $dn, attrs => { %$attrs } }, $class }
+sub dn         ($self) { $self->{dn} }
+sub attributes ($self) { sort keys %{$self->{attrs}} }
+sub exists     ($self, $a) { exists $self->{attrs}->{$a} }
+sub get_value  ($self, $a, %o) {
+  my $v = $self->{attrs}->{$a};
+  return $o{asref} ? [ ref $v ? @$v : $v ] : ref $v ? $v->[0] : $v;
+}
+
+1;
+
+__END__
+
+=head1 NAME
+
+Test::Umi - test harness: Umi app on t/conf/umi.yml and a fake LDAP
+
+=head1 SYNOPSIS
+
+  use lib 't/lib';
+  use Test::Umi qw( fake_ldap test_config );
+
+  my $t = Test::Umi->new;                      # Test::Mojo for Umi
+  my $t = Test::Umi->new(config => sub ($cfg) {
+    $cfg->{ldap}->{conn}->{start_tls} = { verify => 'require' };
+  });
+
+  fake_ldap->calls('bind');                    # [ [bind => $dn, $pwd], ... ]
+  $Test::Umi::FakeLDAP::S{tls} = 52;           # make STARTTLS fail
+
+=head1 DESCRIPTION
+
+Loading this module replaces C<Net::LDAP-E<gt>new> with an in-memory
+directory, so no LDAP server and no F<conf/umi.yml> are needed.
+
+C<new> builds the app from a fresh copy of F<t/conf/umi.yml>, passed
+to L<Test::Mojo> as a config override, and resets the directory.
+
+The directory knows user C<jdoe> (password C<secret>, role C<admin>)
+and the management bind DN from the test config. It answers only what
+the login path asks: C<(uid=X)>, C<(memberUid=X)>, and C<compare>.
+Everything else returns an empty result.
+
+=head1 STATE
+
+C<%Test::Umi::FakeLDAP::S> keys: C<users>, C<roles>, C<privs>,
+C<hidden> (uid whose own entry is unreadable), C<down> (connect fails),
+C<tls> (STARTTLS result code or C<die>), C<compare>, C<calls>.
+
+=cut
