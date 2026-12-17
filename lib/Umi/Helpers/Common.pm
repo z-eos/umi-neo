@@ -74,8 +74,7 @@ Performs HTTP Basic Authentication using credentials from the request's C<Author
 		  my ($user, $pass) = split /:/, $decoded, 2;
 
 		  my $ldap = Umi::Ldap->new( $self->{app}, $user, $pass, 1 );
-		  # $self->h_log(ref($ldap->ldap));
-		  unless ( ref($ldap->ldap) eq 'Net::LDAP' ) {
+		  unless ( defined $ldap ) {
 		    $self->res->headers->www_authenticate('Basic realm="Protected Area"');
 		    $self->render(text => 'Authentication required', status => 401);
 		    $self->log->info(sprintf("=== connect from %s, user %s login failed", $self->tx->remote_address, $user));

@@ -30,6 +30,27 @@ use Net::LDAP::Util qw(
 
 use Try::Tiny;
 
+=head1 METHODS
+
+=head2 new
+
+  $ldap = Umi::Ldap->new($app, $uid, $pwd [, $uid_is_dn]);
+
+Connect to the configured server and bind as I<$uid>. I<$uid> is a
+bare C<uid> placed under C<ldap.base.acc_root>, or a full DN if
+I<$uid_is_dn> is 1.
+
+If C<ldap.conn.start_tls> is present in the config, STARTTLS is
+mandatory: when it fails the bind is not attempted. Without that
+section the bind goes in cleartext.
+
+Returns the object on a successful bind and C<undef> otherwise. An empty
+I<$uid> or I<$pwd> is refused without contacting the server: a DN with
+an empty password is an unauthenticated bind (RFC 4513, 5.1.2) that
+many servers accept as anonymous.
+
+=cut
+
 sub new {
   my ($class, $app, $uid, $pwd, $uid_is_dn) = @_;
   my $self =
@@ -42,6 +63,11 @@ sub new {
 
   my $cf = $self->{app}->{cfg}->{ldap};
   # $self->{app}->h_log('Umi::Ldap->ldap() HAS BEEN CALLED');
+
+  if ( ! length($uid // '') || ! length($pwd // '') ) {
+    $self->{app}->h_log('Ldap.pm: new(): empty uid or password, bind refused');
+    return undef;
+  }
 
   ##############################################
   #                                            #
@@ -70,8 +96,10 @@ sub new {
     : sprintf("uid=%s,%s", $self->{uid}, $cf->{base}->{acc_root});
 
   my $m;
+  # STARTTLS is mandatory once ldap.conn.start_tls is present in the
+  # config: on failure do not fall back to a cleartext bind
   if ( exists $cf->{conn}->{start_tls} ) {
-    # $self->{log}->debug(dumper($cf->{conn}->{start_tls}));
+    my $tls_err;
     try {
       $m = $ldap->start_tls(
 			    verify     => $cf->{conn}->{start_tls}->{verify},
@@ -79,21 +107,26 @@ sub new {
 			    checkcrl   => $cf->{conn}->{start_tls}->{checkcrl},
 			    sslversion => $cf->{conn}->{start_tls}->{sslversion},
 			   );
-      $self->{app}->h_log("ERROR: Net::LDAP start_tls: " . $self->{app}->h_np($m->error, 0))
-	if $m->code;
+      $tls_err = $m->error if $m->code;
     }
     catch {
-      $self->{app}->h_log("ERROR: Net::LDAP start_tls caught message: $_");
+      $tls_err = "caught: $_";
     };
+    if ( defined $tls_err ) {
+      $self->{app}->h_log("Ldap.pm: new(): STARTTLS to $cf->{conn}->{host} failed, bind refused: $tls_err");
+      $ldap->disconnect;
+      return undef;
+    }
   }
 
   $m = $ldap->bind($dn,
 		   password => $self->{pwd},
 		   version  => 3,);
   if ( $m->is_error ) {
-    $self->{app}->h_log(sprintf("Ldap.pm: ldap(): code: %s; mesg: %s; txt: %s",
-				$m->code, $m->error_name, $m->error_text) );
-    $self->{ldap} = $m;
+    $self->{app}->h_log(sprintf("Ldap.pm: new(): bind as %s failed: code: %s; mesg: %s; txt: %s",
+				$dn, $m->code, $m->error_name, $m->error_text) );
+    $ldap->disconnect;
+    return undef;
   }
 
   $self->{ldap} = $ldap;

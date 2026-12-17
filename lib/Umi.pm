@@ -5,6 +5,7 @@ package Umi;
 
 use Umi::Authentication;
 use Umi::Constants qw(COUNTRIES);
+use Umi::Ldap;
 
 use Mojo::Base qw( Mojolicious -signatures );
 use Mojo::Util qw( dumper );
@@ -311,6 +312,18 @@ sub _startup_routes ($self) {
   my $protected_root = $root->
     under('/' => sub ($c) {
 	    if ($c->is_user_authenticated) {
+	      # session credentials must still bind (password may have
+	      # been changed or the account locked since login)
+	      my $ldap = Umi::Ldap->new( $c->app, $c->session('uid'), $c->session('pwd') );
+	      if ( ! defined $ldap ) {
+		$c->log->info(sprintf("=== connect from %s, user %s: session credentials rejected by LDAP, session closed",
+				      $c->tx->remote_address, $c->session('uid')));
+		$c->session(expires => 1);
+		$c->redirect_to('public_root');
+		return 0;
+	      }
+	      $ldap->ldap->disconnect;
+
 	      $c->stash(is_user_authenticated => 1);
 	      $self->log->info("Successfull authentication occured, protected routes are available.");
 	      return 1;
