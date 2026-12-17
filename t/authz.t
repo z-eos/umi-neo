@@ -91,19 +91,26 @@ subtest 'get_role' => sub {
   ok !defined $r->[0] && $r->[1] =~ /2 roles/, 'several roles: error';
 };
 
-subtest 'routes' => sub {
+sub login {
   my $t = Test::Umi->new;
-  $t->post_ok('/login' => form => { username => 'co', password => 'secret' })->status_is(302);
+  $t->post_ok('/login' => form => { username => shift, password => 'secret' })->status_is(302);
+  $t->get_ok('/tool/pwdgen')->status_is(200);
+  return ($t, $t->tx->res->dom->at('meta[name="csrf-token"]')->{content});
+}
 
-  $t->post_ok('/delete' => form => { delete_dn => "uid=boss,$P" })
-    ->status_is(403)->content_like(qr/not allowed/, 'coadmin cannot delete an admin');
+subtest 'routes' => sub {
+  my ($t, $tok) = login('co');
+
+  $t->post_ok('/delete' => form => { delete_dn => "uid=boss,$P", csrf_token => $tok })
+    ->status_is(403)->content_like(qr/not allowed/, 'coadmin cannot delete an admin')
+    ->content_unlike(qr/form has expired/);
   $t->get_ok('/tool/modify' => form => { dn_to_modify => "uid=boss,$P" })
     ->status_is(403)->content_like(qr/not allowed/, 'coadmin cannot modify an admin');
 
-  $t = Test::Umi->new;
-  $t->post_ok('/login' => form => { username => 'hr1', password => 'secret' })->status_is(302);
-  $t->post_ok('/tool/modify' => form => { dn_to_modify => "uid=co,$P", sn => 'X', givenName => 'Y' })
-    ->status_is(403)->content_like(qr/not allowed/, 'hr cannot modify a coadmin');
+  ($t, $tok) = login('hr1');
+  $t->post_ok('/tool/modify' => form => { dn_to_modify => "uid=co,$P", sn => 'X', givenName => 'Y', csrf_token => $tok })
+    ->status_is(403)->content_like(qr/not allowed/, 'hr cannot modify a coadmin')
+    ->content_unlike(qr/form has expired/);
 };
 
 done_testing;

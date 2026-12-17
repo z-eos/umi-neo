@@ -9,6 +9,7 @@
 
 % my ($fld, $options);
 %= form_for '/search/advanced' => (class => "injectable-form me-3", method => 'POST') => begin
+  %= csrf_field
   %= hidden_field 'ldap_subtree' => ''
 
   % $fld = 'search_history';

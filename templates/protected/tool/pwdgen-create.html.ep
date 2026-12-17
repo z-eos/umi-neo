@@ -129,7 +129,7 @@
   </div>
 % }
 
-<form id="formPwdgen" class="form-horizonal pwdgen" method="post" enctype="multipart/form-data" action="/tool/pwdgen">
+<form id="formPwdgen" class="form-horizonal pwdgen" method="post" enctype="multipart/form-data" action="/tool/pwdgen"><%= csrf_field %>
 
   <div id ="pwd_operations" class ="target-container">
 

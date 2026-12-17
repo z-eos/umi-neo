@@ -20,6 +20,7 @@
       </div>
       <div class="modal-body">
 	%= form_for '/' . $it => (class => "", method => 'POST') => begin
+	  %= csrf_field
 	  % my $po = $search_common_params->{params_orig};
 	  %= hidden_field search_base_case => $po->{search_base_case}
 	  %= hidden_field search_filter => $po->{search_filter}
@@ -55,7 +56,7 @@
 	<b class=""><%= $dn %></b>
       </div>
       <div class="modal-body">
-	<form role="form" method="POST" action="/<%= $it %>">
+	<form role="form" method="POST" action="/<%= $it %>"><%= csrf_field %>
 	  % my $po = $search_common_params->{params_orig};
 	  %= hidden_field search_base_case => $po->{search_base_case}
 	  %= hidden_field search_filter => $po->{search_filter}
@@ -96,6 +97,7 @@
 	      </h4>
 	  </div>
 	  %= form_for '/block' => (class => "", method => 'POST') => begin
+	    %= csrf_field
 	    % my $po = $search_common_params->{params_orig};
 	    %= hidden_field search_base_case => $po->{search_base_case}
 	    %= hidden_field search_filter => $po->{search_filter}
@@ -128,6 +130,7 @@
 	</h4>
       </div>
       %= form_for '/tool/moddn' => (class => "", method => 'POST') => begin
+        %= csrf_field
 	<div class="modal-body">
 	  %= hidden_field search_base_case => $po->{search_base_case}
 	  %= hidden_field search_filter => $po->{search_filter}
@@ -174,7 +177,7 @@
 		</h4>
 	    </div>
 	    <div class="modal-body">
-		<form role="form" method="POST" class="formajaxer" action="/tool/ldif-export">
+		<form role="form" method="POST" class="formajaxer" action="/tool/ldif-export"><%= csrf_field %>
 		    <div class="input-group mb-3">
 			<span class="input-group-text" id="ldap_<%= $it %><%= $i %>_label">Scope</span>
 			<select class="input-sm form-control custom-select"
@@ -223,7 +226,7 @@
 	  vCard of DN:<b><%= $dn %></b>
 	</h4>
       </div>
-      <form role="form" method="POST" class="formajaxer">
+      <form role="form" method="POST" class="formajaxer"><%= csrf_field %>
 	<div class="modal-body">
 	  vCard file contains user image/s if any, while QR code not.<br><br>
 

@@ -102,6 +102,11 @@ sub bind ($self, $dn, %o) {
   return Test::Umi::FakeLDAP::Msg->new(0);
 }
 
+sub add    ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ add    => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
+sub modify ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ modify => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
+sub delete ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ delete => $dn ];      Test::Umi::FakeLDAP::Msg->new(0) }
+sub moddn  ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ moddn  => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
+
 sub disconnect ($self) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ 'disconnect' ]; 1 }
 sub unbind     ($self) { $self->disconnect }
 
@@ -220,7 +225,8 @@ The directory knows these users, all with password C<secret>:
 
 and the management bind DN from the test config. It answers only what
 the login path asks: C<(uid=X)>, C<(memberUid=X)>, and C<compare>.
-Everything else returns an empty result.
+Everything else returns an empty result. C<add>, C<modify>, C<delete>
+and C<moddn> succeed and are only recorded in C<calls>.
 
 =head1 STATE
 

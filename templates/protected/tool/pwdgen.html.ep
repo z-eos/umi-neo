@@ -84,6 +84,7 @@
     </h3>
 
     %= form_for '/tool/pwdgen' => ( id => 'formPwdVrf', class => 'form-horizonal pwdgen', method => 'POST') => begin
+      %= csrf_field
       %= hidden_field pwd_chg_dn  => $pp{pwd_chg_dn}
       %= hidden_field pwd_chg_rdn => $pp{pwd_chg_rdn}
       %= hidden_field pwd_chg_svc => $pp{pwd_chg_svc}

@@ -16,6 +16,7 @@
 <hr>
 
 %= form_for '/tool/ldif-import' => (class => "form-horizontal", method => 'POST', enctype => 'multipart/form-data') => begin
+  %= csrf_field
   <div class="row mb-3" id="file-container">
     <label class="col-1 col-form-label text-end fw-bold" for="keyFile">File</label>
     <div class="input-sm col-11">

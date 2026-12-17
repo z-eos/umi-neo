@@ -7,6 +7,7 @@
 <hr class="m-0">
 
 %= form_for '/tool/clone' => (class => "form-horizontal mt-4", method => 'POST', enctype => 'multipart/form-data') => begin
+  %= csrf_field
   <div class="row mb-3" id="text">
     <label class="col-1 col-form-label text-end fw-bold" for="keyText">LDIF</label>
     <div class="input-sm col-11">

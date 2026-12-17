@@ -35,7 +35,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.12.0';
+our $VERSION = '0.13.0';
 
 has 'cfg' => sub { {} };
 
@@ -188,6 +188,13 @@ sub _startup_session ($self) {
 
   # markup with escaped arguments, see Umi::Html
   $self->helper( h_html => sub ($c, @a) { Umi::Html->fmt(@a) } );
+
+  # safe methods must not change anything: a link, an <img>, a page load
+  # (S5). Umi::Ldap refuses writes while the flag is set.
+  $self->hook( around_action => sub ($next, $c, $action, $last) {
+		 local $Umi::Ldap::READ_ONLY = $c->req->method =~ /^(?:GET|HEAD|OPTIONS)$/ ? 1 : 0;
+		 return $next->();
+	       });
 
   # markup in messages kept for the next request would become text in
   # the JSON session cookie: keep it as { html => ... } (see h_msg)
@@ -353,6 +360,20 @@ sub _startup_routes ($self) {
 	      $ldap->ldap->disconnect;
 
 	      $c->stash(is_user_authenticated => 1);
+
+	      # requests that may change something carry the session's CSRF
+	      # token: csrf_field in forms, X-CSRF-Token header from JS
+	      if ( $c->req->method !~ /^(?:GET|HEAD|OPTIONS)$/ ) {
+		my $token = $c->req->headers->header('X-CSRF-Token') // $c->param('csrf_token') // '';
+		if ( $token ne $c->csrf_token ) {
+		  $c->log->warn(sprintf("=== connect from %s, user %s: %s %s refused: bad CSRF token",
+					$c->tx->remote_address, $c->session('uid'),
+					$c->req->method, $c->req->url->path));
+		  $c->render(template => 'not_allowed', status => 403,
+			     debug => { error => [ 'The form has expired or did not come from this site. Reload the page and submit it again.' ] });
+		  return 0;
+		}
+	      }
 	      $self->log->info("Successfull authentication occured, protected routes are available.");
 	      return 1;
 	    }
@@ -707,7 +728,7 @@ sub _startup_routes ($self) {
     ->to('protected#version');
 
   $protected_root
-    ->get( '/chi')
+    ->post('/chi')
     ->requires(is_role => ['admin,coadmin,hr', {cmp => 'or'}])
     ->to('protected#manage_chi', command => '', key => '');
 

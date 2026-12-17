@@ -11,6 +11,7 @@
 
 % my $em = stash->{emploees};
 %= form_for '/sudo/new' => (class => "form-horizontal", method => 'POST') => begin
+  %= csrf_field
 
   <div class="row mb-3">
     %= label_for cn => 'CN', class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase', title => stash->{schema}->{cn}->{desc}

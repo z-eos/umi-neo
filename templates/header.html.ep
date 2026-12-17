@@ -80,9 +80,12 @@
 	<li><hr class="dropdown-divider"></li>
 	% if ( is_role 'admin,coadmin', {cmp => 'or'} ) {
 	  <li>
-	    <a class="dropdown-item" href="/chi?command=remove">
-	      <i class="fa-solid fa-fw fa-square-xmark"></i><span class="ms-2">Purge Cache</span>
-	    </a>
+	    <form method="POST" action="/chi" class="m-0"><%= csrf_field %>
+	      <input type="hidden" name="command" value="remove">
+	      <button type="submit" class="dropdown-item">
+		<i class="fa-solid fa-fw fa-square-xmark"></i><span class="ms-2">Purge Cache</span>
+	      </button>
+	    </form>
 	  </li>
 	% }
 	<li><hr class="dropdown-divider"></li>

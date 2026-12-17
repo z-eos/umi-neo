@@ -98,7 +98,7 @@
 	      % }
 	    </td>
 	    <td id="Server">
-	      <form role="form" id="searchMachine" method="POST" action="/search/common">
+	      <form role="form" id="searchMachine" method="POST" action="/search/common"><%= csrf_field %>
 		<input type="hidden" name="search_base_case" class="search_base_case" value="">
 		<span title="<%== $servers_alive_list->{$s} > 0 ? '' : 'absent in ou=machines (probably old stuff)' %>">
 		  <button type="submit"
@@ -163,7 +163,7 @@
 		% }
 	      </td>
 	      <td id="Servers">
-		<form role="form" id="searchMachine" method="POST" action="/search/common">
+		<form role="form" id="searchMachine" method="POST" action="/search/common"><%= csrf_field %>
 		  <input type="hidden" name="search_base_case" class="search_base_case" value="">
 		  % foreach (sort(@{$servers->{$dn}})) {
 		    <span title="<%== $server_alive->{$dn}->{$_} ? '' : 'absent in machines (most likely outdated stuff)' %>">
@@ -216,7 +216,7 @@
 		</td>
 		<td id="Servers">
 		  % if ($s ne 'none') {
-		    <form role="form" id="searchMachine" method="POST" action="/search/common">
+		    <form role="form" id="searchMachine" method="POST" action="/search/common"><%= csrf_field %>
 		      <input type="hidden" name="search_base_case" class="search_base_case" value="">
 		      <span title="<%== $server_alive->{$dn}->{$s} ? '' : 'absent in ou=machines (probably old stuff)' %>">
 			<button type="submit"

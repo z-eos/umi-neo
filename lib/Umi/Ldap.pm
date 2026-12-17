@@ -31,6 +31,10 @@ use Net::LDAP::Util qw(
 use Umi::Html;
 use Try::Tiny;
 
+# true while a safe request (GET, HEAD, OPTIONS) is dispatched: writes are
+# refused, see the around_action hook in Umi.pm and refused()
+our $READ_ONLY = 0;
+
 =head1 METHODS
 
 =head2 new
@@ -239,8 +243,31 @@ sub search {
   return $self->ldap->search( %{$o} );
 }
 
+=head2 refused
+
+  $html = $ldap->refused($operation, $dn);
+
+Log and describe a write refused because C<$Umi::Ldap::READ_ONLY> is
+set. C<add>, C<modify>, C<delete>, C<moddn> and C<ldif_read> return
+their usual error result with this message instead of writing.
+
+C<$Umi::Ldap::READ_ONLY> is true while a GET, HEAD or OPTIONS request
+is dispatched, so a link or a page load cannot change the directory;
+changes come from submitted forms (POST), which carry a CSRF token.
+
+=cut
+
+sub refused {
+  my ($self, $op, $dn) = @_;
+  $self->{app}->log->warn(sprintf('Umi::Ldap: %s %s refused: read-only (safe HTTP method) request',
+				  $op, $dn // ''));
+  return Umi::Html->fmt('%s <mark>%s</mark> refused: changes are accepted only from a submitted form',
+			$op, $dn // '');
+}
+
 sub add {
   my ($self, $dn, $attrs) = @_;
+  return { status => 'error', message => $self->refused(add => $dn) } if $READ_ONLY;
   my ($status, $message);
   my $msg = $self->ldap->add ( $dn, attrs => [%{$attrs}], );
   if ($msg->is_error()) {
@@ -256,6 +283,7 @@ sub add {
 
 sub delete {
   my ($self, $dn, $recursively, $scope) = @_;
+  return { status => 'error', message => $self->refused(delete => $dn) } if $READ_ONLY;
   $recursively = 0 if ! defined $recursively;
   $scope = 'sub' if ! defined $scope;
   my ($entries, $msg, $return, $search);
@@ -299,6 +327,7 @@ EXAMPLE:
 
 sub modify {
   my ($self, $dn, $changes ) = @_;
+  return { status => 'error', message => { html => $self->refused(modify => $dn) } } if $READ_ONLY;
   my ($status, $message);
   my $msg = $self->ldap->modify ( $dn, changes => $changes, );
   if ($msg->is_error()) {
@@ -327,6 +356,7 @@ expected input:
 
 sub moddn {
   my ($self, $args) = @_;
+  return { status => 'error', message => $self->refused(rename => $args->{src_dn}) } if $READ_ONLY;
   # $self->{app}->h_log($args);
 
   my $msg;
@@ -783,6 +813,7 @@ LDIF processing from input ldif code
 
 sub ldif_read {
   my ($self, $ldif) = @_;
+  return { debug => { error => [ $self->refused('LDIF import' => '') ] } } if $READ_ONLY;
 
   my ($file, $entry, $res);
   try {

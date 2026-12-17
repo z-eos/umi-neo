@@ -3,6 +3,7 @@
 <html lang="en" data-bs-theme="dark">
   <head>
     <meta charset="UTF-8">
+    <meta name="csrf-token" content="<%= csrf_token %>">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
     <meta name="description" content='UMI is intended to be rather flexible, though still "high level" (for use by not qualified personell), LDAP stored data, "simple" and "user-friendly" UI. https://github.com/z-eos/umi-neo'>
     <meta name="author" content="">
@@ -111,13 +112,40 @@
        minimum: 0.1            // Minimum percentage shown at start
      });
 
+     // CSRF token (S5): requests that may change something must carry it.
+     // Server-side forms have csrf_field; this covers JS requests and
+     // forms built in the browser.
+     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+     const csrfNeeded = (method, url) =>
+       !/^(GET|HEAD|OPTIONS)$/i.test(method || 'GET')
+       && new URL(url, location.href).origin === location.origin;
+
+     document.addEventListener('submit', function (e) {
+       const f = e.target;
+       if (f instanceof HTMLFormElement
+	   && (f.getAttribute('method') || '').toLowerCase() === 'post'
+	   && !f.querySelector('input[name="csrf_token"]')) {
+	 const i = document.createElement('input');
+	 i.type = 'hidden'; i.name = 'csrf_token'; i.value = csrfToken;
+	 f.appendChild(i);
+       }
+     }, true);
+
      // Monkey-patch fetch() globally
      (function () {
        const originalFetch = window.fetch;
-       window.fetch = async function (...args) {
+       window.fetch = async function (resource, init = {}) {
+	 const req = resource instanceof Request ? resource : null;
+	 const method = init.method || (req && req.method) || 'GET';
+	 const url = req ? req.url : String(resource);
+	 if (csrfNeeded(method, url)) {
+	   const headers = new Headers(init.headers || (req && req.headers) || {});
+	   headers.set('X-CSRF-Token', csrfToken);
+	   init = { ...init, headers };
+	 }
 	 NProgress.start();
 	 try {
-	   const res = await originalFetch(...args);
+	   const res = await originalFetch(resource, init);
 	   return res;
 	 } finally {
 	   NProgress.done();
@@ -133,10 +161,12 @@
 
        XMLHttpRequest.prototype.open = function (...args) {
 	 this._nprogressTracked = true;
+	 this._csrf = csrfNeeded(args[0], args[1]);
 	 return origOpen.apply(this, args);
        };
 
        XMLHttpRequest.prototype.send = function (...args) {
+	 if (this._csrf) this.setRequestHeader('X-CSRF-Token', csrfToken);
 	 if (this._nprogressTracked) {
 	   const xhr = this;
 	   const cleanup = () => {

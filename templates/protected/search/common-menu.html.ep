@@ -79,7 +79,7 @@
 	  % } else {
 	    % $action = $menu->{$item}->{act};
 	  % }
-	  <form role="form" method="POST" class="injectable-form" action="<%= $action %>">
+	  <form role="form" method="POST" class="injectable-form" action="<%= $action %>"><%= csrf_field %>
 	    % if ( $item eq 'password' ) {
 	      <input type="hidden" name="pwd_chg_dn" value="<%= $e->dn %>">
 	      %
