@@ -159,7 +159,7 @@ returns undef if it doesn't
   $app->helper( h_get_root_uid_val => sub {
 		 my ($self, $dn) = @_;
 		 my $val;
-		 my $re = qr/^.*uid=([^,]+),$app->{cfg}->{ldap}->{base}->{acc_root}$/i;
+		 my $re = qr/^.*uid=([^,]+),\Q$app->{cfg}->{ldap}->{base}->{acc_root}\E$/i;
 		 $val = $1 if $dn =~ /$re/;
 		 return $val;
 	       });
@@ -167,33 +167,49 @@ returns undef if it doesn't
 
 =head2 h_is_authorized
 
-Returns 0 or 1 depending on whether the role of the current user is superior
-to the role of the user to whom the manipulated object belongs.
+  $ok = $c->h_is_authorized($dn [, $ldap]);
 
-The current user's role number must be less than the role number of the user
-to whom the manipulated object belongs.
+Return 1 if the session user may change I<$dn>, 0 otherwise.
 
-The relationship between roles is defined by the constant `UMIAUTH` in
-`lib/Umi/Constants.pm`.
+I<$dn> belongs to the user whose root entry (C<uid=X,acc_root>) it is
+in. The session role must rank equal to or above that user's role;
+ranks come from C<UMIAUTH> in L<Umi::Constants>, lower is stronger.
+A user without a role, or with a role not in C<UMIAUTH>, ranks below
+every ranked role.
+
+Returns 1 when I<$dn> is outside any user's subtree. Returns 0 when
+the owner's role cannot be determined: LDAP error, several roles, or no
+LDAP connection. I<$ldap> is reused if given, otherwise one is opened
+with the session credentials.
 
 =cut
 
   $app->helper( h_is_authorized => sub {
-		 my ($self, $dn) = @_;
-		 # $self->h_log( $dn );
-		 my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
-		 my $uid = $self->h_get_root_uid_val($dn);
-		 # $self->h_log( $uid );
-		 my $role = $ldap->get_role($uid);
-		 # $self->h_log( $role );
+		 my ($self, $dn, $ldap) = @_;
 
-		 my $auth =
-		   defined $role
-		   && exists UMIAUTH->{role}->{$role}
-		   && UMIAUTH->{role}->{$self->session('role')} > UMIAUTH->{role}->{$role}
-		   ? 0 : 1;
+		 my $owner = $self->h_get_root_uid_val($dn // '');
+		 return 1 unless defined $owner;
 
-		 return $auth;
+		 my $deny = sub {
+		   $self->log->info(sprintf("h_is_authorized: %s (%s) denied on %s: %s",
+					    $self->session('uid') // '-', $self->session('role') // '-',
+					    $dn, shift));
+		   return 0;
+		 };
+
+		 $ldap //= Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+		 return $deny->('no LDAP connection') unless defined $ldap;
+
+		 my ($role, $err) = @{ $ldap->get_role($owner) };
+		 return $deny->("role of $owner: $err") if defined $err;
+
+		 my $rank   = UMIAUTH->{role};
+		 my $lowest = 1 + (sort { $b <=> $a } values %$rank)[0];
+		 my $mine   = $rank->{ $self->session('role') // '' } // $lowest;
+		 my $theirs = defined $role ? $rank->{$role} // $lowest : $lowest;
+
+		 return 1 if $mine <= $theirs;
+		 return $deny->(sprintf("owner %s has role %s", $owner, $role));
 	       });
 
 

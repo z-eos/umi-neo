@@ -465,36 +465,38 @@ sub last_num {
 
 =head2 get_role
 
-returns name of role uid belongs to or undef if none detected
+  ($role, $err) = @{ $ldap->get_role($uid) };
 
-returns error if more than one role detected
+Look up the role group (under C<ldap.base.system_role>) that has
+I<$uid> as C<memberUid>.
+
+  one role        [ $cn,   undef ]
+  no role         [ undef, undef ]
+  several roles   [ undef, $err  ]
+  search error    [ undef, $err  ]
+  $uid undef      [ undef, undef ]
 
 =cut
 
 sub get_role {
   my ($self, $uid) = @_;
-  my ($err, $res);
-  if ( defined $uid ) {
-    my $search_arg = { base   => $self->{app}->{cfg}->{ldap}->{base}->{system_role},
-		       filter => '(memberUid=' . $uid . ')', };
-    my $msg = $self->search( $search_arg );
-    # $self->{app}->h_log( $search_arg );
-    if ( $msg->code ) {
-      $self->{app}->h_log( $self->{app}->h_ldap_err($msg, $search_arg) );
-      $err = $self->{app}->h_ldap_err($msg, $search_arg)->{html};
-    } else {
-      #$self->{app}->h_log( $msg->entry->get_value( 'cn', asref => 1 ) );
-      if ( $msg->count && $msg->count == 1 ) {
-	$res = $msg->entry->get_value( 'cn' );
-      } elsif ( $msg->count && $msg->count == 0 ) {
-	$res = 'none';
-	$err = sprintf("root account of uid: %s does not belong to any role", $uid);
-      } else {
-	$err = sprintf("root account of uid: %s belongs to multiple roles", $uid);
-      }
-    }
+  return [ undef, undef ] unless defined $uid;
+
+  my $search_arg = { base   => $self->{app}->{cfg}->{ldap}->{base}->{system_role},
+		     filter => sprintf('(memberUid=%s)', escape_filter_value($uid)),
+		     attrs  => [ 'cn' ], };
+  my $msg = $self->search( $search_arg );
+  if ( $msg->code ) {
+    my $err = $self->{app}->h_ldap_err($msg, $search_arg);
+    $self->{app}->h_log( $err );
+    return [ undef, $err ];
   }
-  return [ $res, $err ];
+
+  return [ undef, undef ]                         if $msg->count == 0;
+  return [ $msg->entry->get_value('cn'), undef ]  if $msg->count == 1;
+  return [ undef, sprintf("uid %s belongs to %d roles: %s",
+			  $uid, $msg->count,
+			  join(', ', map { $_->get_value('cn') } $msg->entries)) ];
 }
 
 =head2 get_cert
