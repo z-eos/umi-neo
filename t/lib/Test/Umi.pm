@@ -52,6 +52,9 @@ sub reset ($class) {
 	roles    => { jdoe => 'admin', boss => 'admin', co => 'coadmin', hr1 => 'hr', op => 'operator',
 		      twin => [qw( hr coadmin )], odd => 'auditor' },
 	fail     => undef,  # qr// on search base: that search returns code 1
+	base     => {       # dn => attrs: answered on scope => base
+		      'dc=example,dc=org' => { dc => 'example', contextCSN => '20261217120000.000000Z#000000#000#000000' },
+		     },
 	privs    => { jdoe => ['ldap-all'] },
 	hidden   => {},     # uid => 1: own entry not readable after bind
 	down     => 0,      # 1: Net::LDAP->new fails
@@ -99,6 +102,11 @@ sub bind ($self, $dn, %o) {
   return Test::Umi::FakeLDAP::Msg->new(0);
 }
 
+sub add    ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ add    => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
+sub modify ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ modify => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
+sub delete ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ delete => $dn ];      Test::Umi::FakeLDAP::Msg->new(0) }
+sub moddn  ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ moddn  => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
+
 sub disconnect ($self) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ 'disconnect' ]; 1 }
 sub unbind     ($self) { $self->disconnect }
 
@@ -114,8 +122,14 @@ sub search ($self, %o) {
   return Test::Umi::FakeLDAP::Msg->new(1, 'operations error (fake)')
     if $S->{fail} && $o{base} =~ $S->{fail};
   my @e;
-  if ( $o{filter} =~ /^\(uid=([^)]*)\)$/ ) {
-    my $uid = $1;
+  # scope base on a known entry; user entries are known by their DN too
+  if ( ($o{scope} // '') eq 'base' ) {
+    my $a = $S->{base}->{$o{base}} // ($S->{users}->{$o{base}} // {})->{attrs};
+    @e = Test::Umi::FakeLDAP::Entry->new($o{base}, $a) if $a;
+  }
+  # (uid=X), or an OR-filter with an exact (uid=X) term (profile lookup)
+  elsif ( $o{filter} =~ /^\(uid=([^)]*)\)$/ || $o{filter} =~ /^\(\|.*\(uid=([^)*]+)\)/ ) {
+    my $uid = $1 // $2;
     @e = map  { Test::Umi::FakeLDAP::Entry->new($_, $S->{users}->{$_}->{attrs}) }
          grep { ($S->{users}->{$_}->{attrs}->{uid} // '') eq $uid && ! $S->{hidden}->{$uid} }
          sort keys %{$S->{users}};
@@ -140,6 +154,7 @@ sub error      ($self) { $self->{text} }
 sub error_name ($self) { $self->{code} ? 'LDAP_FAKE_ERROR' : 'LDAP_SUCCESS' }
 sub error_text ($self) { $self->{text} }
 sub error_desc ($self) { $self->{text} }
+sub server_error ($self) { $self->{server_error} // '' }
 
 package Test::Umi::FakeLDAP::Search;
 
@@ -150,6 +165,11 @@ sub count   ($self) { scalar @{$self->{entries}} }
 sub entries ($self) { @{$self->{entries}} }
 sub entry   ($self, $i = 0) { $self->{entries}->[$i] }
 sub sorted  ($self, @a) { $self->entries }
+sub as_struct ($self) {
+  return { map { my $e = $_;
+		 ($e->dn => { map { lc($_) => $e->get_value($_, asref => 1) } $e->attributes }) }
+	   $self->entries };
+}
 
 package Test::Umi::FakeLDAP::Entry;
 
@@ -205,7 +225,8 @@ The directory knows these users, all with password C<secret>:
 
 and the management bind DN from the test config. It answers only what
 the login path asks: C<(uid=X)>, C<(memberUid=X)>, and C<compare>.
-Everything else returns an empty result.
+Everything else returns an empty result. C<add>, C<modify>, C<delete>
+and C<moddn> succeed and are only recorded in C<calls>.
 
 =head1 STATE
 

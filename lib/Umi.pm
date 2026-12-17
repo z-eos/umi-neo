@@ -5,10 +5,12 @@ package Umi;
 
 use Umi::Authentication;
 use Umi::Constants qw(COUNTRIES);
+use Umi::Html;
 use Umi::Ldap;
 
 use Mojo::Base qw( Mojolicious -signatures );
 use Mojo::Util qw( dumper );
+use Scalar::Util qw( blessed );
 
 use Net::CIDR::Set;
 
@@ -33,7 +35,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.11.3';
+our $VERSION = '0.13.0';
 
 has 'cfg' => sub { {} };
 
@@ -177,11 +179,44 @@ sub _startup_session ($self) {
 		  my $ret;
 		  my $np = np $data, caller_info => 0, show_dualvar => 'off';
 		  if ( $html == 1 ) {
-		    $ret = sprintf('<pre class="%s">%s</pre>', $class, $np );
+		    $ret = Umi::Html->fmt('<pre class="%s">%s</pre>', $class, $np );
 		  } else {
 		    $ret = $np;
 		  }
 		  return $ret;
+		});
+
+  # markup with escaped arguments, see Umi::Html
+  $self->helper( h_html => sub ($c, @a) { Umi::Html->fmt(@a) } );
+
+  # safe methods must not change anything: a link, an <img>, a page load
+  # (S5). Umi::Ldap refuses writes while the flag is set.
+  $self->hook( around_action => sub ($next, $c, $action, $last) {
+		 local $Umi::Ldap::READ_ONLY = $c->req->method =~ /^(?:GET|HEAD|OPTIONS)$/ ? 1 : 0;
+		 return $next->();
+	       });
+
+  # markup in messages kept for the next request would become text in
+  # the JSON session cookie: keep it as { html => ... } (see h_msg)
+  $self->hook( after_dispatch => sub ($c) {
+		 my $s = $c->session;
+		 Umi::Html::freeze($s->{debug}) if $s->{debug};
+		 Umi::Html::freeze($s->{new_flash}->{debug})
+		   if ref $s->{new_flash} eq 'HASH' && $s->{new_flash}->{debug};
+	       });
+
+  # one debug message item, ready for <%= %>: markup stays markup
+  # (Umi::Html, or { html => ... } after a trip through the session),
+  # anything else is text
+  $self->helper(
+		h_msg => sub ($c, $item) {
+		  return $item if blessed $item && $item->isa('Mojo::ByteStream');
+		  if ( ref $item eq 'HASH' && defined $item->{html} ) {
+		    my $h = $item->{html};
+		    return $h if blessed $h && $h->isa('Mojo::ByteStream');
+		    return Umi::Html->new($h) unless ref $h;
+		  }
+		  return ref $item ? dumper($item) : $item // '';
 		});
 
   # Helper to set user session after successful authentication
@@ -325,6 +360,20 @@ sub _startup_routes ($self) {
 	      $ldap->ldap->disconnect;
 
 	      $c->stash(is_user_authenticated => 1);
+
+	      # requests that may change something carry the session's CSRF
+	      # token: csrf_field in forms, X-CSRF-Token header from JS
+	      if ( $c->req->method !~ /^(?:GET|HEAD|OPTIONS)$/ ) {
+		my $token = $c->req->headers->header('X-CSRF-Token') // $c->param('csrf_token') // '';
+		if ( $token ne $c->csrf_token ) {
+		  $c->log->warn(sprintf("=== connect from %s, user %s: %s %s refused: bad CSRF token",
+					$c->tx->remote_address, $c->session('uid'),
+					$c->req->method, $c->req->url->path));
+		  $c->render(template => 'not_allowed', status => 403,
+			     debug => { error => [ 'The form has expired or did not come from this site. Reload the page and submit it again.' ] });
+		  return 0;
+		}
+	      }
 	      $self->log->info("Successfull authentication occured, protected routes are available.");
 	      return 1;
 	    }
@@ -679,7 +728,7 @@ sub _startup_routes ($self) {
     ->to('protected#version');
 
   $protected_root
-    ->get( '/chi')
+    ->post('/chi')
     ->requires(is_role => ['admin,coadmin,hr', {cmp => 'or'}])
     ->to('protected#manage_chi', command => '', key => '');
 

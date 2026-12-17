@@ -3,6 +3,8 @@
 package Umi::Controller::Protected;
 
 use Mojo::Base 'Mojolicious::Controller', -signatures;
+
+use Umi::Html;
 use Mojo::Util qw(b64_encode dumper trim);
 use Mojo::JSON qw(decode_json encode_json to_json);
 
@@ -131,11 +133,11 @@ sub delete ($self) {
 	my $mesg = $ldap->modify( $_, [ delete => [ member => $p->{delete_dn}, ], ], );
 	if ( $mesg->{status} eq 'error' ) {
 	  push @{$debug{error}},
-	    sprintf('Error deleting <mark>%s</mark> from group:%s</br>%s',
+	    Umi::Html->fmt('Error deleting <mark>%s</mark> from group:%s</br>%s',
 		    $p->{delete_dn}, $_, $mesg->{message}->{html});
 	} else {
 	  push @{$debug{ok}},
-	    sprintf('<mark>%s</mark> successfully deleted from %s',
+	    Umi::Html->fmt('<mark>%s</mark> successfully deleted from %s',
 		    $p->{delete_dn}, $mesg->{message}->{html});
 	}
       }
@@ -691,7 +693,7 @@ sub pwdgen ($self) {
 	  $pwd_from_ldap = $search->entry->get_value('userPassword');
 	  $self->h_log($pwd_from_ldap);
 	  $match = $pwd_from_ldap eq $pwdgen->{ssha} ? 1 : 0;
-	  $self->stash({debug => { $match ? 'ok' : 'warn' => [ sprintf('provided password <span class="badge text-bg-secondary user-select-all">%s</span> %s',
+	  $self->stash({debug => { $match ? 'ok' : 'warn' => [ Umi::Html->fmt('provided password <span class="badge text-bg-secondary user-select-all">%s</span> %s',
 								       $pwdgen->{clear},
 								       $match ? 'match' : 'does not match') ]
 				 }});
@@ -702,14 +704,14 @@ sub pwdgen ($self) {
 	  # $self->h_log( $self->{app}->h_ldap_err($mesg, undef) ) if $mesg->code;
 	  $self->stash({debug =>
 			{ $mesg->{status} => [ $mesg->{message}->{html},
-					       sprintf('new password: <span class="badge text-bg-secondary user-select-all">%s</span>',
+					       Umi::Html->fmt('new password: <span class="badge text-bg-secondary user-select-all">%s</span>',
 						       $pwdgen->{clear}),
 					       $qr->{html} ]
 			}});
 	}
       } else {
 	$self->stash({debug =>
-		      { ok  => [ sprintf('<span class="badge text-bg-secondary user-select-all">%s</span>',
+		      { ok  => [ Umi::Html->fmt('<span class="badge text-bg-secondary user-select-all">%s</span>',
 					 $pwdgen->{clear}),
 				 $qr->{html} ]
 		      }});
@@ -738,7 +740,7 @@ sub translit ($self) {
   my $p = $self->req->params->to_hash;
   $self->stash( params => $p );
   return $self->render( template => 'protected/tool/translit',
-			debug => { ok => [ sprintf('<div class="user-select-all my-4 text-center fs-3">%s</div>', $self->h_translit($p->{text})) ] } );
+			debug => { ok => [ Umi::Html->fmt('<div class="user-select-all my-4 text-center fs-3">%s</div>', $self->h_translit($p->{text})) ] } );
 }
 
 sub keygen_ssh ($self) {
@@ -2218,13 +2220,13 @@ sub onboarding ($self) {
       $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code && $search->code != LDAP_NO_SUCH_OBJECT;
       if ($search->code && $search->code == LDAP_NO_SUCH_OBJECT) {
 	$service->{$svc}->{exists} = 0;
-	push @{$debug{ok}}, sprintf("You don't have account for service <mark>%s</mark>, will be created", $svc)
+	push @{$debug{ok}}, Umi::Html->fmt("You don't have account for service <mark>%s</mark>, will be created", $svc)
 	  if ! $v->has_data;
       } else {
 	foreach my $e ($search->entries) {
 	  $service->{$svc}->{exists} = 1;
 	  push @{$service->{$svc}->{acc}}, $e;
-	  push @{$debug{warn}}, sprintf("Service <mark>%s</mark> account, login: <mark>%s</mark>, exists (created on %s)",
+	  push @{$debug{warn}}, Umi::Html->fmt("Service <mark>%s</mark> account, login: <mark>%s</mark>, exists (created on %s)",
 					$svc, $e->get_value('uid'), $e->get_value('createTimestamp'))
 	    if ! $v->has_data;
 	}

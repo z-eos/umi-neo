@@ -28,7 +28,12 @@ use Net::LDAP::Util qw(
 			time_to_generalizedTime
 		     );
 
+use Umi::Html;
 use Try::Tiny;
+
+# true while a safe request (GET, HEAD, OPTIONS) is dispatched: writes are
+# refused, see the around_action hook in Umi.pm and refused()
+our $READ_ONLY = 0;
 
 =head1 METHODS
 
@@ -157,13 +162,13 @@ sub err {
 	     supplementary => '',
 	    };
 
-  $err->{supplementary} .= sprintf('<li><h6><b>matchedDN:</b><small> %s</small><h6></li>', $err->{matchedDN})
+  $err->{supplementary} = Umi::Html->fmt('<li><h6><b>matchedDN:</b><small> %s</small><h6></li>', $err->{matchedDN})
     if $err->{matchedDN} ne '';
 
-  $err->{supplementary} = '<div class=""><ul class="list-unstyled">' . $err->{supplementary} . '</ul></div>'
+  $err->{supplementary} = Umi::Html->fmt('<div class=""><ul class="list-unstyled">%s</ul></div>', $err->{supplementary})
     if $err->{supplementary} ne '';
 
-  $err->{html} = sprintf( 'call from <b><em>%s</em></b>: <dl class="row mt-3 w-100">
+  $err->{html} = Umi::Html->fmt( 'call from <b><em>%s</em></b>: <dl class="row mt-3 w-100">
   <dt class="col-2 text-end">DN</dt>
   <dd class="col-10 font-monospace">%s</dd>
   <dt class="col-2 text-end">admin note</dt>
@@ -186,7 +191,7 @@ sub err {
 
 			  defined $self->{app}->{cfg}->{ldap}->{err}->{$mesg->code} &&
 			  $self->{app}->{cfg}->{ldap}->{err}->{$mesg->code} ne ''
-			  ? $self->{app}->{cfg}->{ldap}->{err}->{$mesg->code}
+			  ? Umi::Html->new($self->{app}->{cfg}->{ldap}->{err}->{$mesg->code}) # config: trusted markup
 			  : '',
 
 			  $err->{supplementary},
@@ -238,8 +243,31 @@ sub search {
   return $self->ldap->search( %{$o} );
 }
 
+=head2 refused
+
+  $html = $ldap->refused($operation, $dn);
+
+Log and describe a write refused because C<$Umi::Ldap::READ_ONLY> is
+set. C<add>, C<modify>, C<delete>, C<moddn> and C<ldif_read> return
+their usual error result with this message instead of writing.
+
+C<$Umi::Ldap::READ_ONLY> is true while a GET, HEAD or OPTIONS request
+is dispatched, so a link or a page load cannot change the directory;
+changes come from submitted forms (POST), which carry a CSRF token.
+
+=cut
+
+sub refused {
+  my ($self, $op, $dn) = @_;
+  $self->{app}->log->warn(sprintf('Umi::Ldap: %s %s refused: read-only (safe HTTP method) request',
+				  $op, $dn // ''));
+  return Umi::Html->fmt('%s <mark>%s</mark> refused: changes are accepted only from a submitted form',
+			$op, $dn // '');
+}
+
 sub add {
   my ($self, $dn, $attrs) = @_;
+  return { status => 'error', message => $self->refused(add => $dn) } if $READ_ONLY;
   my ($status, $message);
   my $msg = $self->ldap->add ( $dn, attrs => [%{$attrs}], );
   if ($msg->is_error()) {
@@ -247,7 +275,7 @@ sub add {
     $message->{caller} = 'call to Umi::Ldap::add from ' . (caller(1))[3] . ': ';
     $status = 'error';
   } else {
-    $message->{html} = sprintf('DN: %s has been successfully added.', $dn);
+    $message->{html} = Umi::Html->fmt('DN: %s has been successfully added.', $dn);
     $status = 'ok';
   }
   return {status => $status, message => $message->{html}};
@@ -255,6 +283,7 @@ sub add {
 
 sub delete {
   my ($self, $dn, $recursively, $scope) = @_;
+  return { status => 'error', message => $self->refused(delete => $dn) } if $READ_ONLY;
   $recursively = 0 if ! defined $recursively;
   $scope = 'sub' if ! defined $scope;
   my ($entries, $msg, $return, $search);
@@ -298,6 +327,7 @@ EXAMPLE:
 
 sub modify {
   my ($self, $dn, $changes ) = @_;
+  return { status => 'error', message => { html => $self->refused(modify => $dn) } } if $READ_ONLY;
   my ($status, $message);
   my $msg = $self->ldap->modify ( $dn, changes => $changes, );
   if ($msg->is_error()) {
@@ -305,7 +335,7 @@ sub modify {
     $message->{caller} = 'call to Umi::Ldap::modify from ' . (caller(1))[3] . ': ';
     $status = 'error';
   } else {
-    $message->{html} = sprintf('DN: %s has been successfully modified.', $dn);
+    $message->{html} = Umi::Html->fmt('DN: %s has been successfully modified.', $dn);
     $status = 'ok';
   }
   return {status => $status, message => $message};
@@ -326,6 +356,7 @@ expected input:
 
 sub moddn {
   my ($self, $args) = @_;
+  return { status => 'error', message => $self->refused(rename => $args->{src_dn}) } if $READ_ONLY;
   # $self->{app}->h_log($args);
 
   my $msg;
@@ -344,7 +375,7 @@ sub moddn {
   if ($msg->is_error()) {
     $return = { status => 'error', message => $self->err( $msg, 0, $args->{src_dn} )->{html} };
   } else {
-    $return = { status => 'ok', message => sprintf('Entry with DN: <mark>%s</mark> successfully renamed, new RDN: <mark class="bg-success">%s</mark>',
+    $return = { status => 'ok', message => Umi::Html->fmt('Entry with DN: <mark>%s</mark> successfully renamed, new RDN: <mark class="bg-success">%s</mark>',
 						   $args->{src_dn}, $args->{newrdn}) };
   }
   # $self->{app}->h_log($return);
@@ -782,6 +813,7 @@ LDIF processing from input ldif code
 
 sub ldif_read {
   my ($self, $ldif) = @_;
+  return { debug => { error => [ $self->refused('LDIF import' => '') ] } } if $READ_ONLY;
 
   my ($file, $entry, $res);
   try {
@@ -808,7 +840,7 @@ sub ldif_read {
 	$self->{app}->h_log( $self->err($mesg) );
 	return {debug => {error => [ $self->err($mesg)->{html} ]}};
       } else {
-	push @{$res->{debug}->{ok}}, '<mark>' . $entry->dn . '</mark> successfully added';
+	push @{$res->{debug}->{ok}}, Umi::Html->fmt('<mark>%s</mark> successfully added', $entry->dn);
       }
     }
   }

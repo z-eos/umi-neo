@@ -11,6 +11,7 @@
 % my $repositories = stash->{repositories};
 
 %= form_for '/docker/registry/namespace' => {class => "form-control"} => (method => 'POST') => begin
+  %= csrf_field
 
   % if ( defined $dn_to_modify_docker_registry_namespace ) {
     %= hidden_field dn_to_modify_docker_registry_namespace => $dn_to_modify_docker_registry_namespace

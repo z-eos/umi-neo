@@ -12,6 +12,7 @@
 % my $p = stash->{project_new_params};
 % my $option_checked = '';
 %= form_for '/docker/registry/namespace/' . $action => (class => "form-horizontal", method => 'POST') => begin
+  %= csrf_field
 
   % if ( $action eq 'modify' ) {
     %= hidden_field proj_to_modify => 'proj_to_modify', id => 'proj_to_modify', value => exists stash->{from_form}->{proj_to_modify} ? stash->{from_form}->{proj_to_modify} : ''

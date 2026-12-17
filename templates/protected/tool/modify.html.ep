@@ -16,6 +16,7 @@
 % my $i = 0;
 % my $id = '';
 %= form_for '/tool/modify' => (method => 'post', id => 'modify-form', enctype => 'multipart/form-data', class => 'injectable-form form-horizontal') => begin
+  %= csrf_field
   %= hidden_field dn_to_modify => $entry->dn, id => 'dn_to_modify'
   %= hidden_field attr_to_add => stash('attr_to_add'), id => 'attr_to_add'
   % if ( ! defined $attr_to_add ) {
@@ -155,7 +156,7 @@
       <div class="modal-body">
 	<form method="POST" id="modify-modal-form" enctype="multipart/form-data"
 	      class="form-horizontal formajaxer pt-3"
-	      action="/tool/modify">
+	      action="/tool/modify"><%= csrf_field %>
 	  <input type="hidden" name="dn_to_modify" id="dn_to_modify" value="<%= $entry->dn %>">
 	  <div class="form-group row">
 	    <label class="col-sm-3 text-end h6">objectClass:</label>

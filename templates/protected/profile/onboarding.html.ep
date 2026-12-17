@@ -67,6 +67,7 @@
 
 % if ( ! defined $is_submited ) {
   %= form_for '/onboarding' => {class => "form-horizontal"} => (method => 'POST') => begin
+    %= csrf_field
     %= hidden_field dn_to_onboard => 'dn_to_onboard', id => 'dn_to_onboard', value => session->{user_obj}->{dn}
     %= submit_button 'Do, onboard me', class => 'btn btn-success fw-bold text-uppercase my-3'
   % end

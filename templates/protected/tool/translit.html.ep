@@ -6,6 +6,7 @@
 <hr>
 
 %= form_for '/tool/translit' => {class => "form-horizontal"} => (method => 'POST') => begin
+  %= csrf_field
 
   <div class="form-group row mt-3">
     <label class="col text-uppercase text-end fw-bold control-label" for="toqr">Text to transliterate</label>

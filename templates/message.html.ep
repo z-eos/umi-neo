@@ -76,14 +76,14 @@
       % }
 
       <ul id="debug-<%= $k %>" class="list-unstyled <%= $k eq 'error' ? 'my-0' : 'mt-2' %>">
-	% my $li = join '',
-	%               map {
-	  %                     $k eq 'error'
-	  %                     ? '<li><pre class="umi-text-tiny">' . $_ . '</pre></li>'
-	  %                     : "<li>$_</li>"
-	  %                 }
-	  %             @{ $debug->{$k} };
-	<%== $li %>
+	%# items are text unless marked as markup (Umi::Html), see h_msg
+	% for my $item (@{ $debug->{$k} }) {
+	  % if ( $k eq 'error' ) {
+	<li><pre class="umi-text-tiny"><%= h_msg $item %></pre></li>
+	  % } else {
+	<li><%= h_msg $item %></li>
+	  % }
+	% }
       </ul>
 
       <button type="button" class="umi-btn-close" data-bs-dismiss="alert" aria-label="Close">
@@ -93,7 +93,9 @@
 
       <pre class="m-0 text-center umi-text-tiny">
 	<%= sprintf("%s %s://%s:%s%s", $c->req->method // '', $c->req->url->base->scheme // '', $c->req->url->base->host // '', $c->req->url->base->port // '', $c->req->url->path // '') =%>
-	<%== '<br />query pairs: ' . dumper($c->req->url->query->pairs) if @{$c->req->url->query->pairs} =%>
+	% if ( @{$c->req->url->query->pairs} ) {
+	<br /><%= 'query pairs: ' . dumper($c->req->url->query->pairs) =%>
+	% }
       </pre>
     </div>
   % }

@@ -10,7 +10,7 @@
 
 % my $root_uid = session('user_obj')->{dn};
 % my ($dn, $v, %dg);
-% my $na = '<i class="text-muted text-opacity-50">unavailable</i>';
+% my $na = b('<i class="text-muted text-opacity-50">unavailable</i>');
 % my $iterator = 0;
 % foreach $dn (sort keys %$profiled_user) {
   % $v = $profiled_user->{$dn};
@@ -36,7 +36,7 @@
       <div class="col-xs-6 col-md-7">
 	<div class="card-body">
 	  % my $fullname = sprintf("%s %s", $v->{givenname}->[0] // '&mldr;', $v->{sn}->[0] // '&mldr;');
-	  <h4 class="card-title fw-bold bg-secondary px-5 py-1<%= ' text-' . $dg{$v->{gidnumber}->[0]}->{col} if exists $dg{$v->{gidnumber}->[0]} %>"><%== h_decode_text $fullname %>
+	  <h4 class="card-title fw-bold bg-secondary px-5 py-1<%= ' text-' . $dg{$v->{gidnumber}->[0]}->{col} if exists $dg{$v->{gidnumber}->[0]} %>"><%= h_decode_text $fullname %>
 	    <a href="/profile/modify/<%= $v->{uid}->[0] %>" class="btn btn-sm btn-secondary">
 	      <i class="fa-solid fa-gears"></i>
 	    </a>
@@ -54,19 +54,19 @@
 	    % }
 
 	    <dt class="col-1 text-md-end" title="title"><i class="fa-lg fa-solid fa-user-graduate"></i></dt>
-	    <dd class="col-11 user-select-all"><%== h_as_struct_decode $v, 'title' %></dd>
+	    <dd class="col-11 user-select-all"><%= h_as_struct_decode $v, 'title' %></dd>
 
 	    <dt class="col-1 text-md-end" title="description"><i class="fa-lg fa-solid fa-feather-pointed"></i></dt>
-	    <dd class="col-11 user-select-all"><%== h_as_struct_decode $v, 'description' %></dd>
+	    <dd class="col-11 user-select-all"><%= h_as_struct_decode $v, 'description' %></dd>
 
 	    <dt class="col-1 text-md-end" title="uid">ID</dt>
-	    <dd class="col-11 user-select-all"><%== exists $v->{uid} ? $v->{uid}->[0] : $na %></dd>
+	    <dd class="col-11 user-select-all"><%= exists $v->{uid} ? $v->{uid}->[0] : $na %></dd>
 
 	    % if ($dn eq $root_uid) {
 	      <dt class="col-1 text-md-end" title="password">
 		<i class="fa-solid fa-fingerprint text-danger me-1"></i>
 	      <dd class="col-11 user-select-all">
-		<form id="searchMachine" method="POST" action="/tool/pwdgen">
+		<form id="searchMachine" method="POST" action="/tool/pwdgen"><%= csrf_field %>
 		  <input type="hidden" name="pwd_chg_dn"  value="<%= $dn %>">
 		  <input type="hidden" name="pwd_chg_svc" value="">
 		  <input type="hidden" name="pwd_chg_rdn" value="">
@@ -81,27 +81,27 @@
 
 	    %# !!! WARNING FIX error check for existance of all used values
 	    <dt class="col-1 text-md-end" title="Email"><i class="fa-lg fa-solid fa-at"></i></dt>
-	    <dd class="col-11 user-select-all"><%== exists $v->{mail} ? sprintf('<a href="mailto:%s">%s</a>', $v->{mail}->[0], $v->{mail}->[0]) : $na %></dd>
+	    <dd class="col-11 user-select-all"><%= exists $v->{mail} ? h_html('<a href="mailto:%s">%s</a>', $v->{mail}->[0], $v->{mail}->[0]) : $na %></dd>
 
 	    <dt class="col-1 text-md-end" title="Telephone Number"><i class="fa-lg fa-solid fa-phone"></i></dt>
-	    <dd class="col-11 user-select-all"><%== exists $v->{telephonenumber} && scalar @{$v->{telephonenumber}} > 0 ? join '<br>', @{$v->{telephonenumber}} : $na %></dd>
+	    <dd class="col-11 user-select-all"><%= exists $v->{telephonenumber} && @{$v->{telephonenumber}} ? h_html(join('<br>', ('%s') x @{$v->{telephonenumber}}), @{$v->{telephonenumber}}) : $na %></dd>
 
 	    <dt class="col-1 text-md-end" title="Instant Messenger"><i class="fa-lg fa-solid fa-message"></i></dt>
-	    <dd class="col-11 user-select-all"><%== exists $v->{umiuserim} && scalar @{$v->{umiuserim}} > 0 ? join '<br>', @{$v->{umiuserim}} : $na %></dd>
+	    <dd class="col-11 user-select-all"><%= exists $v->{umiuserim} && @{$v->{umiuserim}} ? h_html(join('<br>', ('%s') x @{$v->{umiuserim}}), @{$v->{umiuserim}}) : $na %></dd>
 
 	    <dt class="col-1 text-md-end" title="Location: City, Country"><i class="fa-lg fa-solid fa-location-dot"></i></dt>
-	    <dd class="col-11 user-select-all"><%== h_as_struct_decode $v, 'l' %>, <%== h_as_struct_decode $v, 'umiusercountryofresidence' %></dd>
+	    <dd class="col-11 user-select-all"><%= h_as_struct_decode $v, 'l' %>, <%= h_as_struct_decode $v, 'umiusercountryofresidence' %></dd>
 
 	    <dt class="col-1 text-md-end" title="Birth Date"><i class="fa-lg fa-solid fa-cake-candles"></i></dt>
 	    <dd class="col-11 user-select-all">
-	      <%== exists $v->{umiuserdateofbirth}
+	      <%= exists $v->{umiuserdateofbirth}
 	      ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateofbirth}->[0])))
 	      : $na %>
 	    </dd>
 
 	    <dt class="col-1 text-md-end" title="Hire Date"><i class="fa-lg fa-solid fa-calendar-plus"></i></dt>
 	    <dd class="col-11 user-select-all">
-	      <%== exists $v->{umiuserdateofemployment}
+	      <%= exists $v->{umiuserdateofemployment}
 	      ? strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateofemployment}->[0])))
 	      : $na %>
 	    </dd>
@@ -109,7 +109,7 @@
 	    % if ( exists $v->{umiuserdateoftermination} ) {
 	      <dt class="col-1 text-md-end" title="Termination Date"><i class="fa-lg fa-solid fa-calendar-xmark"></i></dt>
 	      <dd class="col-11 user-select-all">
-		<%== strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateoftermination}->[0]))) %>
+		<%= strftime( "%F", localtime(generalizedTime_to_time($v->{umiuserdateoftermination}->[0]))) %>
 	      </dd>
 	    % }
 
@@ -170,7 +170,7 @@
 			  %# <td colspan="2" class="kludge-minus-700px">
 			  <td colspan="2" class="text-break">
 			    % if ($_ =~ /^ssh/) {
-			      <form id="searchMachine" method="POST" action="/tool/modify">
+			      <form id="searchMachine" method="POST" action="/tool/modify"><%= csrf_field %>
 				<input type="hidden" name="dn_to_modify"  value="<%= $l %>">
 				<input type="hidden" name="attr_to_modify" value="sshPublicKey">
 				<button type="submit" class="btn btn-sm umi-text-xs ms-2">
@@ -181,7 +181,7 @@
 			    % } elsif ( $services->{$dn}->{$_}->{auth} )
 			    % {
 			      % if (is_role('admin,coadmin', {cmp => 'or'}) || $l =~ /.*$root_uid/) {
-				<form id="searchMachine" method="POST" action="/tool/pwdgen">
+				<form id="searchMachine" method="POST" action="/tool/pwdgen"><%= csrf_field %>
 				  <input type="hidden" name="pwd_chg_dn"  value="<%= $l %>">
 				  <input type="hidden" name="pwd_chg_svc" value="<%= $_ %>">
 				  <input type="hidden" name="pwd_chg_rdn" value="<%= $services->{$dn}->{$_}->{obj}->{$l}->{uid}->[0] // $services->{$dn}->{$_}->{obj}->{$l}->{cn}->[0] %>">
@@ -251,7 +251,7 @@
 		<dd class="col-11">
 		  <details>
 		    <summary>servers</summary>
-		    <form role="form" id="searchMachine" method="POST" action="/search/common">
+		    <form role="form" id="searchMachine" method="POST" action="/search/common"><%= csrf_field %>
 		      <input type="hidden" name="search_base_case" class="search_base_case" value="">
 		      % foreach (sort(@{$servers->{$dn}})) {
 			<span title="<%== $server_alive->{$dn}->{$_} ? '' : 'absent in machines (probably old stuff)' %>">

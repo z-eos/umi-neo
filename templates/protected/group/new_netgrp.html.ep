@@ -9,6 +9,7 @@
 <hr>
 
 %= form_for '/netgroup/new' => {class => "form-horizontal"} => (method => 'POST') => begin
+  %= csrf_field
 
   % if ( defined $dn_to_modify_netgr ) {
     %= hidden_field dn_to_modify_netgr => $dn_to_modify_netgr

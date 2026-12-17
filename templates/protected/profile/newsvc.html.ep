@@ -9,6 +9,7 @@
 <hr class="p-1">
 
 %= form_for '/profile/newsvc' => {class => "form-horizontal"} => (method => 'POST', enctype => 'multipart/form-data', id => 'dynamicForm') => begin
+  %= csrf_field
 
   %= hidden_field dn_to_new_svc => $dn_to_new_svc
 

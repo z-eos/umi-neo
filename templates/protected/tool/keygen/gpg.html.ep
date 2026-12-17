@@ -6,7 +6,8 @@
 </h3>
 <hr>
 
-%= form_for '/tool/keygen/gpg' => (class => "form-horizontal", method => 'GET') => begin
+%= form_for '/tool/keygen/gpg' => (class => "form-horizontal", method => 'POST') => begin
+  %= csrf_field
   <div class="input-group mb-3">
     <span class="input-group-text">Key Type</span>
     %= select_field key_type => ['eddsa', 'RSA'], id => 'key_type', class => 'form-select'

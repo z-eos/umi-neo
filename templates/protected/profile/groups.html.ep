@@ -7,6 +7,7 @@
 <hr class="pb-3">
 
 %= form_for '/profile/groups' => {class => "form-horizontal"} => (method => 'POST') => begin
+  %= csrf_field
   %= hidden_field dn_to_group => 'dn_to_group', id => 'dn_to_group', value => $dn_to_group
   <div class="row mb-3" title="groups">
     <div class="col">

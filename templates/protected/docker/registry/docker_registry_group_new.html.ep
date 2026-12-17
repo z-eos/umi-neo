@@ -13,6 +13,7 @@
 
 %# = form_for '/docker/registry/group/' . $action => (class => "form-horizontal", method => 'POST') => begin
 %= form_for '/docker/registry/group/new' => (class => "form-horizontal", method => 'POST') => begin
+  %= csrf_field
 
     % if ( defined $dn_to_modify_docker_registry_group ) {
     %= hidden_field dn_to_modify_docker_registry_group => $dn_to_modify_docker_registry_group

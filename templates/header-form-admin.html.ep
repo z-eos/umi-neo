@@ -5,7 +5,7 @@
       id="searchby"
       method="POST"
       action="/search/common"
->
+><%= csrf_field %>
 
   <div class="input-group flex-grow-1">
     <div class="input-group-prepend">

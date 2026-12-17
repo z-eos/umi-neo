@@ -1,6 +1,7 @@
 %# -*- mode: web; eval: (follow-mode) -*-
 
 %= form_for 'login' => (class => 'form-login', method => 'POST', id => 'index') => begin
+  %= csrf_field
 
     <div class="row row-login">
 
