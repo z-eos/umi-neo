@@ -2,9 +2,10 @@
 
 use Mojo::Base -strict;
 use Test::More;
-use Test::Mojo;
+use lib q(t/lib);
+use Test::Umi;
 
-my $t = Test::Mojo->new('Umi');
+my $t = Test::Umi->new;
 
 $t->get_ok('/public')->status_is(200)->content_like(qr/Login/i);
 
