@@ -111,10 +111,9 @@ sub delete ($self) {
 
   my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
 
-  my $auth = $self->h_is_authorized($p->{delete_dn});
-  $self->h_log($auth);
+  my $auth = $self->h_is_authorized($p->{delete_dn}, $ldap);
 
-  return $self->render(template => 'not_allowed',
+  return $self->render(template => 'not_allowed', status => 403,
 		       debug => { warn => ['attempt to delete dn: ' . $p->{delete_dn}]})
     unless $auth;
 
@@ -925,7 +924,7 @@ sub modify ($self) {
   ##############################################
   my $auth = $self->h_is_authorized($p->{dn_to_modify});
   # $self->h_log($auth);
-  return $self->render(template => 'not_allowed',
+  return $self->render(template => 'not_allowed', status => 403,
 		       debug => { warn => ['attempt to modify dn: ' . $p->{dn_to_modify}]}) unless $auth;
 
   my $v = $self->validation;

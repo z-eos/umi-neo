@@ -46,8 +46,12 @@ sub reset ($class) {
 				     attrs => { uid => 'jdoe', givenName => 'John', sn => 'Doe',
 						cn  => 'John Doe', mail => 'jdoe@example.org' } },
 		  'cn=umi-ro,ou=bind,ou=system,dc=example,dc=org' => { pwd => 'test-bind-pw', attrs => {} },
+		  map { ("uid=$_,$p" => { pwd => 'secret', attrs => { uid => $_, givenName => ucfirst, sn => 'Test' } }) }
+		  qw( boss co hr1 op plain twin odd ),
 		 },
-	roles    => { jdoe => 'admin' },
+	roles    => { jdoe => 'admin', boss => 'admin', co => 'coadmin', hr1 => 'hr', op => 'operator',
+		      twin => [qw( hr coadmin )], odd => 'auditor' },
+	fail     => undef,  # qr// on search base: that search returns code 1
 	privs    => { jdoe => ['ldap-all'] },
 	hidden   => {},     # uid => 1: own entry not readable after bind
 	down     => 0,      # 1: Net::LDAP->new fails
@@ -107,6 +111,8 @@ sub compare ($self, $dn, %o) {
 sub search ($self, %o) {
   my $S = \%Test::Umi::FakeLDAP::S;
   push @{$S->{calls}}, [ search => $o{base}, $o{filter} ];
+  return Test::Umi::FakeLDAP::Msg->new(1, 'operations error (fake)')
+    if $S->{fail} && $o{base} =~ $S->{fail};
   my @e;
   if ( $o{filter} =~ /^\(uid=([^)]*)\)$/ ) {
     my $uid = $1;
@@ -115,7 +121,7 @@ sub search ($self, %o) {
          sort keys %{$S->{users}};
   } elsif ( $o{filter} =~ /^\(memberUid=([^)]*)\)$/ ) {
     my $uid = $1;
-    my @cn = $o{base} =~ /^ou=roles,/      ? grep { defined } $S->{roles}->{$uid}
+    my @cn = $o{base} =~ /^ou=roles,/      ? grep { defined } map { ref ? @$_ : $_ } $S->{roles}->{$uid}
            : $o{base} =~ /^ou=privileges,/ ? @{$S->{privs}->{$uid} // []}
            : ();
     @e = map { Test::Umi::FakeLDAP::Entry->new("cn=$_,$o{base}", { cn => $_ }) } @cn;
@@ -187,7 +193,16 @@ directory, so no LDAP server and no F<conf/umi.yml> are needed.
 C<new> builds the app from a fresh copy of F<t/conf/umi.yml>, passed
 to L<Test::Mojo> as a config override, and resets the directory.
 
-The directory knows user C<jdoe> (password C<secret>, role C<admin>)
+The directory knows these users, all with password C<secret>:
+
+  jdoe, boss   admin
+  co           coadmin
+  hr1          hr
+  op           operator
+  plain        no role
+  twin         hr and coadmin
+  odd          auditor (not in UMIAUTH)
+
 and the management bind DN from the test config. It answers only what
 the login path asks: C<(uid=X)>, C<(memberUid=X)>, and C<compare>.
 Everything else returns an empty result.
@@ -196,6 +211,7 @@ Everything else returns an empty result.
 
 C<%Test::Umi::FakeLDAP::S> keys: C<users>, C<roles>, C<privs>,
 C<hidden> (uid whose own entry is unreadable), C<down> (connect fails),
-C<tls> (STARTTLS result code or C<die>), C<compare>, C<calls>.
+C<tls> (STARTTLS result code or C<die>), C<compare>, C<fail> (regexp:
+searches with a matching base return an error), C<calls>.
 
 =cut
