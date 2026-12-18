@@ -117,7 +117,7 @@ sub create_or_update ($self) {
 		 domain => 'associatedDomain',
 		 ipaddr => 'ipHostNumber',
 		 status => 'grayStatus',
-		 cpu_count => 'ipHostNumber',
+		 cpu_count => 'grayCPUCount',
 		 ram_size => 'grayRAMSize',
 		 devices => 'grayDeviceMapping',
 		 os => {
@@ -167,6 +167,7 @@ sub create_or_update ($self) {
 				   grayOSDistributionVersion
 				   grayOSName
 				   grayOSVersion
+				   grayCPUCount
 				   grayRAMSize
 				   grayStatus
 				   ipHostNumber

@@ -335,6 +335,38 @@ Checks if the given reference is an array reference containing non-empty data.
 		  return 1;
 		});
 
+=head2 h_cfg_redacted
+
+  my $copy = $c->h_cfg_redacted([$data]);
+
+A deep copy of I<$data> (default: C<app-E<gt>cfg>) for display. The
+value of every hash key named bindpw, password, passwd, pwd, salt,
+secret, secrets, token or ending in _key is replaced by C<***>, unless
+it is a hash, which is searched in turn. The original is not touched.
+
+=cut
+
+  $app->helper( h_cfg_redacted => sub {
+		  my ($self, $data) = @_;
+		  $data //= $self->app->cfg;
+		  my $secret = qr/^(?:bindpw|password|passwd|pwd|salt|secrets?|token|\w+_key)$/i;
+		  my $copy;
+		  $copy = sub {
+		    my $d = shift;
+		    if ( ref $d eq 'HASH' ) {
+		      return { map {
+			my $v = $d->{$_};
+			$_ => ( /$secret/ && ref $v ne 'HASH' ? '***' : $copy->($v) )
+		      } keys %$d };
+		    }
+		    return [ map { $copy->($_) } @$d ] if ref $d eq 'ARRAY';
+		    return $d;
+		  };
+		  my $r = $copy->($data);
+		  undef $copy;		# break the closure's reference cycle
+		  return $r;
+		});
+
 =head2 h_is_ip_pair
 
   my $bool = $c->h_is_ip_pair($str);

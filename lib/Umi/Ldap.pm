@@ -603,12 +603,19 @@ sub get_cert {
 
 =head2 all_hosts
 
-Collect all values of attribute associatedDomain used in: ou=machines, ou=Project and services of ou=People
-further, collect all domains used in ou=Netgroups and finally all domains (via AXFR) from zones configured
+  ($hosts, $err) = $ldap->all_hosts([$format]);
 
-Sort domains by frequency (descending) then alphabetically (ascending)
+Every host and domain name in use: associatedDomain of machines,
+projects and services, hosts of netgroups, and names from the zones'
+AXFR. Each name is counted once per place it occurs.
 
-Return array/ref of host names arrayref and error (if any)
+  unique-alphabetically   (default) arrayref of names, most used
+                          first, then alphabetically
+  frequencies             hashref name => count
+
+The counts are cached in CHI C<fs> under C<all_hosts>, and both formats
+are built from them. A result with errors is not cached. I<$err> is an
+arrayref of LDAP error texts, or undef.
 
 =cut
 
@@ -617,8 +624,10 @@ sub all_hosts {
   $format = 'unique-alphabetically' if ! defined $format;
   my ($mesg, $search_arg, $err, $domains, $domains_ref);
 
-  $domains = $self->{app}->chi('fs')->get('all_hosts');
-  if ( ! $domains ) {
+  # the cache holds counts (name => count), whatever format is asked
+  # for; anything else in it is from an older version: rebuild
+  my $freq = $self->{app}->chi('fs')->get('all_hosts');
+  if ( ref $freq ne 'HASH' ) {
     ####################################
     # collecting domains from machines #
     ####################################
@@ -716,20 +725,15 @@ sub all_hosts {
 
     my %unique;
     $unique{$_}++ foreach (@$domains, sort keys %{$axfr});
+    $freq = \%unique;
+    $self->{app}->chi('fs')->set( all_hosts => $freq ) if ! $err;
+  }
 
-    if ( $format eq 'unique-alphabetically' ) {
-      ##########################################################################
-      # Sort domains by frequency (descending) then alphabetically (ascending) #
-      ##########################################################################
-      @{$domains} = sort {
-	$unique{$b} <=> $unique{$a} || # Higher frequency first
-	  $a cmp $b		       # Then alphabetically
-	} keys %unique;
-    } elsif ( $format eq 'frequencies' ) {
-      # @$domains = sort { $unique{$b} <=> $unique{$a} } keys %unique;
-      $domains = \%unique;
-    }
-    $self->{app}->chi('fs')->set( all_hosts => $domains);
+  if ( $format eq 'frequencies' ) {
+    $domains = $freq;
+  } else {
+    # most used first, then alphabetically
+    $domains = [ sort { $freq->{$b} <=> $freq->{$a} || $a cmp $b } keys %$freq ];
   }
 
   # $self->{app}->h_log( $res );
