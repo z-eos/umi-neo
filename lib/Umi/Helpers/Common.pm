@@ -2780,6 +2780,11 @@ Checks if an LDAP service branch DN exists, creating it if it does not.
 
 Constructs and provisions a new LDAP authorized service entry with schema validation, placeholder substitutions, and password generation.
 
+A uidNumber, when the schema requires one, comes from
+L<Umi::Ldap/next_num> with the service's C<last_num_filter> and
+C<uidNumberShift>. If it can not be found, the error goes to
+C<$debug> and only C<{ svc_dn }> is returned, as for an existing entry.
+
 =over 4
 
 =item B<Inputs>:
@@ -2902,18 +2907,18 @@ Constructs and provisions a new LDAP authorized service entry with schema valida
 		  # $self->h_log($svc_attrs_must);
 		  # $self->h_log($svc_attrs_may);
 
-		  # Determine the last uidNumber. Use a filter if defined in config.
-		  my $uidNumber_last;
-		  if (exists $sc->{last_num_filter}) {
-		    $uidNumber_last =
-		      $ldap->last_num(
-				      undef,
-				      $sc->{last_num_filter},
-				      undef,
-				      'sub'
-				     );
-		  } else {
-		    $uidNumber_last = $ldap->last_num;
+		  # uidNumber for the new entry, only when the service needs one:
+		  # after the last one found by the service's last_num_filter (or
+		  # among root accounts), not below its uidNumberShift
+		  my $uidNumber_next;
+		  if ( exists $svc_attrs_must->{uidNumber} ) {
+		    $uidNumber_next = exists $sc->{last_num_filter}
+		      ? $ldap->next_num(undef, $sc->{last_num_filter}, undef, 'sub', $sc->{uidNumberShift})
+		      : $ldap->next_num(undef, undef, undef, undef, $sc->{uidNumberShift});
+		    if ( defined $uidNumber_next->[1] ) {
+		      push @{$debug->{error}}, $uidNumber_next->[1];
+		      return { svc_dn => $svc_dn };
+		    }
 		  }
 
 		  # Generate a password (and other related values) for the service entry.
@@ -3018,7 +3023,7 @@ Constructs and provisions a new LDAP authorized service entry with schema valida
 		    # $self->h_log($attr . ': ' . $self->h_np($replace{$attr}) . '; ' . $self->h_np($svc_attrs->{$attr}));
 		    next if exists $svc_attrs->{$attr} && $svc_attrs->{$attr} =~ /^(?!.*%[[:alpha:]]+%).*$/;
 		    if ($attr eq 'uidNumber') {
-		      $svc_attrs->{$attr} = $uidNumber_last->[0] + 1;
+		      $svc_attrs->{$attr} = $uidNumber_next->[0];
 		    } elsif (exists $sc->{attr}->{$attr}) {
 		      $svc_attrs->{$attr} = $sc->{attr}->{$attr};
 		      if ( $attr eq 'userCertificate;binary' ) { # binary data shouldn't be substituted

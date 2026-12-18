@@ -1450,13 +1450,12 @@ sub profile_new ($self) {
     }
 
 
-    my $u = $ldap->last_num;
-    if ( $u->[1] ) {
-      $self->h_log($u->[1]);
-      $attrs->{uidNumber} = undef;
-    } else {
-      $attrs->{uidNumber} = $u->[0] + 1;
+    my $u = $ldap->next_num;
+    if ( defined $u->[1] ) {
+      $self->stash(debug => { error => [ $u->[1] ] });
+      return $self->render(template => 'protected/profile/new');
     }
+    $attrs->{uidNumber} = $u->[0];
 
     # $self->h_log($attrs);
 
@@ -1771,13 +1770,12 @@ sub project_new ($self) {
 	  $attrs->{memberUid} = $par->{$g}
 	    if $self->h_is_meaningful_arrayref($g) || $par->{$g} ne '';
 
-	  my $gn = $ldap->last_num($self->{app}->{cfg}->{ldap}->{base}->{project_groups}, '(cn=*)', 'gidNumber');
-	  if ( $gn->[1] ) {
-	    $self->h_log($gn->[1]);
-	    $attrs->{gidNumber} = undef;
-	  } else {
-	    $attrs->{gidNumber} = $gn->[0] + 1;
+	  my $gn = $ldap->next_num($self->{app}->{cfg}->{ldap}->{base}->{project_groups}, '(cn=*)', 'gidNumber');
+	  if ( defined $gn->[1] ) {
+	    push @{$debug->{error}}, $gn->[1];
+	    last;
 	  }
+	  $attrs->{gidNumber} = $gn->[0];
 	  # $self->h_log($attrs);
 
 	  $msg = $ldap->add( $g_dn, $attrs);

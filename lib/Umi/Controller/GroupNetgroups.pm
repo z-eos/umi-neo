@@ -45,13 +45,12 @@ sub new_grp ($self) {
 	       cn => $p->{cn},
 	       memberUid => $p->{memberUid}
 	      };
-  my $gn = $ldap->last_num($self->{app}->{cfg}->{ldap}->{base}->{group}, '(cn=*)', 'gidNumber');
-  if ( $gn->[1] ) {
-    $self->h_log($gn->[1]);
-    $attrs->{gidNumber} = undef;
-  } else {
-    $attrs->{gidNumber} = $gn->[0] + 1;
+  my $gn = $ldap->next_num($self->{app}->{cfg}->{ldap}->{base}->{group}, '(cn=*)', 'gidNumber');
+  if ( defined $gn->[1] ) {
+    push @{$debug{error}}, $gn->[1];
+    return $self->render(template => 'protected/group/new_grp');
   }
+  $attrs->{gidNumber} = $gn->[0];
   $self->h_log($attrs);
 
   my $msg = $ldap->add(sprintf("cn=%s,%s", $p->{cn}, $self->{app}->{cfg}->{ldap}->{base}->{group}),

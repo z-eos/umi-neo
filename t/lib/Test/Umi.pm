@@ -51,7 +51,9 @@ sub reset ($class) {
 		 },
 	roles    => { jdoe => 'admin', boss => 'admin', co => 'coadmin', hr1 => 'hr', op => 'operator',
 		      twin => [qw( hr coadmin )], odd => 'auditor' },
-	fail     => undef,  # qr// on search base: that search returns code 1
+	fail     => undef,  # qr// on search base: that search returns an error
+	fail_code => 1,    # ... with this result code
+	tree     => {},     # base => [ [ dn, attrs ], ... ]: answered on scope one/sub
 	base     => {       # dn => attrs: answered on scope => base
 		      'dc=example,dc=org' => { dc => 'example', contextCSN => '20261217120000.000000Z#000000#000#000000' },
 		     },
@@ -119,13 +121,17 @@ sub compare ($self, $dn, %o) {
 sub search ($self, %o) {
   my $S = \%Test::Umi::FakeLDAP::S;
   push @{$S->{calls}}, [ search => $o{base}, $o{filter} ];
-  return Test::Umi::FakeLDAP::Msg->new(1, 'operations error (fake)')
+  return Test::Umi::FakeLDAP::Msg->new($S->{fail_code} // 1, 'search error (fake)')
     if $S->{fail} && $o{base} =~ $S->{fail};
   my @e;
   # scope base on a known entry; user entries are known by their DN too
   if ( ($o{scope} // '') eq 'base' ) {
     my $a = $S->{base}->{$o{base}} // ($S->{users}->{$o{base}} // {})->{attrs};
     @e = Test::Umi::FakeLDAP::Entry->new($o{base}, $a) if $a;
+  }
+  # a test-defined subtree: every entry under it, whatever the filter
+  elsif ( my $l = $S->{tree}->{$o{base}} ) {
+    @e = map { Test::Umi::FakeLDAP::Entry->new(@$_) } @$l;
   }
   # (uid=X), or an OR-filter with an exact (uid=X) term (profile lookup)
   elsif ( $o{filter} =~ /^\(uid=([^)]*)\)$/ || $o{filter} =~ /^\(\|.*\(uid=([^)*]+)\)/ ) {
@@ -233,6 +239,8 @@ and C<moddn> succeed and are only recorded in C<calls>.
 C<%Test::Umi::FakeLDAP::S> keys: C<users>, C<roles>, C<privs>,
 C<hidden> (uid whose own entry is unreadable), C<down> (connect fails),
 C<tls> (STARTTLS result code or C<die>), C<compare>, C<fail> (regexp:
-searches with a matching base return an error), C<calls>.
+searches with a matching base return error C<fail_code>, default 1),
+C<tree> (base =E<gt> [ [ dn, attrs ], ... ]: all of them returned for a
+search on that base), C<calls>.
 
 =cut
