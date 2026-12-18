@@ -30,7 +30,7 @@
     <div id="panelsStayOpen-collapseOne" class="accordion-collapse collapse">
       <div class="accordion-body">
 	<pre>
-	  <%= dumper $c->session =%>
+	  <%= dumper h_cfg_redacted($c->session) =%>
 	</pre>
       </div>
     </div>
@@ -57,7 +57,7 @@
     </h2>
     <div id="panelsStayOpen-collapseThree" class="accordion-collapse collapse">
       <div class="accordion-body">
-	<pre><%= dumper $c->stash %></pre>
+	<pre><%= dumper h_cfg_redacted($c->stash) %></pre>
       </div>
     </div>
   </div>
@@ -70,7 +70,6 @@
     <div id="panelsStayOpen-collapseFour" class="accordion-collapse collapse">
       <div class="accordion-body">
 	<div id="config"></div>
-	<!-- <pre><%= dumper app->cfg %></pre> -->
       </div>
     </div>
   </div>
@@ -109,10 +108,7 @@
 
 <script type="text/javascript" src="/assets/js/renderjson.js"></script>
 % use Mojo::JSON qw(decode_json encode_json to_json);
-% my $cfg = app->cfg;
-% $cfg->{jwt}->{secret} = '***';
-% $cfg->{tool}->{pwdgen}->{sha}->{salt} = '***';
-% $cfg->{secrets} = [ '***' ];
+% my $cfg = h_cfg_redacted;	# a copy: never write into app->cfg
 <script>
 
  const render = renderjson

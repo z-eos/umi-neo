@@ -109,6 +109,8 @@ sub modify ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ modify =
 sub delete ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ delete => $dn ];      Test::Umi::FakeLDAP::Msg->new(0) }
 sub moddn  ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ moddn  => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
 
+sub schema ($self) { bless { %{ $Test::Umi::FakeLDAP::S{schema} // {} } }, 'Test::Umi::FakeLDAP::Schema' }
+
 sub disconnect ($self) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ 'disconnect' ]; 1 }
 sub unbind     ($self) { $self->disconnect }
 
@@ -149,6 +151,14 @@ sub search ($self, %o) {
   return Test::Umi::FakeLDAP::Search->new(@e);
 }
 
+package Test::Umi::FakeLDAP::Schema;
+
+use Mojo::Base -strict, -signatures;
+
+sub all_objectclasses ($self) { @{ $self->{objectclasses} // [] } }
+sub all_attributes    ($self) { @{ $self->{attributes}    // [] } }
+sub all_syntaxes      ($self) { @{ $self->{syntaxes}      // [] } }
+
 package Test::Umi::FakeLDAP::Msg;
 
 use Mojo::Base -strict, -signatures;
@@ -184,9 +194,13 @@ use Mojo::Base -strict, -signatures;
 sub new ($class, $dn, $attrs) { bless { dn => $dn, attrs => { %$attrs } }, $class }
 sub dn         ($self) { $self->{dn} }
 sub attributes ($self) { sort keys %{$self->{attrs}} }
-sub exists     ($self, $a) { exists $self->{attrs}->{$a} }
+# attribute names are case-insensitive, as in LDAP
+sub _attr      ($self, $a) { ( grep { lc $_ eq lc $a } keys %{$self->{attrs}} )[0] }
+sub exists     ($self, $a) { defined $self->_attr($a) }
 sub get_value  ($self, $a, %o) {
-  my $v = $self->{attrs}->{$a};
+  my $k = $self->_attr($a);
+  return undef unless defined $k;
+  my $v = $self->{attrs}->{$k};
   return $o{asref} ? [ ref $v ? @$v : $v ] : ref $v ? $v->[0] : $v;
 }
 
@@ -241,6 +255,7 @@ C<hidden> (uid whose own entry is unreadable), C<down> (connect fails),
 C<tls> (STARTTLS result code or C<die>), C<compare>, C<fail> (regexp:
 searches with a matching base return error C<fail_code>, default 1),
 C<tree> (base =E<gt> [ [ dn, attrs ], ... ]: all of them returned for a
-search on that base), C<calls>.
+search on that base), C<schema> ({ objectclasses, attributes, syntaxes }:
+lists returned by C<$ldap-E<gt>schema>, empty by default), C<calls>.
 
 =cut
