@@ -13,6 +13,7 @@ use Net::LDAP::Constant qw(
 			    LDAP_SUCCESS
 			    LDAP_PROTOCOL_ERROR
 			    LDAP_NO_SUCH_OBJECT
+			    LDAP_SIZELIMIT_EXCEEDED
 			    LDAP_INVALID_DN_SYNTAX
 			    LDAP_INSUFFICIENT_ACCESS
 			    LDAP_CONTROL_SORTRESULT
@@ -459,39 +460,77 @@ sub get_all_superior_classes {
 
 =head2 last_num
 
-find the bigest number among all values of an attributes like for uidNumber or gidNumber
+  ($max, $err) = @{ $ldap->last_num([$base, $filter, $attr, $scope]) };
 
-on input it expects hash
+The largest numeric value of I<$attr> among the entries found.
+Values are compared as numbers; values that are not whole numbers are
+skipped.
 
-    base      : base to search in (mandatory)
-    filter_by : attribute to use in filter - `(ATTRIBUTE=*)`
-    attr      : attribute, the bigest value of which to search for
-    scope     : scope, default `one`
+  base     default ldap.base.acc_root
+  filter   default (uid=*)
+  attr     default uidNumber
+  scope    default one
 
-returns a ref to an array where the first element is the bigest number
-(or undef) and the second value in an error (or undef)
+Returns C<[ $max, undef ]>; I<$max> is undef when nothing is found.
+On a search error, including a server size limit, returns
+C<[ undef, $err ]>: a partial result can not give the maximum.
 
 =cut
 
 sub last_num {
   my ($self, $base, $filter, $attr, $scope) = @_;
-  my ($mesg, $search_arg, $err, $res);
-  $search_arg = { base   => $base   // $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
-		  filter => $filter // '(uid=*)',
-		  scope  => $scope  // 'one',
-		  attrs  => [ $attr // 'uidNumber' ], };
-  $mesg = $self->search( $search_arg );
-  # $self->{app}->h_log( $search_arg );
+  $attr //= 'uidNumber';
+  my $search_arg = { base   => $base   // $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+		     filter => $filter // '(uid=*)',
+		     scope  => $scope  // 'one',
+		     attrs  => [ $attr ], };
+  my $mesg = $self->search( $search_arg );
   if ( $mesg->code ) {
-    $self->{app}->h_log( $self->{app}->h_ldap_err($mesg, $search_arg) );
-  } else {
-    if ( $mesg->count ) {
-      my @arr = $mesg->sorted ( $attr // 'uidNumber' );
-      # $self->{app}->h_log( \@arr );
-      $res = $arr[$#arr]->get_value( $attr // 'uidNumber' );
+    my $err = sprintf("can not find the last %s under %s%s\n%s",
+		      $attr, $search_arg->{base},
+		      $mesg->code == LDAP_SIZELIMIT_EXCEEDED
+		      ? ': server size limit reached, this bind DN must be allowed to read all of them'
+		      : '',
+		      $self->{app}->h_ldap_err($mesg, $search_arg));
+    $self->{app}->h_log($err);
+    return [ undef, $err ];
+  }
+
+  my $max;
+  foreach my $e ( $mesg->entries ) {
+    foreach my $v ( @{ $e->get_value($attr, asref => 1) // [] } ) {
+      next unless defined $v && $v =~ /^[0-9]+$/;
+      $max = $v if ! defined $max || $v > $max;
     }
   }
-  return [ $res, $err ];
+  return [ $max, undef ];
+}
+
+=head2 next_num
+
+  ($num, $err) = @{ $ldap->next_num([$base, $filter, $attr, $scope, $floor]) };
+
+The number for a new entry: L</last_num> plus one, but not less than
+I<$floor>. Arguments as for L</last_num>.
+
+  floor    default ldap.defaults.uidNumberShift, or
+           ldap.defaults.gidNumberShift when attr is gidNumber;
+           10000 if not configured
+
+Returns C<[ $num, undef ]>, or C<[ undef, $err ]> as last_num does.
+Two requests at the same time can get the same number.
+
+=cut
+
+sub next_num {
+  my ($self, $base, $filter, $attr, $scope, $floor) = @_;
+  $attr //= 'uidNumber';
+  $floor //= $self->{app}->{cfg}->{ldap}->{defaults}->{ $attr eq 'gidNumber' ? 'gidNumberShift' : 'uidNumberShift' }
+    // 10000;
+
+  my ($last, $err) = @{ $self->last_num($base, $filter, $attr, $scope) };
+  return [ undef, $err ] if defined $err;
+  return [ defined $last && $last + 1 > $floor ? $last + 1 : $floor, undef ];
 }
 
 =head2 get_role

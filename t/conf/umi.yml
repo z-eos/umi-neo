@@ -62,6 +62,13 @@ ldap:
     deref: 'never'
     filter: '(objectClass=*)'
 
+    # lowest uidNumber/gidNumber for new entries: a new entry gets the
+    # largest existing number + 1, but not less than this; a service's
+    # own uidNumberShift (authorizedService.*) overrides it for that
+    # service. Default 10000.
+    uidNumberShift: 10000
+    gidNumberShift: 10000
+
     group:
       blocked:
         gidnumber: 10198
@@ -462,7 +469,7 @@ ldap:
       disabled: 0
       last_num_filter: "(&(uid=*)(authorizedService=ssh-acc@*))"
       login_delim: "_"
-      uidNumberShift: 10000
+      uidNumberShift: 10000   # lowest uidNumber for this service
       icon: "fa-solid fa-terminal"
       attr:
         cn: "%uid%"
