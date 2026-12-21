@@ -508,12 +508,12 @@ sub last_num {
 
 =head2 next_num
 
-  ($num, $err) = @{ $ldap->next_num([$base, $filter, $attr, $scope, $floor]) };
+  ($num, $err) = @{ $ldap->next_num([$base, $filter, $attr, $scope, $shift]) };
 
 The number for a new entry: L</last_num> plus one, but not less than
-I<$floor>. Arguments as for L</last_num>.
+I<$shift>. Arguments as for L</last_num>.
 
-  floor    default ldap.defaults.uidNumberShift, or
+  shift    default ldap.defaults.uidNumberShift, or
            ldap.defaults.gidNumberShift when attr is gidNumber;
            10000 if not configured
 
@@ -523,14 +523,131 @@ Two requests at the same time can get the same number.
 =cut
 
 sub next_num {
-  my ($self, $base, $filter, $attr, $scope, $floor) = @_;
+  my ($self, $base, $filter, $attr, $scope, $shift) = @_;
   $attr //= 'uidNumber';
-  $floor //= $self->{app}->{cfg}->{ldap}->{defaults}->{ $attr eq 'gidNumber' ? 'gidNumberShift' : 'uidNumberShift' }
+  $shift //= $self->{app}->{cfg}->{ldap}->{defaults}->{ $attr eq 'gidNumber' ? 'gidNumberShift' : 'uidNumberShift' }
     // 10000;
 
   my ($last, $err) = @{ $self->last_num($base, $filter, $attr, $scope) };
   return [ undef, $err ] if defined $err;
-  return [ defined $last && $last + 1 > $floor ? $last + 1 : $floor, undef ];
+  return [ defined $last && $last + 1 > $shift ? $last + 1 : $shift, undef ];
+}
+
+=head2 next_gid
+
+  ($gid, $err) = @{ $ldap->next_gid };
+
+The gidNumber for a new group. All groups share one sequence: the
+largest gidNumber of any posixGroup under ldap.base.dc plus one, not
+less than ldap.defaults.gidNumberShift. See L</next_num>.
+
+=cut
+
+sub next_gid {
+  my ($self) = @_;
+  return $self->next_num($self->{app}->{cfg}->{ldap}->{base}->{dc},
+			 '(&(objectClass=posixGroup)(gidNumber=*))',
+			 'gidNumber', 'sub');
+}
+
+=head2 next_svc_uid
+
+  ($uid, $err) = @{ $ldap->next_svc_uid($service) };
+
+The uidNumber for a new service account of I<$service>, a key of
+ldap.authorizedService. One uidNumber sequence per service: the largest
+uidNumber among the service accounts of I<$service> plus one, not less
+than its uidNumberShift.
+
+  accounts         last_num_filter, or
+                   (&(authorizedService=SERVICE@*)(uidNumber=*)):
+                   under every SERVICE@* service branch of
+                   ldap.base.acc_root
+  uidNumberShift   required
+
+Returns C<[ undef, $err ]> when the service has no uidNumberShift, or
+as L</next_num> does.
+
+=cut
+
+sub next_svc_uid {
+  my ($self, $svc) = @_;
+  my $sc = $self->{app}->{cfg}->{ldap}->{authorizedService}->{$svc} // {};
+  return [ undef, sprintf('service %s: uidNumberShift is not set in ldap.authorizedService.%s, so no uidNumber can be assigned',
+			  $svc, $svc) ]
+    unless defined $sc->{uidNumberShift};
+  return $self->next_num(undef,
+			 $sc->{last_num_filter}
+			 // sprintf('(&(authorizedService=%s@*)(uidNumber=*))', escape_filter_value($svc)),
+			 'uidNumber', 'sub', $sc->{uidNumberShift});
+}
+
+=head2 must_attrs
+
+  %must = $ldap->must_attrs($schema, @objectclasses);
+
+The attributes required (MUST) by I<@objectclasses> and all their
+superior classes, as lowercased keys. Classes unknown to I<$schema> add
+nothing.
+
+=cut
+
+sub must_attrs {
+  my ($self, $schema, @oc) = @_;
+  my %must;
+  foreach my $name ( map { ($_, $self->get_all_superior_classes($schema, $_)) } @oc ) {
+    my $oc = $schema->objectclass($name);
+    next unless ref $oc eq 'HASH';
+    $must{lc $_} = 1 foreach @{ $oc->{must} // [] };
+  }
+  return %must;
+}
+
+=head2 check_services
+
+  @problems = Umi::Ldap->check_services($app);
+
+Startup check of ldap.authorizedService against the LDAP schema. Binds
+as ldap.conn.management. For every service that is not disabled, a
+problem is reported when its objectClasses require
+
+  uidNumber   and uidNumberShift is not set
+  gidNumber   and attr.gidNumber is not set
+
+Returns the list of problems; empty when all is well. A failed connect,
+bind or schema read is a problem too: Umi does not start without LDAP.
+
+=cut
+
+sub check_services {
+  my ($class, $app) = @_;
+  my $cf = $app->{cfg}->{ldap}->{conn}->{management} // {};
+
+  my $self = $class->new( $app, $cf->{binddn}, $cf->{bindpw}, 1 );
+  return sprintf('LDAP: connect or bind as %s failed (ldap.conn.management)', $cf->{binddn} // 'undef')
+    unless defined $self;
+
+  my $schema = $self->schema;
+  if ( ! $schema ) {
+    $self->ldap->disconnect;
+    return 'LDAP: the schema can not be read';
+  }
+
+  my @problems;
+  my $svcs = $app->{cfg}->{ldap}->{authorizedService} // {};
+  foreach my $svc ( sort keys %$svcs ) {
+    my $sc = $svcs->{$svc};
+    next unless ref $sc eq 'HASH';
+    next if $sc->{disabled};
+    my @oc = @{ $sc->{attr}->{objectClass} // [] };
+    my %must = $self->must_attrs($schema, @oc);
+    push @problems, sprintf('ldap.authorizedService.%s: its objectClasses require uidNumber, but uidNumberShift is not set', $svc)
+      if $must{uidnumber} && ! defined $sc->{uidNumberShift};
+    push @problems, sprintf('ldap.authorizedService.%s: its objectClasses require gidNumber, but attr.gidNumber is not set', $svc)
+      if $must{gidnumber} && ! defined $sc->{attr}->{gidNumber};
+  }
+  $self->ldap->disconnect;
+  return @problems;
 }
 
 =head2 get_role

@@ -62,10 +62,11 @@ ldap:
     deref: 'never'
     filter: '(objectClass=*)'
 
-    # lowest uidNumber/gidNumber for new entries: a new entry gets the
-    # largest existing number + 1, but not less than this; a service's
-    # own uidNumberShift (authorizedService.*) overrides it for that
-    # service. Default 10000.
+    # lowest uidNumber of root accounts and lowest gidNumber of groups:
+    # a new entry gets the largest existing number + 1, but not less
+    # than this. Default 10000. Services have their own uidNumberShift
+    # (authorizedService.*), required when their objectClasses need a
+    # uidNumber; all posixGroups share one gidNumber sequence.
     uidNumberShift: 10000
     gidNumberShift: 10000
 
@@ -215,6 +216,7 @@ ldap:
     ##                        placeholders like `%attributeName%`
 
     mail:
+      uidNumberShift: 20000   # lowest uidNumber for this service
       auth: 1
       data_fields:
         - associatedDomain
@@ -248,6 +250,7 @@ ldap:
         sn: "%sn%"
         uid: "%login%"
     xmpp:
+      uidNumberShift: 40000   # temporary, until xmpp needs no uidNumber
       auth: 1
       delim_mandatory: 1
       descr: "XMPP Account"
@@ -275,6 +278,7 @@ ldap:
         sn: "%sn%"
         uid: "%login%"
     matrix:
+      uidNumberShift: 50000   # temporary, until matrix needs no uidNumber
       auth: 1
       descr: "Matrix Account"
       disabled: 1
@@ -469,7 +473,7 @@ ldap:
       disabled: 0
       last_num_filter: "(&(uid=*)(authorizedService=ssh-acc@*))"
       login_delim: "_"
-      uidNumberShift: 10000   # lowest uidNumber for this service
+      uidNumberShift: 30000   # lowest uidNumber for this service
       icon: "fa-solid fa-terminal"
       attr:
         cn: "%uid%"

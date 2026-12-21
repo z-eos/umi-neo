@@ -812,6 +812,11 @@ Safely extracts and UTF-8 decodes the first scalar value of an LDAP attribute fr
 
 Generates a Base64-encoded PNG QR code image.
 
+GD::Barcode::QRcode 2.00 warns ("Use of uninitialized value") for any
+text that needs more than a version-1 code: an off-by-one in its
+remainder-bit loop, padding that decoders ignore. Those warnings are
+dropped; any other warning still reaches the log.
+
 =over 4
 
 =item B<Inputs>: C<$args> (HashRef)
@@ -855,7 +860,16 @@ Generates a Base64-encoded PNG QR code image.
 		    if defined $args->{ver};
 
 		  try {
-		    $arg->{gd} = GD::Barcode::QRcode->new( "$arg->{txt}", $arg->{ops} )->plot();
+		    {
+		      # drop GD::Barcode::QRcode's remainder-bit off-by-one
+		      # warnings (see POD), pass every other warning on
+		      my $prev = $SIG{__WARN__};
+		      local $SIG{__WARN__} = sub {
+			return if $_[0] =~ m{^Use of uninitialized value\b.* at \S*GD/Barcode/QRcode\.pm line \d+};
+			$prev ? $prev->(@_) : warn @_;
+		      };
+		      $arg->{gd} = GD::Barcode::QRcode->new( "$arg->{txt}", $arg->{ops} )->plot();
+		    }
 		    $arg->{white} = $arg->{gd}->colorClosest(255,255,255);
 		    $arg->{gd}->transparent($arg->{white});
 		    $arg->{gd}->interlaced('true');
@@ -2813,9 +2827,10 @@ Checks if an LDAP service branch DN exists, creating it if it does not.
 Constructs and provisions a new LDAP authorized service entry with schema validation, placeholder substitutions, and password generation.
 
 A uidNumber, when the schema requires one, comes from
-L<Umi::Ldap/next_num> with the service's C<last_num_filter> and
-C<uidNumberShift>. If it can not be found, the error goes to
-C<$debug> and only C<{ svc_dn }> is returned, as for an existing entry.
+L<Umi::Ldap/next_svc_uid>: the next in the service's uidNumber
+sequence, not below its C<uidNumberShift>. If there is none (no C<uidNumberShift>, or a search
+error), the error goes to C<$debug> and only C<{ svc_dn }> is returned,
+as for an existing entry.
 
 =over 4
 
@@ -2940,13 +2955,10 @@ C<$debug> and only C<{ svc_dn }> is returned, as for an existing entry.
 		  # $self->h_log($svc_attrs_may);
 
 		  # uidNumber for the new entry, only when the service needs one:
-		  # after the last one found by the service's last_num_filter (or
-		  # among root accounts), not below its uidNumberShift
+		  # next in the service's uidNumber sequence, not below its uidNumberShift
 		  my $uidNumber_next;
 		  if ( exists $svc_attrs_must->{uidNumber} ) {
-		    $uidNumber_next = exists $sc->{last_num_filter}
-		      ? $ldap->next_num(undef, $sc->{last_num_filter}, undef, 'sub', $sc->{uidNumberShift})
-		      : $ldap->next_num(undef, undef, undef, undef, $sc->{uidNumberShift});
+		    $uidNumber_next = $ldap->next_svc_uid($p->{authorizedService});
 		    if ( defined $uidNumber_next->[1] ) {
 		      push @{$debug->{error}}, $uidNumber_next->[1];
 		      return { svc_dn => $svc_dn };

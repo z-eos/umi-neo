@@ -45,7 +45,7 @@ sub new_grp ($self) {
 	       cn => $p->{cn},
 	       memberUid => $p->{memberUid}
 	      };
-  my $gn = $ldap->next_num($self->{app}->{cfg}->{ldap}->{base}->{group}, '(cn=*)', 'gidNumber');
+  my $gn = $ldap->next_gid;
   if ( defined $gn->[1] ) {
     push @{$debug{error}}, $gn->[1];
     return $self->render(template => 'protected/group/new_grp');

@@ -13,6 +13,7 @@ use Umi::Ldap;
 my $S = \%Test::Umi::FakeLDAP::S;
 my $P = 'ou=People,dc=example,dc=org';
 my $G = 'ou=group,dc=example,dc=org';
+my $D = 'dc=example,dc=org';
 my $t = Test::Umi->new;
 
 sub ldap () { fake_ldap->reset; Umi::Ldap->new($t->app, 'jdoe', 'secret') }
@@ -60,14 +61,14 @@ subtest 'next_num' => sub {
   is_deeply $l->next_num, [ 10002, undef ], 'last + 1';
 
   tree($P, uidNumber => 500);
-  is_deeply $l->next_num, [ 10000, undef ], 'below the floor: floor (ldap.defaults.uidNumberShift)';
+  is_deeply $l->next_num, [ 10000, undef ], 'below uidNumberShift: ldap.defaults.uidNumberShift';
 
   tree($P, 'uidNumber');
-  is_deeply $l->next_num, [ 10000, undef ], 'nothing found: floor';
+  is_deeply $l->next_num, [ 10000, undef ], 'nothing found: uidNumberShift';
 
   tree($P, uidNumber => 20005);
-  is_deeply $l->next_num(undef, undef, undef, undef, 30000), [ 30000, undef ], 'floor argument (service uidNumberShift)';
-  is_deeply $l->next_num(undef, undef, undef, undef, 100),   [ 20006, undef ], 'floor argument below last';
+  is_deeply $l->next_num(undef, undef, undef, undef, 30000), [ 30000, undef ], 'shift argument (a service uidNumberShift)';
+  is_deeply $l->next_num(undef, undef, undef, undef, 100),   [ 20006, undef ], 'shift argument below last';
 
   my $d = $t->app->{cfg}->{ldap}->{defaults};
   local $d->{gidNumberShift} = 50000;
@@ -90,7 +91,7 @@ subtest 'new group' => sub {
   my $tok = $t->tx->res->dom->at('meta[name="csrf-token"]')->{content};
 
   fake_ldap->reset;
-  tree($G, gidNumber => 9999, 10001);
+  tree($D, gidNumber => 9999, 10001);	# every posixGroup under ldap.base.dc
   $t->post_ok('/group/new' => form => { cn => 'devs', csrf_token => $tok })->status_is(200);
   my $add = fake_ldap->calls('add');
   is scalar @$add, 1, 'added';
@@ -99,7 +100,7 @@ subtest 'new group' => sub {
   is $a{gidNumber}, 10002, '... with gidNumber last + 1';
 
   fake_ldap->reset;
-  $S->{fail} = qr/^ou=group,dc=/;
+  $S->{fail} = qr/^dc=example,dc=org$/;
   $S->{fail_code} = 4;
   $t->post_ok('/group/new' => form => { cn => 'devs', csrf_token => $tok })
     ->status_is(200)->content_like(qr/server size limit reached/);
