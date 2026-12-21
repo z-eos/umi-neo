@@ -7,6 +7,8 @@ use Umi::Authentication;
 use Umi::Constants qw(COUNTRIES);
 use Umi::Html;
 use Umi::Ldap;
+use Umi::Controller ();	# controller_class; helpers called on the app during
+			# startup build one before warmup loads the controllers
 
 use Mojo::Base qw( Mojolicious -signatures );
 use Mojo::Util qw( dumper );
