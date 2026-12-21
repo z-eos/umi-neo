@@ -36,6 +36,13 @@ is substr($r1->{qr}, 0, 5),                            'iVBOR',        '[h_qrcod
 my $r2 = $t->app->h_qrcode({ toqr => 'Привіт' });
 is defined $r2->{qr},                                  1,              '[h_qrcode]: qr key defined for UTF-8 text';
 is substr($r2->{qr}, 0, 5),                            'iVBOR',        '[h_qrcode]: qr payload starts "iVBOR" for UTF-8';
+{
+  my @w;
+  local $SIG{__WARN__} = sub { push @w, @_ };
+  my $r3 = $t->app->h_qrcode({ toqr => 'x' x 40 });
+  is substr($r3->{qr} // '', 0, 5),                    'iVBOR',        '[h_qrcode]: 40 characters (beyond version 1)';
+  is_deeply \@w,                                       [],             '[h_qrcode]: ... no warning from GD::Barcode::QRcode';
+}
 
 is $t->app->h_get_rdn('uid=abc,ou=Defg,dc=ij'), 'uid', '[h_get_rdn]: RDN for uid=abc,ou=Defg,dc=ij is uid';
 is $t->app->h_get_rdn_val('uid=abc,ou=Defg,dc=ij'), 'abc', '[h_get_rdn_val]: value of RDN for uid=abc,ou=Defg,dc=ij is abc';

@@ -812,6 +812,11 @@ Safely extracts and UTF-8 decodes the first scalar value of an LDAP attribute fr
 
 Generates a Base64-encoded PNG QR code image.
 
+GD::Barcode::QRcode 2.00 warns ("Use of uninitialized value") for any
+text that needs more than a version-1 code: an off-by-one in its
+remainder-bit loop, padding that decoders ignore. Those warnings are
+dropped; any other warning still reaches the log.
+
 =over 4
 
 =item B<Inputs>: C<$args> (HashRef)
@@ -855,7 +860,16 @@ Generates a Base64-encoded PNG QR code image.
 		    if defined $args->{ver};
 
 		  try {
-		    $arg->{gd} = GD::Barcode::QRcode->new( "$arg->{txt}", $arg->{ops} )->plot();
+		    {
+		      # drop GD::Barcode::QRcode's remainder-bit off-by-one
+		      # warnings (see POD), pass every other warning on
+		      my $prev = $SIG{__WARN__};
+		      local $SIG{__WARN__} = sub {
+			return if $_[0] =~ m{^Use of uninitialized value\b.* at \S*GD/Barcode/QRcode\.pm line \d+};
+			$prev ? $prev->(@_) : warn @_;
+		      };
+		      $arg->{gd} = GD::Barcode::QRcode->new( "$arg->{txt}", $arg->{ops} )->plot();
+		    }
 		    $arg->{white} = $arg->{gd}->colorClosest(255,255,255);
 		    $arg->{gd}->transparent($arg->{white});
 		    $arg->{gd}->interlaced('true');
