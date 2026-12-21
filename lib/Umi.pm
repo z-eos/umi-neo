@@ -39,6 +39,17 @@ our $VERSION = '0.14.0';
 
 has 'cfg' => sub { {} };
 
+=head2 startup
+
+Loads the config, helpers and plugins, sets up the routes and the
+session, then checks the services against the LDAP schema
+(L<Umi::Ldap/check_services>). Dies, so Umi does not start, when LDAP can not be reached as
+ldap.conn.management, or when a service that is not disabled needs
+uidNumber or gidNumber and is not configured for it. This applies to
+every C<script/umi> command, C<routes> included.
+
+=cut
+
 sub startup ($self) {
 
   $self->_startup_config;
@@ -155,6 +166,13 @@ sub startup ($self) {
 
   $self->sessions->default_expiration($self->cfg->{session}->{expiration});
   $self->_startup_session;
+
+  # services whose objectClasses need uid/gid numbers must be configured
+  # for them; Umi does not start without LDAP
+  if ( my @problems = Umi::Ldap->check_services($self) ) {
+    $self->log->fatal($_) foreach @problems;
+    die "Umi: refusing to start:\n" . join('', map { "  $_\n" } @problems);
+  }
 
   return $self;
 }

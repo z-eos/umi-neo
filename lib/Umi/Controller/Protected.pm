@@ -1770,7 +1770,7 @@ sub project_new ($self) {
 	  $attrs->{memberUid} = $par->{$g}
 	    if $self->h_is_meaningful_arrayref($g) || $par->{$g} ne '';
 
-	  my $gn = $ldap->next_num($self->{app}->{cfg}->{ldap}->{base}->{project_groups}, '(cn=*)', 'gidNumber');
+	  my $gn = $ldap->next_gid;
 	  if ( defined $gn->[1] ) {
 	    push @{$debug->{error}}, $gn->[1];
 	    last;

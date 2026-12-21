@@ -27,7 +27,10 @@ sub new ($class, %o) {
   my $cfg = test_config();
   $o{config}->($cfg) if $o{config};
   Test::Umi::FakeLDAP->reset;
-  return Test::Mojo->new('Umi', $cfg);
+  $o{ldap}->(\%Test::Umi::FakeLDAP::S) if $o{ldap};
+  my $t = Test::Mojo->new('Umi', $cfg);
+  $Test::Umi::FakeLDAP::S{calls} = [];	# tests see only their own calls
+  return $t;
 }
 
 sub fake_ldap () { 'Test::Umi::FakeLDAP' }
@@ -63,6 +66,19 @@ sub reset ($class) {
 	tls      => 0,      # STARTTLS result code, or 'die'
 	compare  => 1,      # healthcheck compare result
 	calls    => [],     # [ method, args... ]
+	schema   => {       # what $ldap->schema answers (a small standard core)
+		      objectclasses => [
+			{ name => 'top',          must => [ 'objectClass' ] },
+			{ name => 'account',      sup => [ 'top' ], must => [ 'uid' ] },
+			{ name => 'person',       sup => [ 'top' ], must => [ 'sn', 'cn' ] },
+			{ name => 'organizationalPerson', sup => [ 'person' ] },
+			{ name => 'inetOrgPerson',        sup => [ 'organizationalPerson' ] },
+			{ name => 'posixAccount', sup => [ 'top' ],
+			  must => [ qw( cn uid uidNumber gidNumber homeDirectory ) ] },
+			{ name => 'shadowAccount', sup => [ 'top' ], must => [ 'uid' ] },
+			{ name => 'posixGroup',   sup => [ 'top' ], must => [ 'cn', 'gidNumber' ] },
+		      ],
+		     },
        );
   return $class;
 }
@@ -122,7 +138,7 @@ sub compare ($self, $dn, %o) {
 
 sub search ($self, %o) {
   my $S = \%Test::Umi::FakeLDAP::S;
-  push @{$S->{calls}}, [ search => $o{base}, $o{filter} ];
+  push @{$S->{calls}}, [ search => $o{base}, $o{filter}, $o{scope} ];
   return Test::Umi::FakeLDAP::Msg->new($S->{fail_code} // 1, 'search error (fake)')
     if $S->{fail} && $o{base} =~ $S->{fail};
   my @e;
@@ -156,6 +172,7 @@ package Test::Umi::FakeLDAP::Schema;
 use Mojo::Base -strict, -signatures;
 
 sub all_objectclasses ($self) { @{ $self->{objectclasses} // [] } }
+sub objectclass       ($self, $n) { ( grep { lc $_->{name} eq lc $n } $self->all_objectclasses )[0] }
 sub all_attributes    ($self) { @{ $self->{attributes}    // [] } }
 sub all_syntaxes      ($self) { @{ $self->{syntaxes}      // [] } }
 
@@ -221,6 +238,9 @@ Test::Umi - test harness: Umi app on t/conf/umi.yml and a fake LDAP
   my $t = Test::Umi->new(config => sub ($cfg) {
     $cfg->{ldap}->{conn}->{start_tls} = { verify => 'require' };
   });
+  my $t = Test::Umi->new(ldap => sub ($S) {    # directory state before startup
+    $S->{down} = 1;
+  });
 
   fake_ldap->calls('bind');                    # [ [bind => $dn, $pwd], ... ]
   $Test::Umi::FakeLDAP::S{tls} = 52;           # make STARTTLS fail
@@ -231,7 +251,9 @@ Loading this module replaces C<Net::LDAP-E<gt>new> with an in-memory
 directory, so no LDAP server and no F<conf/umi.yml> are needed.
 
 C<new> builds the app from a fresh copy of F<t/conf/umi.yml>, passed
-to L<Test::Mojo> as a config override, and resets the directory.
+to L<Test::Mojo> as a config override, and resets the directory. The
+app binds at startup (L<Umi::Ldap/check_services>), so a test that
+changes the directory for startup does it in the C<ldap> callback.
 
 The directory knows these users, all with password C<secret>:
 
@@ -256,6 +278,8 @@ C<tls> (STARTTLS result code or C<die>), C<compare>, C<fail> (regexp:
 searches with a matching base return error C<fail_code>, default 1),
 C<tree> (base =E<gt> [ [ dn, attrs ], ... ]: all of them returned for a
 search on that base), C<schema> ({ objectclasses, attributes, syntaxes }:
-lists returned by C<$ldap-E<gt>schema>, empty by default), C<calls>.
+lists returned by C<$ldap-E<gt>schema>; by default a few standard
+objectClasses: top, account, person, inetOrgPerson, posixAccount,
+shadowAccount, posixGroup), C<calls> (cleared once the app is built).
 
 =cut
