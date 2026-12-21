@@ -19,9 +19,14 @@ sub admin {
   return $t;
 }
 
-sub token ($t) {
+# the token from the page's meta tag (or, with $field, from its form);
+# since Mojolicious 9.48 each is a differently masked form of the
+# session token, all of them valid
+sub token ($t, $field = 0) {
   $t->get_ok('/tool/ldif-import')->status_is(200);
-  return $t->tx->res->dom->at('meta[name="csrf-token"]')->{content};
+  my $dom = $t->tx->res->dom;
+  return $field ? $dom->at('form[method="POST"] input[name="csrf_token"]')->{value}
+		: $dom->at('meta[name="csrf-token"]')->{content};
 }
 
 sub writes () { [ grep { $_->[0] =~ /^(?:add|modify|delete|moddn)$/ } @{fake_ldap->calls} ] }
@@ -30,7 +35,7 @@ subtest 'pages carry the token' => sub {
   my $t   = admin();
   my $tok = token($t);
   ok length $tok, 'meta csrf-token in the layout';
-  is $t->tx->res->dom->at('form[method="POST"] input[name="csrf_token"]')->{value}, $tok,
+  ok length($t->tx->res->dom->at('form[method="POST"] input[name="csrf_token"]')->{value} // ''),
     'csrf_field in the form';
 };
 
@@ -57,6 +62,12 @@ subtest 'POST with the token' => sub {
   $t->post_ok('/tool/ldif-import' => { 'X-CSRF-Token' => $tok } => form => { ldif => $LDIF })
     ->status_is(200);
   is scalar @{fake_ldap->calls('add')}, 1, 'X-CSRF-Token header: written';
+
+  my $field = token($t, 1);
+  fake_ldap->reset;
+  $t->post_ok('/tool/ldif-import' => form => { ldif => $LDIF, csrf_token => $field })
+    ->status_is(200);
+  is scalar @{fake_ldap->calls('add')}, 1, 'token from the form field: written';
 };
 
 subtest 'GET does not write' => sub {

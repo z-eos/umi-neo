@@ -7,6 +7,8 @@ use Umi::Authentication;
 use Umi::Constants qw(COUNTRIES);
 use Umi::Html;
 use Umi::Ldap;
+use Umi::Controller ();	# controller_class; helpers called on the app during
+			# startup build one before warmup loads the controllers
 
 use Mojo::Base qw( Mojolicious -signatures );
 use Mojo::Util qw( dumper );
@@ -382,8 +384,10 @@ sub _startup_routes ($self) {
 	      # requests that may change something carry the session's CSRF
 	      # token: csrf_field in forms, X-CSRF-Token header from JS
 	      if ( $c->req->method !~ /^(?:GET|HEAD|OPTIONS)$/ ) {
-		my $token = $c->req->headers->header('X-CSRF-Token') // $c->param('csrf_token') // '';
-		if ( $token ne $c->csrf_token ) {
+		# csrf_protect reads the csrf_token field or the X-CSRF-Token
+		# header and accepts any masked form of the session token
+		# (Mojolicious 9.48+ masks it afresh on every call)
+		if ( $c->validation->csrf_protect->has_error('csrf_token') ) {
 		  $c->log->warn(sprintf("=== connect from %s, user %s: %s %s refused: bad CSRF token",
 					$c->tx->remote_address, $c->session('uid'),
 					$c->req->method, $c->req->url->path));
