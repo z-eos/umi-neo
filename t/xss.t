@@ -81,7 +81,7 @@ subtest 'search result' => sub {
     ->element_exists_not('img[onerror]', 'attribute value not rendered as markup')
     ->content_like(qr/\Q$IMG_E\E/, 'attribute value shown as text');
 
-  $S->{users}->{"uid=<b>x</b>,$P"} = { pwd => 'x', attrs => { uid => '<b>x</b>' } };
+  $S->{users}->{"uid=<b>x</b>,$P"} = { pwd => 'x', attrs => { uid => '<b>x</b>', gidNumber => 10012 } };
   $t->get_ok('/search/common' => form => { search_filter => 'uid=<b>x</b>', search_base_case => $P })
     ->status_is(200)
     ->content_unlike(qr{<b>x</b>}, 'DN not rendered as markup')

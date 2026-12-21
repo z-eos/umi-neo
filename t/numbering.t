@@ -77,20 +77,29 @@ subtest 'must_attrs' => sub {
     'own, inherited (posixAccount, top), lowercased; unknown class adds nothing';
 };
 
+# start the app; returns the startup error ('' when it started) and,
+# in list context, what it logged (kept off the terminal)
 sub startup (%o) {
-  my $t = eval { Test::Umi->new(%o) };
-  return $t ? '' : $@;
+  my $log = '';
+  my $t = do {
+    local *STDERR;
+    open STDERR, '>', \$log or die $!;
+    eval { Test::Umi->new(%o) };
+  };
+  return wantarray ? ($t ? '' : $@, $log) : $t ? '' : $@;
 }
 
 subtest 'startup check' => sub {
   is startup(), '', 'test config: starts';
 
-  my $err = startup(config => sub ($c) {
+  my ($err, $log) = startup(config => sub ($c) {
     delete $c->{ldap}->{authorizedService}->{$_}->{uidNumberShift} for qw( mail xmpp );
   });
   like $err, qr/refusing to start/, 'service without uidNumberShift: refuses to start';
   like $err, qr/ldap\.authorizedService\.mail: .*require uidNumber, but uidNumberShift is not set/, '... names mail';
   like $err, qr/ldap\.authorizedService\.xmpp: /, '... and every other one';
+  like $log, qr/\[fatal\] ldap\.authorizedService\.mail: .*\n.*\[fatal\] ldap\.authorizedService\.xmpp: /,
+    '... each one logged at fatal';
 
   $err = startup(config => sub ($c) { delete $c->{ldap}->{authorizedService}->{mail}->{attr}->{gidNumber} });
   like $err, qr/ldap\.authorizedService\.mail: .*require gidNumber, but attr\.gidNumber is not set/,

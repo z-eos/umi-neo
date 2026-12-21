@@ -41,15 +41,32 @@ use Mojo::Base -strict, -signatures;
 
 our %S;
 
+# what every root account carries in a real directory
+sub _root_attrs ($uid, $n, $p) {
+  return ( objectClass     => [ qw( top person organizationalPerson inetOrgPerson posixAccount ) ],
+	   uidNumber       => 10000 + $n,
+	   gidNumber       => 10012,
+	   gecos           => ucfirst($uid) . ' Test',
+	   homeDirectory   => '/nonexistent',
+	   createTimestamp => '20260101000000Z',
+	   modifyTimestamp => '20261201000000Z',
+	   creatorsName    => "uid=jdoe,$p",
+	   modifiersName   => "uid=jdoe,$p" );
+}
+
 sub reset ($class) {
   my $p = 'ou=People,dc=example,dc=org';
+  my $n = 0;
   %S = (
 	users => {
 		  "uid=jdoe,$p" => { pwd   => 'secret',
 				     attrs => { uid => 'jdoe', givenName => 'John', sn => 'Doe',
-						cn  => 'John Doe', mail => 'jdoe@example.org' } },
+						cn  => 'John Doe', mail => 'jdoe@example.org',
+						_root_attrs('jdoe', ++$n, $p) } },
 		  'cn=umi-ro,ou=bind,ou=system,dc=example,dc=org' => { pwd => 'test-bind-pw', attrs => {} },
-		  map { ("uid=$_,$p" => { pwd => 'secret', attrs => { uid => $_, givenName => ucfirst, sn => 'Test' } }) }
+		  map { ("uid=$_,$p" => { pwd => 'secret', attrs => { uid => $_, givenName => ucfirst, sn => 'Test',
+								      cn => ucfirst($_) . ' Test',
+								      _root_attrs($_, ++$n, $p) } }) }
 		  qw( boss co hr1 op plain twin odd ),
 		 },
 	roles    => { jdoe => 'admin', boss => 'admin', co => 'coadmin', hr1 => 'hr', op => 'operator',
@@ -210,7 +227,7 @@ use Mojo::Base -strict, -signatures;
 
 sub new ($class, $dn, $attrs) { bless { dn => $dn, attrs => { %$attrs } }, $class }
 sub dn         ($self) { $self->{dn} }
-sub attributes ($self) { sort keys %{$self->{attrs}} }
+sub attributes ($self) { my @a = sort keys %{$self->{attrs}}; @a }	# a count in scalar context
 # attribute names are case-insensitive, as in LDAP
 sub _attr      ($self, $a) { ( grep { lc $_ eq lc $a } keys %{$self->{attrs}} )[0] }
 sub exists     ($self, $a) { defined $self->_attr($a) }
@@ -255,7 +272,9 @@ to L<Test::Mojo> as a config override, and resets the directory. The
 app binds at startup (L<Umi::Ldap/check_services>), so a test that
 changes the directory for startup does it in the C<ldap> callback.
 
-The directory knows these users, all with password C<secret>:
+The directory knows these root accounts, all with password C<secret>
+and the attributes a real one carries (posixAccount, uidNumber,
+gidNumber, create/modify timestamps and names):
 
   jdoe, boss   admin
   co           coadmin
