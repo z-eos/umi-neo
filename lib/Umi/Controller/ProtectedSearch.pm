@@ -7,7 +7,7 @@ use Mojo::Util qw(b64_encode dumper);
 
 use Umi::Ldap;
 use Net::LDAP::Constant qw( LDAP_NO_SUCH_OBJECT );
-use Net::LDAP::Util qw( escape_filter_value );
+use Net::LDAP::Util qw( escape_dn_value escape_filter_value );
 use Umi::Helpers::SearchResult;
 
 use Encode qw(decode_utf8);
@@ -128,7 +128,7 @@ sub search_common  ($self) {
     $base   = $p->{'ldap_subtree'};
   } elsif ( exists $p->{'dn_to_history'} &&
 	    $p->{'dn_to_history'} ne '' ) {
-    $filter     = 'reqDN=' . $p->{'dn_to_history'};
+    $filter     = 'reqDN=' . escape_filter_value($p->{'dn_to_history'});
     $sort_order = 'straight';
     $base       = $self->{app}->{cfg}->{ldap}->{accesslog};
     # $self->h_log($filter);
@@ -366,9 +366,10 @@ sub search_projects  ($self) {
     $filter = sprintf("(&(uid=*)(!(gidNumber=%s)))",
 		      $cf->{defaults}->{group}->{blocked}->{gidnumber});
   } elsif ($proj ne '') {
+    # typed in the HR search bar: a search, kept as typed (S9)
     $filter = sprintf("(cn=%s)", $proj);
   } else {
-    $filter = sprintf("(cn=%s)", $self->session('proj'));
+    $filter = sprintf("(cn=%s)", escape_filter_value($self->session('proj') // ''));
   }
 
   # search; "no such object" is an empty answer, not an error
@@ -387,13 +388,13 @@ sub search_projects  ($self) {
     $find->({ base => $pbase, filter => $filter, scope => 'one',
 	      attrs => [qw(cn createTimestamp creatorsName modifiersName modifyTimestamp)] })->entries;
   my $bulk = @project_names > 1;
-  my %name_of = map { ($norm->("cn=$_,$pbase") => $_) } @project_names;
+  my %name_of = map { ($norm->(sprintf "cn=%s,%s", escape_dn_value($_), $pbase) => $_) } @project_names;
 
   my $entries;
   $entries->{$_} = { group => {}, team => {} } foreach @project_names;
   my %teams_of;			# project => [ team entries ]
   if (@project_names) {
-    my $sub = $find->({ base => $bulk ? $pbase : "cn=$project_names[0],$pbase", scope => 'sub' })->as_struct;
+    my $sub = $find->({ base => $bulk ? $pbase : sprintf("cn=%s,%s", escape_dn_value($project_names[0]), $pbase), scope => 'sub' })->as_struct;
     foreach my $dn (keys %$sub) {
       # walk up to the entry right under ldap.base.project; legacy
       # ou=group,ou=Project and anything else not a project is skipped

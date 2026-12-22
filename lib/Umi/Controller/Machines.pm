@@ -14,6 +14,7 @@ use Net::LDAP::Constant qw(
 			    LDAP_INSUFFICIENT_ACCESS
 			    LDAP_CONTROL_SORTRESULT
 			 );
+use Net::LDAP::Util qw( escape_dn_value escape_filter_value );
 
 use Umi::Ldap;
 
@@ -151,7 +152,7 @@ sub create_or_update ($self) {
   }
 
   my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{machines},
-		     filter => sprintf("(cn=%s)", $data->{hostname}),
+		     filter => sprintf("(cn=%s)", escape_filter_value($data->{hostname})),
 		     attrs => [qw(
 				   associatedDomain
 				   grayDeviceMapping
@@ -177,7 +178,7 @@ sub create_or_update ($self) {
   $self->h_log($search->error);
 
   my ($msg, $diff, $add, $delete, $replace, $changes, $e_orig, $e_tmp);
-  my $dn = sprintf("cn=%s,%s", $data->{hostname}, $self->{app}->{cfg}->{ldap}->{base}->{machines});
+  my $dn = sprintf("cn=%s,%s", escape_dn_value($data->{hostname}), $self->{app}->{cfg}->{ldap}->{base}->{machines});
   if ($search->count) {
     foreach ($search->entry->attributes) {
       next if $_ eq $self->h_get_rdn($dn);

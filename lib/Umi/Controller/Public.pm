@@ -4,6 +4,7 @@ package Umi::Controller::Public;
 
 use Mojo::Base 'Umi::Controller', -signatures;
 use Mojo::Util qw( dumper b64_decode );
+use Net::LDAP::Util qw( escape_filter_value );
 
 use Umi::Ldap;
 use POSIX qw(strftime :sys_wait_h);
@@ -27,7 +28,7 @@ sub do_login ($self) {
 
       ### user's role
       $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
-		      filter => '(uid=' . $username . ')',
+		      filter => sprintf('(uid=%s)', escape_filter_value($username)),
 		      scope => 'one',
 		      attrs => [qw(uid givenName sn cn gecos mail title description)] };
       $search = $ldap->search($search_arg);
@@ -45,7 +46,7 @@ sub do_login ($self) {
 
       ### user's role
       $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{system_role},
-		      filter => '(memberUid=' . $username . ')',
+		      filter => sprintf('(memberUid=%s)', escape_filter_value($username)),
 		      attrs => ['cn'] };
       $search = $ldap->search($search_arg);
       $self->{app}->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
@@ -54,7 +55,7 @@ sub do_login ($self) {
 
       ### user's privileges
       $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{system_priv},
-		      filter => '(memberUid=' . $username . ')',
+		      filter => sprintf('(memberUid=%s)', escape_filter_value($username)),
 		      attrs => ['cn'] };
       $search = $ldap->search($search_arg);
       $self->{app}->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;

@@ -214,12 +214,12 @@ sub search ($self, %o) {
   }
   # (uid=X), or an OR-filter with an exact (uid=X) term (profile lookup)
   elsif ( $o{filter} =~ /^\(uid=([^)]*)\)$/ || $o{filter} =~ /^\(\|.*\(uid=([^)*]+)\)/ ) {
-    my $uid = $1 // $2;
+    my $uid = ($1 // $2) =~ s/\\([0-9a-fA-F]{2})/chr hex $1/ger;	# RFC 4515 escapes
     @e = map  { Test::Umi::FakeLDAP::Entry->new($_, $S->{users}->{$_}->{attrs}) }
          grep { ($S->{users}->{$_}->{attrs}->{uid} // '') eq $uid && ! $S->{hidden}->{$uid} }
          sort keys %{$S->{users}};
   } elsif ( $o{filter} =~ /^\(memberUid=([^)]*)\)$/ ) {
-    my $uid = $1;
+    my $uid = $1 =~ s/\\([0-9a-fA-F]{2})/chr hex $1/ger;
     my @cn = $o{base} =~ /^ou=roles,/      ? grep { defined } map { ref ? @$_ : $_ } $S->{roles}->{$uid}
            : $o{base} =~ /^ou=privileges,/ ? @{$S->{privs}->{$uid} // []}
            : ();
