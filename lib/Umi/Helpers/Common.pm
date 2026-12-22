@@ -3191,10 +3191,12 @@ Generates a vCard address book string from LDAP search entries returned by C<as_
 		    my %h;
 		    my $e = $entries->{$dn};
 
-		    $h{full_name}    =$e->{gecos}->[0] if ref($e->{gecos}) eq 'ARRAY' &&$e->{gecos}->[0] ne '';
-		    $h{given_names}  =$e->{givenname}  if ref($e->{givenname}) eq 'ARRAY' &&$e->{givenname}->[0] ne '';
-		    $h{family_names} =$e->{sn}         if ref($e->{sn}) eq 'ARRAY' &&$e->{sn}->[0] ne '';
-		    $h{title}        =$e->{title}->[0] if ref($e->{title}) eq 'ARRAY' &&$e->{title}->[0] ne '';
+		    # set: an attribute present with a non-empty first value
+		    my $set = sub { my $n = shift; ref($e->{$n}) eq q(ARRAY) && ($e->{$n}->[0] // q()) ne q() };
+		    $h{full_name}    = $e->{gecos}->[0] if $set->('gecos');
+		    $h{given_names}  = $e->{givenname}  if $set->('givenname');
+		    $h{family_names} = $e->{sn}         if $set->('sn');
+		    $h{title}        = $e->{title}->[0] if $set->('title');
 		    # otherwise warning '... uninitialized value ... vCard.pm line 112' occures
 		    $h{photo} = '';
 

@@ -2,7 +2,7 @@
 
 <h3 class="fw-bold <%= app->{cfg}->{ui}->{page}->{header}->{css} %>">
   <i class="fa-regular fw-lg fa-id-card mx-2 text-success"></i>
-  User profile <%== h_is_contextCSN %>
+  User profile
 </h3>
 
 % use Net::LDAP::Util qw(generalizedTime_to_time);

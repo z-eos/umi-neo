@@ -74,6 +74,7 @@ sub reset ($class) {
 	fail     => undef,  # qr// on search base: that search returns an error
 	fail_code => 1,    # ... with this result code
 	tree     => {},     # base => [ [ dn, attrs ], ... ]: answered on scope one/sub
+	dir      => undef,  # dn => attrs: a directory searched for real (Test::Umi::Dir)
 	base     => {       # dn => attrs: answered on scope => base
 		      'dc=example,dc=org' => { dc => 'example', contextCSN => '20261217120000.000000Z#000000#000#000000' },
 		     },
@@ -120,6 +121,8 @@ package Test::Umi::FakeLDAP::Conn;
 use Mojo::Base -strict, -signatures;
 use parent -norequire, q(Net::LDAP);
 use Net::LDAP::Constant qw( LDAP_COMPARE_TRUE LDAP_COMPARE_FALSE );
+use Net::LDAP::Entry;
+use Net::LDAP::FilterMatch;	# Net::LDAP::Filter::match, for the directory mode
 
 sub start_tls ($self, %o) {
   push @{$Test::Umi::FakeLDAP::S{calls}}, [ start_tls => \%o ];
@@ -142,6 +145,34 @@ sub modify ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ modify =
 sub delete ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ delete => $dn ];      Test::Umi::FakeLDAP::Msg->new(0) }
 sub moddn  ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ moddn  => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
 
+# ([entries]) when $dir holds entries at or under the base, else ()
+sub _dir_search ($dir, %o) {
+  return () unless $dir && defined $o{base};
+  my $base = lc $o{base};
+  my $under = sub ($dn) { my $d = lc $dn; $d eq $base || $d =~ /,\Q$base\E\z/ };
+  my @in = grep { $under->($_) } sort keys %$dir;
+  return () unless @in;
+  my $scope  = $o{scope} // 'sub';
+  my $filter = Net::LDAP::Filter->new($o{filter} // '(objectClass=*)')
+    or die "fake LDAP: bad filter $o{filter}";
+  # requested attributes; none, or "*" among them, means all
+  my @attrs = @{ $o{attrs} // [] };
+  my %want = ( grep { $_ eq '*' } @attrs ) ? () : map { lc($_) => 1 } @attrs;
+  my @e;
+  foreach my $dn (@in) {
+    my $depth = () = lc($dn) =~ /,/g;
+    my $bdepth = () = $base =~ /,/g;
+    next if $scope eq 'base'     && lc $dn ne $base;
+    next if $scope eq 'one'      && $depth != $bdepth + 1;
+    next if $scope eq 'children' && lc $dn eq $base;
+    my $a = $dir->{$dn};
+    next unless $filter->match(Net::LDAP::Entry->new($dn, map { ($_ => $a->{$_}) } keys %$a));
+    my %sel = %want ? map { ($_ => $a->{$_}) } grep { $want{lc $_} } keys %$a : %$a;
+    push @e, Test::Umi::FakeLDAP::Entry->new($dn, \%sel);
+  }
+  return ([ @e ]);
+}
+
 sub schema ($self) { bless { %{ $Test::Umi::FakeLDAP::S{schema} // {} } }, 'Test::Umi::FakeLDAP::Schema' }
 
 sub disconnect ($self) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ 'disconnect' ]; 1 }
@@ -158,6 +189,11 @@ sub search ($self, %o) {
   push @{$S->{calls}}, [ search => $o{base}, $o{filter}, $o{scope} ];
   return Test::Umi::FakeLDAP::Msg->new($S->{fail_code} // 1, 'search error (fake)')
     if $S->{fail} && $o{base} =~ $S->{fail};
+  # a test-defined directory, searched for real (scope, filter, attrs)
+  # when the base is one of its entries or above one
+  if ( my @e = _dir_search($S->{dir}, %o) ) {
+    return Test::Umi::FakeLDAP::Search->new(@{$e[0]});
+  }
   my @e;
   # scope base on a known entry; user entries are known by their DN too
   if ( ($o{scope} // '') eq 'base' ) {
@@ -299,6 +335,10 @@ C<tree> (base =E<gt> [ [ dn, attrs ], ... ]: all of them returned for a
 search on that base), C<schema> ({ objectclasses, attributes, syntaxes }:
 lists returned by C<$ldap-E<gt>schema>; by default a few standard
 objectClasses: top, account, person, inetOrgPerson, posixAccount,
-shadowAccount, posixGroup), C<calls> (cleared once the app is built).
+shadowAccount, posixGroup), C<dir> (DN =E<gt> attributes, see
+L<Test::Umi::Dir>: a search at or above one of these entries is answered
+from them with real scope, filter and attribute selection; other
+searches fall back to the behaviour above), C<calls> (cleared once the
+app is built).
 
 =cut

@@ -23,7 +23,7 @@ use Net::LDAP::Constant qw(
 			    LDAP_INSUFFICIENT_ACCESS
 			    LDAP_CONTROL_SORTRESULT
 			 );
-use Net::LDAP::Util qw(generalizedTime_to_time);
+use Net::LDAP::Util qw(generalizedTime_to_time escape_filter_value);
 
 use Storable qw(nfreeze);
 use Umi::Ldap;
@@ -1084,84 +1084,57 @@ sub modify ($self) {
 
 =head1 profile
 
-prepares user/s data to show profile/s (conditionally) according a route
-placeholder :uid, which must not be empty (in this case redirect to home
-page is done) and can be one of these keywords:
+  GET  /profile[/:uid]   POST /profile (uid)
+  GET  /audit/users/*
 
-    all
-    disabled
-    active
-    uid-of-user
+Profiles of root accounts, as a page or, with C<as_json=yes>, as JSON.
+I<uid> selects them:
+
+  all        every root account
+  active     not in the blocked group
+  disabled   in the blocked group
+  VALUE      uid, givenName or sn equal to VALUE
+  (empty)    the logged-in user
+
+Each root account comes with its service branches and service
+accounts (without userPassword), PGP keys (pgpUserID holding its
+givenName and sn, or its mail), projects and modifiersName; for admin,
+coadmin and hr also its groups and the servers of its netgroups.
+
+All of it comes from a fixed number of searches, whatever the number
+of root accounts, made with the logged-in user's credentials; nothing
+is cached, so each user sees what their own LDAP access allows.
 
 =cut
 
 sub profile ($self) {
   my $p = $self->req->params->to_hash;
   my $reqpath = $self->req->url->to_abs->path;
-  my ($uid, $filter, $chi, $chi_key, $chi_template, $to_chi);
+  my ($uid, $filter, $data);
 
   my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
 
   my $contextCSN = $ldap->get_contextCSN;
   if ( $reqpath =~ /^\/audit\/.*$/ ) {
-    $chi_key = 'profile_audit';
-    $chi_template = 'protected/audit/users';
     $uid = 'all';
   } else {
     $uid = $p->{uid} // $self->stash->{uid} // '';
-    $chi_template = 'protected/profile';
   }
 
   ### PROFILE TO GET:
   if ($uid eq 'all') {
-    $chi_key = 'profile_all' if ! defined $chi_key;
     $filter = '(uid=*)';
     ### $filter = '(uid=al*)';
   } elsif ($uid eq 'disabled') {
-    $chi_key = 'profile_disabled';
     $filter = sprintf("(&(uid=*)(gidNumber=%s))",
 		      $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber});
   } elsif ($uid eq 'active') {
-    $chi_key = 'profile_active';
     $filter = sprintf("(&(uid=*)(!(gidNumber=%s)))",
 		      $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber});
   } elsif ($uid ne '') {
-    $chi_key = $uid;
     $filter = sprintf("(|(uid=%s)(givenName=%s)(sn=%s))", $uid, $uid, $uid);
   } else {
-    $chi_key = 'nokey';
     $filter = sprintf("(uid=%s)", $self->session('uid'));
-  }
-
-  $chi = $self->chi('fs')->get($chi_key); #.'tmp-stub-so-killme');
-  if ( $chi
-       && ( $uid eq 'all' || $uid eq 'active' ) ) {
-    if ($chi->{contextCSN} ge $contextCSN) {
-      $self->h_log($chi->{contextCSN});
-      $self->h_log($contextCSN);
-      $self->stash(
-		   contextCSN => $contextCSN,
-		   profiled_user => $chi->{profiled_user},
-		   groups => $chi->{groups},
-		   modifiersname => $chi->{modifiersname},
-		   pgp => $chi->{pgp},
-		   projects => $chi->{projects},
-		   search_base_case => $chi->{search_base_case},
-		   server_alive => $chi->{server_alive},
-		   servers => $chi->{servers},
-		   servers_alive_list => $chi->{servers_alive_list},
-		   services => $chi->{services},
-		  );
-      if ( exists $p->{as_json} && $p->{as_json} eq 'yes' ) {
-	return $self->render(json => $chi);
-      } else {
-	return $self->render(template => $chi_template);
-      }
-    } else {
-      $self->h_log($chi->{contextCSN});
-      $self->h_log($contextCSN);
-      $self->chi('fs')->remove($chi_key);
-    }
   }
 
   my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
@@ -1188,117 +1161,168 @@ sub profile ($self) {
   my $profiled_user = $search->as_struct;
   # $self->h_log($profiled_user);
 
-  my ( $cf_svc, $groups, $k, $kk, $modifiersname, $pr, $pgp, $pgp_e, $projects, $server_names, $server_alive, $servers_alive_list, $servers, $service, $svc, $svc_details, $svc_msg, $v, $vv, );
-  while (($k, $v) = each %$profiled_user) {
-    ### name of the last who modified this user root object
-    $search_arg = { base => $v->{modifiersname}->[0], scope => 'base', attrs => ['gecos', 'uid'] };
-    $search = $ldap->search( $search_arg );
-    $modifiersname->{$k} = $search->as_struct->{$v->{modifiersname}->[0]};
+  # Everything else comes from a few searches for all the root accounts
+  # at once (one root account: the same searches narrowed to it), and is
+  # matched to each root account here. Nothing is cached across users:
+  # each user gets what their own LDAP access allows.
+  my $cf    = $self->{app}->{cfg}->{ldap};
+  my @roots = keys %$profiled_user;
+  my $bulk  = @roots > 1;
+  my $one   = $bulk ? undef : $roots[0];
+  my ( $groups, $modifiersname, $pgp, $projects, $server_alive, $servers_alive_list, $servers, $service );
 
-    ### only admins and coadmins need this data to be shown
-    if ( $self->is_role('admin,coadmin,hr', {cmp => 'or'}) || $reqpath eq '/audit/users') {
-      ### GROUPS: list of all groups user is a member of
-      $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{group},
-		      filter => '(memberUid=' . $v->{uid}->[0] . ')',
-		      attrs => ['cn'] };
-      $search = $ldap->search( $search_arg );
-      my $g = $search->as_struct;
-      push @{$groups->{$k}}, $vv->{cn}->[0] while (($kk, $vv) = each %$g);
+  # search; "no such object" is an empty answer, not an error
+  my $find = sub ($arg) {
+    my $m = $ldap->search($arg);
+    $self->h_log( $self->{app}->h_ldap_err($m, $arg) ) if $m->code && $m->code != LDAP_NO_SUCH_OBJECT;
+    return $m;
+  };
+  # DNs compared case-insensitively, without spaces after commas
+  my $norm = sub ($dn) { lc($dn // '') =~ s/,\s+/,/gr };
+  # parent DN: everything after the first unescaped comma
+  my $parent = sub ($dn) { $dn =~ /^(?:[^,\\]|\\.)+,(.+)\z/s ? $1 : undef };
 
-      ### SERVERS: list of all servers available for the user
-      $search_arg = { base => 'ou=access,' . $self->{app}->{cfg}->{ldap}->{base}->{netgroup},
-		      filter => '(nisNetgroupTriple=*,' . $v->{uid}->[0] . ',*)',
-		      attrs => ['nisNetgroupTriple'] };
-      $search = $ldap->search( $search_arg );
-      $self->{app}->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-      my $netgroups = $search->as_struct;
-      my $tuple;
-      while (my ($kk, $vv) = each %$netgroups) {
-	foreach (@{$vv->{nisnetgrouptriple}}) {
-	  @$tuple = split(/,/, substr($_, 1, -1));
-	  push @{$server_names->{$k}}, sprintf("%s.%s", $tuple->[0], $tuple->[2]);
-	}
-      }
-      @{$servers->{$k}} = do {
-	my %seen;
-	sort grep { !$seen{$_}++ } @{$server_names->{$k}};
-      };
-      foreach (@{$servers->{$k}}) {
-	$search_arg = { base => 'cn=' . $_ . ',' . $self->{app}->{cfg}->{ldap}->{base}->{machines},
-			attrs => ['cn'] };
-	$search = $ldap->search( $search_arg );
-	$self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code && $search->code != 32;
-	$server_alive->{$k}->{$_} = $search->count;
-	$servers_alive_list->{$_} = $search->count;
-      }
-      # $self->h_log($servers);
-    }
+  # root accounts by uid (a uid may, wrongly, be used by more than one)
+  my %uid = map { ($_ => exists $profiled_user->{$_}->{uid} ? $profiled_user->{$_}->{uid}->[0] // '' : '') } @roots;
+  my %roots_of;
+  push @{$roots_of{$uid{$_}}}, $_ foreach @roots;
+  my $uid_filter = sub ($attr) {
+    $bulk ? "($attr=*)" : sprintf('(%s=%s)', $attr, escape_filter_value($uid{$one}));
+  };
 
-    ### SERVICES
-    $search_arg = { base => $k,
-		    scope => 'one',
-		    sizelimit => 0,
-		    filter => 'authorizedService=*',
-		    attrs => [ 'authorizedService'],};
-    $search = $ldap->search( $search_arg );
-    $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code && $search->code != 32;
-
-    foreach $svc (@{[$search->sorted( 'authorizedService' )]}) {
-      $svc_msg = $ldap->search( { base => $svc->dn, scope => 'children', });
-      $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code && $search->code != 32;
-      next if ! $svc_msg->count;
-
-      $cf_svc = $self->{app}->{cfg}->{ldap}->{authorizedService}->{(split('@', $svc->get_value('authorizedService')))[0]};
-
-      $svc_details = {
-		      branch_dn => $svc->dn,
-		      # authorizedService => $svc->get_value('authorizedService'),
-		      auth => $cf_svc->{auth},
-		      icon => $cf_svc->{icon},
-		      descr => $cf_svc->{descr},
-		     };
-
-      foreach my $e (@{[$svc_msg->sorted( 'authorizedService' )]}) {
-	# !!! WARNING may there be something except `cn` and `uid`?
-	# $svc_details->{leaf}->{$e->dn} = $e->get_value('uid') // $e->get_value('cn');
-	%{$svc_details->{obj}->{$e->dn}} =
-	  map { $_ => $e->get_value($_, asref => 1) } $e->attributes;
-      }
-      $service->{$k}->{$svc->get_value('authorizedService')} = $svc_details;
-      undef $svc_details;
-    }
-    # $self->h_log($service);
-
-    ### GPG
-    $filter = '(|';
-    $filter .= sprintf("(&(pgpUserID=*%s*)(pgpUserID=*%s*))", $v->{givenname}->[0], $v->{sn}->[0]);
-    $filter .= sprintf("(pgpUserID=*%s*)", $v->{mail}->[0]) if exists $v->{mail};
-    $filter .= ')';
-    $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{pgp}, filter => $filter };
-    # $self->h_log($search_arg);
-    $search = $ldap->search( $search_arg );
-    $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code && $search->code != 32;
-    $pgp_e = $search->as_struct;
-    foreach (keys %$pgp_e) {
-      $pgp->{$k}->{$pgp_e->{$_}->{pgpuserid}->[0]} =
-	{
-	 keyid => $pgp_e->{$_}->{pgpkeyid}->[0],
-	 key   => $pgp_e->{$_}->{pgpkey}->[0],
-	};
-    }
-    # $self->h_log($pgp);
-
-    ### PROJECTS: list of all projects user is a member of
-    $search_arg = { base => 'ou=group,' . $self->{app}->{cfg}->{ldap}->{base}->{project},
-		    filter => '(memberUid=' . $v->{uid}->[0] . ')',
-		    attrs => ['cn'] };
-    $search = $ldap->search( $search_arg );
-    $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-    $pr = $search->as_struct;
-    @{$projects->{$k}} = sort map { $pr->{$_}->{cn}->[0] =~ s/_/:/r } keys(%$pr);
+  ### MODIFIERSNAME: gecos and uid of who last modified each root account
+  my %modifier;
+  foreach my $k (@roots) {
+    my $dn = exists $profiled_user->{$k}->{modifiersname} ? $profiled_user->{$k}->{modifiersname}->[0] : undef;
+    $modifier{$dn} = $find->({ base => $dn, scope => 'base', attrs => [qw(gecos uid)] })->as_struct->{$dn}
+      if defined $dn && ! exists $modifier{$dn};
+    $modifiersname->{$k} = defined $dn ? $modifier{$dn} : undef;
   }
 
-  $to_chi = {
+  ### only admins, coadmins and hr see groups and servers
+  if ( @roots && ( $self->is_role('admin,coadmin,hr', {cmp => 'or'}) || $reqpath eq '/audit/users' ) ) {
+    ### GROUPS: groups each root account is a member of
+    my $g = $find->({ base => $cf->{base}->{group}, filter => $uid_filter->('memberUid'),
+		      attrs => [qw(cn memberUid)] })->as_struct;
+    foreach my $e (values %$g) {
+      foreach my $u (@{$e->{memberuid} // []}) {
+	push @{$groups->{$_}}, $e->{cn}->[0] foreach @{$roots_of{$u} // []};
+      }
+    }
+
+    ### SERVERS: hosts of the netgroups each root account is in
+    my $ng = $find->({ base => 'ou=access,' . $cf->{base}->{netgroup},
+		       filter => $bulk ? '(nisNetgroupTriple=*)'
+		       : sprintf('(nisNetgroupTriple=*,%s,*)', escape_filter_value($uid{$one})),
+		       attrs => ['nisNetgroupTriple'] })->as_struct;
+    my %names;
+    foreach my $e (values %$ng) {
+      # (host,user,domain): a netgroup gives all its hosts to each of its users
+      my @t = map { [ split /,/, substr($_, 1, -1) ] } @{$e->{nisnetgrouptriple} // []};
+      my %users = map { ($_->[1] // '') => 1 } @t;
+      foreach my $u (keys %users) {
+	push @{$names{$_}}, map { sprintf('%s.%s', $_->[0] // '', $_->[2] // '') } @t
+	  foreach @{$roots_of{$u} // []};
+      }
+    }
+
+    # which of those hosts exist under ldap.base.machines
+    my $mbase = $cf->{base}->{machines};
+    my %machine;
+    if ($bulk) {
+      %machine = map { ($norm->($_) => 1) }
+	keys %{ $find->({ base => $mbase, scope => 'one', attrs => ['cn'] })->as_struct };
+    }
+    my $alive = sub ($host) {
+      my $dn = "cn=$host,$mbase";
+      return $machine{$norm->($dn)} ? 1 : 0 if $bulk;
+      return $find->({ base => $dn, scope => 'base', attrs => ['cn'] })->count ? 1 : 0;
+    };
+
+    foreach my $k (@roots) {
+      @{$servers->{$k}} = do { my %seen; sort grep { !$seen{$_}++ } @{$names{$k} // []} };
+      foreach (@{$servers->{$k}}) {
+	$server_alive->{$k}->{$_} = $servers_alive_list->{$_} //= $alive->($_);
+      }
+    }
+  }
+
+  ### SERVICES: service branches with their service accounts (no userPassword)
+  my %root = map { ($norm->($_) => $_) } @roots;
+  my %branch;			# branch DN => { root, svc, dn, obj }
+  if (@roots) {
+    my $sm = $find->({ base => $bulk ? $cf->{base}->{acc_root} : $one, scope => 'sub',
+		       filter => '(authorizedService=*)', attrs => ['*'] });
+    foreach my $e ($sm->entries) {
+      # walk up to the service branch: the ancestor right under a root account
+      my ($dn, $child, $up) = ($e->dn, $e->dn, $parent->($e->dn));
+      ($child, $up) = ($up, $parent->($up)) while defined $up && ! exists $root{$norm->($up)};
+      next unless defined $up && $norm->($child) ne $norm->($up);
+      my $b = $branch{$norm->($child)} //= { root => $root{$norm->($up)}, dn => $child, obj => {} };
+      if ( $norm->($dn) eq $norm->($child) ) {
+	$b->{dn}  = $dn;
+	$b->{svc} = $e->get_value('authorizedService');
+      } else {
+	%{$b->{obj}->{$dn}} = map { $_ => $e->get_value($_, asref => 1) }
+	  grep { lc ne 'userpassword' } $e->attributes;
+      }
+    }
+  }
+  foreach my $b (values %branch) {
+    next unless defined $b->{svc} && %{$b->{obj}};
+    my $cf_svc = $cf->{authorizedService}->{(split('@', $b->{svc}))[0]};
+    $service->{$b->{root}}->{$b->{svc}} = { branch_dn => $b->{dn},
+					     auth      => $cf_svc->{auth},
+					     icon      => $cf_svc->{icon},
+					     descr     => $cf_svc->{descr},
+					     obj       => $b->{obj}, };
+  }
+
+  ### GPG: keys whose pgpUserID holds the root account's givenName and sn,
+  ### or its mail
+  my %who = map {
+    my $v = $profiled_user->{$_};
+    my ($gn, $sn, $mail) = map { my $x = exists $v->{$_} ? $v->{$_}->[0] : undef;
+				  defined $x && $x ne '' ? lc $x : undef } qw(givenname sn mail);
+    ($_ => [ $gn, $sn, $mail ])
+  } @roots;
+  my $pgp_filter;
+  if ($bulk) {
+    $pgp_filter = '(pgpUserID=*)';
+  } elsif (@roots) {
+    my ($gn, $sn, $mail) = @{$who{$one}};
+    my @or;
+    push @or, sprintf('(&(pgpUserID=*%s*)(pgpUserID=*%s*))', escape_filter_value($gn), escape_filter_value($sn))
+      if defined $gn && defined $sn;
+    push @or, sprintf('(pgpUserID=*%s*)', escape_filter_value($mail)) if defined $mail;
+    $pgp_filter = '(|' . join('', @or) . ')' if @or;
+  }
+  if ($pgp_filter) {
+    my $keys = $find->({ base => $cf->{base}->{pgp}, filter => $pgp_filter,
+			 attrs => [qw(pgpUserID pgpKeyID pgpKey)] })->as_struct;
+    foreach my $key (values %$keys) {
+      my @ids = map { lc } @{$key->{pgpuserid} // []};
+      foreach my $k (@roots) {
+	my ($gn, $sn, $mail) = @{$who{$k}};
+	next unless grep { ( defined $gn && defined $sn && index($_, $gn) >= 0 && index($_, $sn) >= 0 )
+			     || ( defined $mail && index($_, $mail) >= 0 ) } @ids;
+	$pgp->{$k}->{$key->{pgpuserid}->[0]} = { keyid => $key->{pgpkeyid}->[0], key => $key->{pgpkey}->[0] };
+      }
+    }
+  }
+
+  ### PROJECTS: projects each root account is a member of
+  my %member_of;
+  if (@roots) {
+    my $pr = $find->({ base => 'ou=group,' . $cf->{base}->{project}, filter => $uid_filter->('memberUid'),
+		       attrs => [qw(cn memberUid)] })->as_struct;
+    foreach my $e (values %$pr) {
+      push @{$member_of{$_}}, $e->{cn}->[0] =~ s/_/:/r foreach @{$e->{memberuid} // []};
+    }
+  }
+  @{$projects->{$_}} = sort @{$member_of{$uid{$_}} // []} foreach @roots;
+
+  $data = {
 	     contextCSN => $contextCSN,
 	     profiled_user => $profiled_user,
 	     groups => $groups,
@@ -1312,9 +1336,6 @@ sub profile ($self) {
 	     modifiersname => $modifiersname,
 	    };
 
-  # $self->chi('fs')->set( profile_audit => $to_chi) if $reqpath =~ /^\/audit\/.*$/;
-  # $self->chi('fs')->set( profile_all => $to_chi) if $uid eq 'all';
-  $self->chi('fs')->set( $chi_key => $to_chi);
 
   $self->stash(
 	       profiled_user => $profiled_user,
@@ -1330,7 +1351,7 @@ sub profile ($self) {
 	      );
 
   if ( exists $p->{as_json} && $p->{as_json} eq 'yes' ) {
-    return $self->render(json => $to_chi);
+    return $self->render(json => $data);
   } else {
     my $template = $reqpath =~ /^\/audit\/.*/ ? 'protected/audit/users' : 'protected/profile';
     # $self->h_log($template);
