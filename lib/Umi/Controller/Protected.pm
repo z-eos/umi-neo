@@ -1716,278 +1716,202 @@ sub profile_modify ($self) {
 
 =head1 project_new
 
-creation of a new project
+  GET|POST /project/new
+
+Create a project in the layout read by L<Umi::Controller::ProtectedSearch/search_projects>:
+
+  cn=PROJ,ou=Project         objectClass ldap.objectClass.project,
+                             description, associatedDomain "unknown"
+  ou=teams,cn=PROJ,...       one posixGroup cn=ROLE per role of
+                             ui.project.team.roles, gidNumber from
+                             L<Umi::Ldap/next_gid>, the members chosen
+                             in the form
+  ou=hosts, ou=domains,      empty
+  cn=repository,cn=PROJ,...
+
+I<cn>: 2-50 characters of A-Z a-z 0-9 . - _, stored in lower case. If
+the project exists or can not be added, nothing else is created.
 
 =cut
 
 sub project_new ($self) {
   my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
-  my ($search, $search_arg, $debug);
   my ($employees, $err) = $ldap->all_users;
-
+  my $cf  = $self->{app}->{cfg}->{ldap};
   my $par = $self->req->params->to_hash;
-  $self->h_log($par);
   $self->stash(project_new_params => $par, employees => $employees);
 
   my $v = $self->validation;
   return $self->render(template => 'protected/project/new') unless $v->has_data;
 
-  $v->required('cn')->check('size', 2, 50)->check('like', qr/^[A-Za-z0-9.-_]+$/);
-  $v->error( cn   => ['Must be 2-50 charaters in length and can be only ASCII characters: A-Za-z0-9.-_'] )
-    if $v->error('cn');
-  # looks like some projects can be empty
-  # $v->required('team_pm');
-  # $v->required('team_back');
-  # $v->required('team_front');
-  # $v->required('team_devops');
-  # $v->required('team_qa');
-  # $v->error( team_pm     => ['Select at least one member.']) if $v->error('team_pm');
-  # $v->error( team_back   => ['Select at least one member.']) if $v->error('team_back');
-  # $v->error( team_front  => ['Select at least one member.']) if $v->error('team_front');
-  # $v->error( team_devops => ['Select at least one member.']) if $v->error('team_devops');
-  # $v->error( team_qa    => ['Select at least one mamber.'])                 if $v->error('team_qa');
+  $v->required('cn')->size(2, 50)->like(qr/^[A-Za-z0-9._-]+$/);
+  $v->error( cn => ['Must be 2-50 characters long, only A-Z a-z 0-9 . - _'] ) if $v->error('cn');
+  return $self->render(template => 'protected/project/new') if $v->has_error;
 
-  # $self->h_log($v->error);
+  my $name = lc $par->{cn};
+  my $p_dn = sprintf('cn=%s,%s', $name, $cf->{base}->{project});
+  my $debug;
 
-  if ( ! $v->has_error ) {
-    $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{project},
-		    filter => "(cn=" . $par->{cn} . ")",
-		    scope => "one",
-		    attrs => ['cn'] };
-    $search = $ldap->search( $search_arg );
-    $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
-    $v->error(cn => ['Project with such name exists']) if $search->count > 0;
-
-    my $attrs =
-      {
-       objectClass => $self->{app}->{cfg}->{ldap}->{objectClass}->{project},
-       cn => lc $par->{cn},
-       description => $par->{description} ne '' ? $par->{description} : 'no description',
-       #------------------------------------------------------------------------------
-       # attribute associatedDomain is set by admins after project object is creation
-       #------------------------------------------------------------------------------
-       associatedDomain => 'unknown'
-      };
-    $self->h_log($attrs);
-
-    my $p_dn = sprintf("cn=%s,%s", lc $par->{cn}, $self->{app}->{cfg}->{ldap}->{base}->{project});
-    my $msg = $ldap->add( $p_dn, $attrs );
-    push @{$debug->{$msg->{status}}}, $msg->{message};
-
-    if ( ! exists $msg->{error} ) {
-      ###################################################
-      # creating all, even empty, project teams groups  #
-      ###################################################
-      foreach my $g (keys %{$self->{app}->{cfg}->{ui}->{project}->{team}->{roles}}) {
-	my $g_rdn = sprintf("%s_%s", lc $par->{cn}, $g);
-	my $g_dn = sprintf("cn=%s,%s", $g_rdn, $self->{app}->{cfg}->{ldap}->{base}->{project_groups});
-	$search_arg = { base => $g_dn, score => 'base' };
-	$search = $ldap->search( $search_arg );
-	$self->h_log( $self->h_ldap_err($search, $search_arg) )
-	  if $search->code != LDAP_NO_SUCH_OBJECT;
-
-	if ( $search->count > 0  ) {
-	  push @{$debug->{warn}}, $g_dn . ' exists';
-	} else {
-	  $attrs = {
-		    objectClass => $self->{app}->{cfg}->{ldap}->{objectClass}->{project_groups},
-		    cn => $g_rdn,
-		   };
-
-	  $attrs->{memberUid} = $par->{$g}
-	    if $self->h_is_meaningful_arrayref($g) || $par->{$g} ne '';
-
-	  my $gn = $ldap->next_gid;
-	  if ( defined $gn->[1] ) {
-	    push @{$debug->{error}}, $gn->[1];
-	    last;
-	  }
-	  $attrs->{gidNumber} = $gn->[0];
-	  # $self->h_log($attrs);
-
-	  $msg = $ldap->add( $g_dn, $attrs);
-	  push @{$debug->{$msg->{status}}}, $msg->{message};
-	}
-      }
-    }
-    $self->stash(debug => $debug);
+  my $search_arg = { base => $cf->{base}->{project}, scope => 'one',
+		     filter => sprintf('(cn=%s)', escape_filter_value($name)), attrs => ['cn'] };
+  my $search = $ldap->search($search_arg);
+  $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+  if ( $search->count ) {
+    $v->error( cn => ['Project with such name exists'] );
+    return $self->render(template => 'protected/project/new');
   }
-  $self->render(template => 'protected/project/new'); #, layout => undef);
+
+  my $msg = $ldap->add( $p_dn, { objectClass      => $cf->{objectClass}->{project},
+				 cn               => $name,
+				 description      => ($par->{description} // '') ne '' ? $par->{description} : 'no description',
+				 # set by admins once the project is created
+				 associatedDomain => 'unknown' } );
+  push @{$debug->{$msg->{status}}}, $msg->{message};
+  return $self->render(template => 'protected/project/new', debug => $debug) if $msg->{status} ne 'ok';
+
+  # the subtree: teams, hosts, domains (empty) and the repository links
+  my @sub = ( [ "ou=teams,$p_dn",      { objectClass => [qw(top organizationalUnit)], ou => 'teams',
+					 description => 'project teams' } ],
+	      [ "ou=hosts,$p_dn",      { objectClass => [qw(top organizationalUnit hostObject)], ou => 'hosts',
+					 description => 'project related hosts/servers/devices' } ],
+	      [ "ou=domains,$p_dn",    { objectClass => [qw(top organizationalUnit)], ou => 'domains',
+					 description => 'project related domains' } ],
+	      [ "cn=repository,$p_dn", { objectClass => 'inetOrgPerson', cn => 'repository',
+					 sn => "repo_$name" } ] );
+  my $teams_ok;
+  foreach (@sub) {
+    $msg = $ldap->add(@$_);
+    push @{$debug->{$msg->{status}}}, $msg->{message};
+    $teams_ok = $msg->{status} eq 'ok' if $_->[0] =~ /^ou=teams,/;
+  }
+
+  if ($teams_ok) {
+    foreach my $role (sort keys %{$self->{app}->{cfg}->{ui}->{project}->{team}->{roles}}) {
+      $msg = $self->_project_team_add($ldap, $p_dn, $role, $self->_form_list($par->{$role}));
+      push @{$debug->{$msg->{status}}}, $msg->{message};
+      last if $msg->{status} ne 'ok' && $msg->{fatal};
+    }
+  }
+  $self->render(template => 'protected/project/new', debug => $debug);
+}
+
+# list of non-empty values of a form field (absent, a value or a list)
+sub _form_list ($self, $f) {
+  return grep { defined && $_ ne '' } ref $f eq 'ARRAY' ? @$f : ($f);
+}
+
+# add team cn=ROLE,ou=teams,PROJECT-DN with gidNumber from next_gid;
+# { status, message [, fatal] }, fatal when no gidNumber could be had
+sub _project_team_add ($self, $ldap, $p_dn, $role, @members) {
+  my $gn = $ldap->next_gid;
+  return { status => 'error', message => $gn->[1], fatal => 1 } if defined $gn->[1];
+  return $ldap->add( sprintf('cn=%s,ou=teams,%s', $role, $p_dn),
+		     { objectClass => $self->{app}->{cfg}->{ldap}->{objectClass}->{project_groups},
+		       cn          => $role,
+		       gidNumber   => $gn->[0],
+		       ( @members ? ( memberUid => [ @members ] ) : () ) } );
 }
 
 =head1 project_modify
 
-modification of project
+  GET /project/modify/:proj   POST /project/modify (proj_to_modify)
+
+Edit a project: its description, and per role of ui.project.team.roles
+the members of team cn=ROLE,ou=teams,cn=PROJ: exactly the members added
+or removed in the form are added or removed. A role without a team
+gets one (and ou=teams, if missing). Teams of roles no longer
+configured are left alone. The name can not be changed here.
 
 =cut
 
 sub project_modify ($self) {
   my $from_form = $self->req->params->to_hash;
-  my $debug;
-  $self->h_log($from_form);
-
-  if (
-      ! exists $from_form->{proj_to_modify} &&
-      ( ! defined $self->stash('proj') || $self->stash('proj') eq '' )
-     ) {
-    $self->h_log($from_form);
-    return $self->render(template => 'protected/home');
-  }
-
-  my $proj = $self->stash->{proj} // $from_form->{proj_to_modify};
+  my $proj = $self->stash->{proj} || $from_form->{proj_to_modify};
+  return $self->render(template => 'protected/home') unless defined $proj && $proj ne '';
   $from_form->{proj_to_modify} = $proj;
   $self->stash(proj_to_modify => $proj);
 
   my $ldap = Umi::Ldap->new($self->{app}, $self->session('uid'), $self->session('pwd'));
+  my $cf   = $self->{app}->{cfg}->{ldap};
+  my @roles = sort keys %{$self->{app}->{cfg}->{ui}->{project}->{team}->{roles}};
+  my $debug;
 
   ### PROJECT OBJECT
-  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{project},
-		     filter => '(cn=' . $proj .')',
-		     scope => 'one',
-		     attrs => [qw(cn description)]};
-  my $search = $ldap->search( $search_arg );
+  my $search_arg = { base => $cf->{base}->{project}, scope => 'one',
+		     filter => sprintf('(cn=%s)', escape_filter_value($proj)), attrs => [qw(cn description)] };
+  my $search = $ldap->search($search_arg);
   $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
   my $from_ldap;
-  if ($search->count) {
-    %{$from_ldap->{proj}->{obj}} =
-      map {
-	$_ => ref($search->entry->get_value($_)) eq 'ARRAY'
-	  ? [$search->entry->get_value($_)]
-	  : $search->entry->get_value($_)
-	}
-      $search->entry->attributes;
-    $from_ldap->{proj}->{dn} = $search->entry->dn;
+  if ( ! $search->count ) {
+    push @{$debug->{error}}, Umi::Html->fmt('No project <mark>%s</mark>', $proj);
+    return $self->render(template => 'protected/home', debug => $debug);
   }
+  my $p_e  = $search->entry;
+  my $p_dn = $p_e->dn;
+  $from_ldap->{proj} = { dn  => $p_dn,
+			 obj => { map { ($_ => scalar $p_e->get_value($_)) } $p_e->attributes } };
 
-  ### PROJECT GROUPS
+  ### TEAMS: role (the RDN cn) => members
   $from_ldap->{groups} = {};
-  $search_arg = { base => 'ou=group,' . $self->{app}->{cfg}->{ldap}->{base}->{project},
-		  filter => '(cn=' . $proj . '*)', };
-  $search = $ldap->search( $search_arg );
-  $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+  my $teams_dn = "ou=teams,$p_dn";
+  $search_arg = { base => $teams_dn, scope => 'one', filter => '(objectClass=posixGroup)',
+		  attrs => [qw(cn memberUid)] };
+  $search = $ldap->search($search_arg);
+  $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) )
+    if $search->code && $search->code != LDAP_NO_SUCH_OBJECT;
+  my $teams_exist = $search->code != LDAP_NO_SUCH_OBJECT;
   foreach ($search->entries) {
-    $from_ldap->{groups}->{$_->get_value('cn')} =
-      $_->exists('memberUid') ? $_->get_value('memberUid', asref => 1) : [];
+    my ($role) = $_->dn =~ /^cn=((?:[^,\\]|\\.)+),/i or next;
+    $from_ldap->{groups}->{$role} = $_->get_value('memberUid', asref => 1) // [];
   }
 
-  ### EMPLOYEES:TEAM MEMBERS SELECT ELEMENTS
+  ### EMPLOYEES: team member select elements
   my ($employees, $err) = $ldap->all_users;
   push @{$debug->{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
-  $self->stash( debug => $debug, employees => $employees );
-  #$self->h_log($employees);
+  $self->stash( debug => $debug, employees => $employees, from_ldap => $from_ldap,
+		from_form => $from_form, proj => $self->stash->{proj}, project_team_roles => \@roles );
 
-  ### REST
-
-  $self->h_log($from_ldap, 'from_ldap');
-  $self->stash(from_ldap => $from_ldap);
-
-  $self->h_log($from_form, 'from_form');
-  $self->stash(from_form => $from_form);
-
-  $self->stash( proj => $self->stash->{proj},
-		from_ldap => $self->stash->{from_ldap},
-		project_team_roles => [ keys %{$self->{app}->{cfg}->{ui}->{project}->{team}->{roles}} ] );
-
-  #############################################
-  # data population to html form on first run #
-  #############################################
+  ### first run: the form filled from LDAP
   unless (keys %$from_form > 1) {
-    $self->req->params->merge( cn => $from_ldap->{proj}->{obj}->{cn} );
-    $self->req->params->merge( description => $from_ldap->{proj}->{obj}->{description});
-    ##########################################################################
-    # group name notation is PROJNAME_TEAMNAME, html form uses only TEAMNAME #
-    ##########################################################################
-    foreach (keys %{$from_ldap->{groups}}) {
-      $self->req->params->merge( substr($_, length($proj) + 1)
-				 =>
-				 $from_ldap->{groups}->{$_} )
-	if $self->h_is_meaningful_arrayref($from_ldap->{groups}->{$_});
-    }
-
+    $self->req->params->merge( cn => $from_ldap->{proj}->{obj}->{cn},
+			       description => $from_ldap->{proj}->{obj}->{description} );
+    $self->req->params->merge( $_ => $from_ldap->{groups}->{$_} )
+      foreach grep { @{$from_ldap->{groups}->{$_}} } keys %{$from_ldap->{groups}};
     return $self->render(template => 'protected/project/new');
   }
 
-  my $re = qr/^[a-z0-9_.\-]+$/;
-  my $v = $self->validation;
-  $v->required('cn')->size(1, 50)->like($re);
-
-  #############################
-  # processing project object #
-  #############################
-  my ($msg, $diff, $add, $delete, $replace, $changes, $chg);
-  $diff = $self->h_hash_diff( $from_ldap->{proj}->{obj},
-			      { cn => $from_form->{cn},
-				description => $from_form->{description} } );
-  #$self->h_log($diff);
-  if ( %{$diff->{added}} ) {
-    push @$add, $_ => $diff->{added}->{$_} foreach (keys(%{$diff->{added}}));
-    push @$changes, add => $add;
-  }
-  if ( %{$diff->{removed}} ) {
-    push @$delete, $_ => [] foreach (keys(%{$diff->{removed}}));
-    push @$changes, delete => $delete;
-  }
-  if ( %{$diff->{changed}} ) {
-    push @$replace, $_ => $diff->{changed}->{$_}->{new}
-      foreach (keys(%{$diff->{changed}}));
-    push @$changes, replace => $replace;
-  }
-
-  if (defined $changes) {
-    $msg = $ldap->modify($from_ldap->{proj}->{dn}, $changes);
-    ### !!! to push to debug_message rather than overwrite
+  ### description
+  my ($old, $new) = ( $from_ldap->{proj}->{obj}->{description} // '', $from_form->{description} // '' );
+  if ( $old ne $new ) {
+    my $msg = $ldap->modify( $p_dn, [ $new eq '' ? ( delete => [ 'description' ] )
+				      : ( replace => [ description => $new ] ) ] );
     push @{$debug->{$msg->{status}}}, $msg->{message};
-    $chg->{proj} = $changes;
   }
-  $diff = $add = $delete = $replace = $changes = undef;
 
-  #####################################
-  # processing project groups objects #
-  #####################################
-  foreach my $team_role (keys %{$self->{app}->{cfg}->{ui}->{project}->{team}->{roles}} ) {
-    my $f = $from_form->{$team_role} if exists $from_form->{$team_role};
-    my $lgn = $from_ldap->{proj}->{obj}->{cn} . '_' . $team_role;
-    my $l = $from_ldap->{groups}->{$lgn} if exists $from_ldap->{groups}->{$lgn};
-    # $self->h_log($l, "from_ldap->{groups}->{$lgn}");
-    # $self->h_log($f, "from_form->{$team_role}");
-
-    if ( (! defined $f && ! defined $l)
-	 || (! defined $f && ! $self->h_is_meaningful_arrayref($l)) ) {
-      # this is redundant since we create groups (even empty) for each role
-      next;
-    } elsif ( ! defined $f && defined $l && $self->h_is_meaningful_arrayref($l) ) {
-      push @$changes, delete => [memberUid => []];
-    } elsif ( defined $f && ! defined $l ) {
-      push @$changes, add =>
-	[ memberUid => ref($f) ne 'ARRAY' ? [ $f ] : $f ];
+  ### teams
+  if ( ! $teams_exist ) {
+    my $msg = $ldap->add( $teams_dn, { objectClass => [qw(top organizationalUnit)], ou => 'teams',
+				       description => 'project teams' } );
+    push @{$debug->{$msg->{status}}}, $msg->{message};
+  }
+  foreach my $role (@roles) {
+    my @want = $self->_form_list($from_form->{$role});
+    my $msg;
+    if ( ! exists $from_ldap->{groups}->{$role} ) {
+      $msg = $self->_project_team_add($ldap, $p_dn, $role, @want);
     } else {
-      # $self->h_log($l); $self->h_log($f);
-      $diff = $self->h_array_diff( $l, ref($f) ne 'ARRAY' ? [$f] : $f );
-      # $self->h_log($diff);
-      if ( scalar @{$diff->{added}} > 0 ) {
-	push @$add, memberUid => $diff->{added};
-	push @$changes, add => $add;
-      }
-      if ( scalar @{$diff->{removed}} > 0 ) {
-	push @$delete, memberUid => [];
-	push @$changes, delete => $delete;
-      }
+      my $diff = $self->h_array_diff( $from_ldap->{groups}->{$role}, \@want );
+      my @changes;
+      push @changes, add    => [ memberUid => $diff->{added} ]   if @{$diff->{added}};
+      push @changes, delete => [ memberUid => $diff->{removed} ] if @{$diff->{removed}};
+      next unless @changes;
+      $msg = $ldap->modify( sprintf('cn=%s,%s', $role, $teams_dn), \@changes );
     }
-
-    if (defined $changes) {
-      $msg = $ldap->modify('cn=' . $lgn . ','
-			   . $self->{app}->{cfg}->{ldap}->{base}->{project_groups},
-			   $changes);
-      ### !!! to push to debug_message rather than overwrite
-      push @{$debug->{$msg->{status}}}, $msg->{message};
-      $chg->{group}->{$team_role} = $changes if defined $changes;;
-    }
-    $diff = $add = $delete = $replace = $changes = undef;
+    push @{$debug->{$msg->{status}}}, $msg->{message};
+    last if $msg->{fatal};
   }
-  $self->h_log($chg);
 
-  $self->render(template => 'protected/project/new', debug => $debug); # , layout => undef);
+  $self->render(template => 'protected/project/new', debug => $debug);
 }
 
 =head2 resolve

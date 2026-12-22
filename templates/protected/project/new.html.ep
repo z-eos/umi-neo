@@ -23,7 +23,8 @@
       Name:
     % end
     <div class="col-sm-10">
-      %= text_field 'cn', class => 'form-control', id => 'cn', placeholder => 'Short name to be used for technical needs mostly'
+      %# the name is not changed when editing: machines refer to it in grayAssociatedProject
+      %= text_field 'cn', class => 'form-control', id => 'cn', placeholder => 'Short name to be used for technical needs mostly', ( $action eq 'modify' ? ( readonly => 'readonly' ) : () )
     </div>
   </div>
 
