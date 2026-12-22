@@ -5,18 +5,14 @@
 
 <link href="/assets/js/datatables/datatables.min.css" rel="stylesheet" type="text/css">
 
-% my $contextCSN = strftime("%F %T UTC%z", gmtime(stash->{contextCSN}));
-% if (defined $contextCSN) {
-  % $contextCSN = '<sup class="umi-text-xxs ms-3 text-secondary align-top"><i>cache on ' . $contextCSN . '</i></sup>';
-% }
 
 % my $title;
 % if (exists stash->{type} && stash->{type} eq 'user-driven-rows') {
-  % $title = 'Details of each user' . h_is_contextCSN;
+  % $title = 'Details of each user';
 % } elsif (exists stash->{type} && stash->{type} eq 'server-driven-rows') {
-% $title = 'Details of each user (user-to-server)' . $contextCSN;
+% $title = 'Details of each user (user-to-server)';
 % } elsif (exists stash->{type} && stash->{type} eq 'users-by-server') {
-% $title = 'All users of each server' . $contextCSN;
+% $title = 'All users of each server';
 % }
 
 <h1 class="mt-3 mb-4">
