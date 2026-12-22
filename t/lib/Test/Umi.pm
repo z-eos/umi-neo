@@ -75,6 +75,7 @@ sub reset ($class) {
 	fail_code => 1,    # ... with this result code
 	tree     => {},     # base => [ [ dn, attrs ], ... ]: answered on scope one/sub
 	dir      => undef,  # dn => attrs: a directory searched for real (Test::Umi::Dir)
+	add_fail => undef,  # qr// on DN: that add fails
 	base     => {       # dn => attrs: answered on scope => base
 		      'dc=example,dc=org' => { dc => 'example', contextCSN => '20261217120000.000000Z#000000#000#000000' },
 		     },
@@ -140,7 +141,14 @@ sub bind ($self, $dn, %o) {
   return Test::Umi::FakeLDAP::Msg->new(0);
 }
 
-sub add    ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ add    => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
+sub add    ($self, $dn, %o) {
+  push @{$Test::Umi::FakeLDAP::S{calls}}, [ add => $dn, \%o ];
+  my $f = $Test::Umi::FakeLDAP::S{add_fail};
+  return Test::Umi::FakeLDAP::Msg->new(50, 'insufficient access (fake)') if $f && $dn =~ $f;
+  # in directory mode the entry is there for later searches
+  $Test::Umi::FakeLDAP::S{dir}->{$dn} = { @{ $o{attrs} // [] } } if $Test::Umi::FakeLDAP::S{dir};
+  Test::Umi::FakeLDAP::Msg->new(0);
+}
 sub modify ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ modify => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
 sub delete ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ delete => $dn ];      Test::Umi::FakeLDAP::Msg->new(0) }
 sub moddn  ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ moddn  => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
@@ -206,12 +214,12 @@ sub search ($self, %o) {
   }
   # (uid=X), or an OR-filter with an exact (uid=X) term (profile lookup)
   elsif ( $o{filter} =~ /^\(uid=([^)]*)\)$/ || $o{filter} =~ /^\(\|.*\(uid=([^)*]+)\)/ ) {
-    my $uid = $1 // $2;
+    my $uid = ($1 // $2) =~ s/\\([0-9a-fA-F]{2})/chr hex $1/ger;	# RFC 4515 escapes
     @e = map  { Test::Umi::FakeLDAP::Entry->new($_, $S->{users}->{$_}->{attrs}) }
          grep { ($S->{users}->{$_}->{attrs}->{uid} // '') eq $uid && ! $S->{hidden}->{$uid} }
          sort keys %{$S->{users}};
   } elsif ( $o{filter} =~ /^\(memberUid=([^)]*)\)$/ ) {
-    my $uid = $1;
+    my $uid = $1 =~ s/\\([0-9a-fA-F]{2})/chr hex $1/ger;
     my @cn = $o{base} =~ /^ou=roles,/      ? grep { defined } map { ref ? @$_ : $_ } $S->{roles}->{$uid}
            : $o{base} =~ /^ou=privileges,/ ? @{$S->{privs}->{$uid} // []}
            : ();
@@ -323,7 +331,9 @@ gidNumber, create/modify timestamps and names):
 and the management bind DN from the test config. It answers only what
 the login path asks: C<(uid=X)>, C<(memberUid=X)>, and C<compare>.
 Everything else returns an empty result. C<add>, C<modify>, C<delete>
-and C<moddn> succeed and are only recorded in C<calls>.
+and C<moddn> succeed and are only recorded in C<calls>; an C<add> of a
+DN matching C<add_fail> (a regexp) fails with code 50. In directory
+mode an added entry goes into C<dir>.
 
 =head1 STATE
 

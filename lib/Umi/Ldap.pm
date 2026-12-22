@@ -24,6 +24,7 @@ use Net::LDAP::Util qw(
 			ldap_error_desc
 			ldap_explode_dn
 			escape_filter_value
+			escape_dn_value
 			canonical_dn
 			generalizedTime_to_time
 			time_to_generalizedTime
@@ -99,7 +100,7 @@ sub new {
 
   my $dn = $self->{uid_is_dn}
     ? $self->{uid}
-    : sprintf("uid=%s,%s", $self->{uid}, $cf->{base}->{acc_root});
+    : sprintf("uid=%s,%s", escape_dn_value($self->{uid}), $cf->{base}->{acc_root});
 
   my $m;
   # STARTTLS is mandatory once ldap.conn.start_tls is present in the

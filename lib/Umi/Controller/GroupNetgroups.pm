@@ -15,6 +15,7 @@ use Net::LDAP::Constant qw(
 			    LDAP_INSUFFICIENT_ACCESS
 			    LDAP_CONTROL_SORTRESULT
 			 );
+use Net::LDAP::Util qw( escape_dn_value );
 use Umi::Ldap;
 
 sub new_grp ($self) {
@@ -53,7 +54,7 @@ sub new_grp ($self) {
   $attrs->{gidNumber} = $gn->[0];
   $self->h_log($attrs);
 
-  my $msg = $ldap->add(sprintf("cn=%s,%s", $p->{cn}, $self->{app}->{cfg}->{ldap}->{base}->{group}),
+  my $msg = $ldap->add(sprintf("cn=%s,%s", escape_dn_value($p->{cn}), $self->{app}->{cfg}->{ldap}->{base}->{group}),
 		       $attrs);
   push @{$debug{$msg->{status}}}, $msg->{message};
 
@@ -125,7 +126,7 @@ sub new_netgrp ($self) {
 	      nisNetgroupTriple => \@tuples
 	     };
 
-    $msg = $ldap->add(sprintf("cn=%s,ou=access,%s", $p->{cn}, $self->{app}->{cfg}->{ldap}->{base}->{netgroup}),
+    $msg = $ldap->add(sprintf("cn=%s,ou=access,%s", escape_dn_value($p->{cn}), $self->{app}->{cfg}->{ldap}->{base}->{netgroup}),
 		      $attrs);
     push @{$debug{$msg->{status}}}, $msg->{message};
 

@@ -12,6 +12,7 @@ secrets:
   - test-secret
 session:
   expiration: 86400
+  secure: 0   # tests talk plain HTTP
 jwt:
   secret: test-jwt-secret
 debug:

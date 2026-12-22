@@ -21,7 +21,7 @@ use List::Util qw(tail);
 use Math::BigInt;
 use MIME::Base64 qw(decode_base64 encode_base64);
 use Net::CIDR::Set;
-use Net::LDAP::Util qw(ldap_explode_dn time_to_generalizedTime generalizedTime_to_time);
+use Net::LDAP::Util qw(ldap_explode_dn escape_dn_value escape_filter_value time_to_generalizedTime generalizedTime_to_time);
 use POSIX qw(strftime :sys_wait_h);
 use Text::Unidecode;
 use Time::Piece;
@@ -556,7 +556,9 @@ Extracts the attribute value of the outermost left RDN from a Distinguished Name
 
   $app->helper( h_get_rdn_val => sub {
 		  my ($self, $dn) = @_;
-		  return (split(/=/, (split(/,/, $dn))[0]))[1];
+		  # unescaped, ready for a filter or attribute value (S9)
+		  my $rdn = ldap_explode_dn($dn // '');
+		  return $rdn && @$rdn ? ( values %{ $rdn->[0] } )[0] : undef;
 		});
 
 =head2 h_macnorm
@@ -2770,8 +2772,8 @@ Checks if an LDAP service branch DN exists, creating it if it does not.
 
 		  # Build the branch DN from the provided parameters.
 		  my $br_dn = sprintf('authorizedService=%s@%s,%s',
-				      $p->{authorizedService},
-				      $p->{associatedDomain},
+				      escape_dn_value($p->{authorizedService}),
+				      escape_dn_value($p->{associatedDomain}),
 				      $root->dn
 				     );
 
@@ -2887,7 +2889,7 @@ as for an existing entry.
 		    $ci = $self->h_cert_info({ cert => $p->{'userCertificate;binary'}, ts => "%Y%m%d%H%M%S" });
 		    $rdn_val = $ci->{CN};
 		  } elsif (exists $p->{login}) {
-		    $rdn_val = $p->{login};
+		    $rdn_val = escape_dn_value($p->{login});
 		  } else {
 		    $rdn_val = $self->h_get_root_uid_val( $p->{dn_to_new_svc} // $p->{dn_to_onboard} );
 		  }
@@ -3127,7 +3129,7 @@ as for an existing entry.
 		      if ( $p->{authorizedService} =~ /^dot1x-eap-.*$/ ) {
 			my $search_arg = { base =>$svc_attrs->{radiusGroupName},
 					   scope => 'base',
-					   filter => '(&(cn=*)(member=' . $svc_dn . '))', };
+					   filter => sprintf('(&(cn=*)(member=%s))', escape_filter_value($svc_dn)), };
 			my $if_exist =$ldap->search( $search_arg );$self->h_log( $self->h_ldap_err($if_exist, $search_arg) ) if$if_exist->code;
 			if ( ! $if_exist->count ) {
 			  my $mesg;

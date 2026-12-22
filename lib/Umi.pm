@@ -11,7 +11,8 @@ use Umi::Controller ();	# controller_class; helpers called on the app during
 			# startup build one before warmup loads the controllers
 
 use Mojo::Base qw( Mojolicious -signatures );
-use Mojo::Util qw( dumper );
+use Mojo::JSON ();
+use Mojo::Util qw( dumper sha1_sum );
 use Scalar::Util qw( blessed );
 
 use Net::CIDR::Set;
@@ -166,7 +167,17 @@ sub startup ($self) {
 
   $self->_startup_routes;
 
-  $self->sessions->default_expiration($self->cfg->{session}->{expiration});
+  # the session cookie holds the LDAP password (S2): encrypted when
+  # Mojolicious (9.39+) and CryptX allow it, and sent only over HTTPS
+  # unless session.secure is 0
+  my $sessions = $self->sessions;
+  $sessions->default_expiration($self->cfg->{session}->{expiration});
+  $sessions->secure( $self->cfg->{session}->{secure} // 1 );
+  if ( $sessions->can('encrypted') && Mojo::Util->can('CRYPTX') && Mojo::Util->CRYPTX ) {
+    $sessions->encrypted(1);
+  } else {
+    $self->log->warn('Umi: session cookie is signed, not encrypted (needs Mojolicious 9.39+ and CryptX)');
+  }
   $self->_startup_session;
 
   # services whose objectClasses need uid/gid numbers must be configured
@@ -224,6 +235,21 @@ sub _startup_session ($self) {
 		 Umi::Html::freeze($s->{new_flash}->{debug})
 		   if ref $s->{new_flash} eq 'HASH' && $s->{new_flash}->{debug};
 	       });
+
+  # debug messages for the next page of this session, after a redirect:
+  # in the flash, or, if too big for the session cookie, in the cache
+  # under a random key that travels in the flash (S11). The next page
+  # shows them and removes them (templates/message.html.ep).
+  $self->helper(
+		h_flash_debug => sub ($c, $debug) {
+		  if ( length( Mojo::JSON::encode_json($debug) ) < 1000 ) {
+		    $c->flash( debug => $debug );
+		    return;
+		  }
+		  my $key = sha1_sum( join ':', $$, time, rand, $c->session('uid') // '' );
+		  $c->chi('fs')->set( "debug_$key" => $debug, '10 minutes' );
+		  $c->flash( debug_key => $key );
+		});
 
   # one debug message item, ready for <%= %>: markup stays markup
   # (Umi::Html, or { html => ... } after a trip through the session),
