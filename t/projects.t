@@ -59,8 +59,12 @@ subtest 'all projects (admin)' => sub {
   is_deeply [ sort map { $_->{uid}->[0] } values %{$e->{web}->{team}} ], [ qw( boss jdoe plain ) ],
     'web: its own members only';
 
-  is_deeply [ sort keys %{$h->{machines}} ], [ "cn=host1.example.org,ou=machines,$D" ],
-    'machines: PROJ:ENV';
+  is_deeply [ sort keys %{$h->{machines}} ],
+    [ map { "cn=$_,ou=machines,$D" } qw( host1.example.org host5.example.org ) ], 'machines: PROJ:ENV';
+  is_deeply $e->{web}->{machine_env},
+    { "cn=host1.example.org,ou=machines,$D" => { prod => 1, stage => 1 },
+      "cn=host4.example.org,ou=machines,$D" => { '' => 1 } },
+    'environments per machine and project';
   is_deeply [ sort keys %{$e->{web}->{machines}} ],
     [ map { "cn=$_,ou=machines,$D" } qw( host1.example.org host4.example.org ) ],
     'machines: PROJ without :ENV too, and several projects per machine';
@@ -89,6 +93,20 @@ subtest 'page' => sub {
     ->content_like(qr/title="Project Managers"/, 'team role icon from ui.project.team.roles')
     ->content_like(qr/host4\.example\.org/, 'machine listed')
     ->content_like(qr{https://git\.example\.org/web}, 'repository link');
+};
+
+subtest 'machines grouped by environment, then name' => sub {
+  my $t = app_as('jdoe');
+  my $list = sub ($url) {
+    $t->get_ok($url)->status_is(200);
+    return [ map { join ' ', grep { length } map { $_->all_text =~ s/^\s+|\s+$//gr } $_->find('span')->each }
+	     $t->tx->res->dom->find('details > summary')->each ];
+  };
+  is_deeply $list->('/project/web'),
+    [ 'host1.example.org prod', 'host1.example.org stage', 'host4.example.org' ],
+    'web: prod, stage, then the machine without an environment';
+  is_deeply $list->('/project/horns-n-hooves'), [ 'host1.example.org dev', 'host5.example.org prod' ],
+    'horns-n-hooves: dev before prod';
 };
 
 subtest 'searches do not grow with the number of projects' => sub {

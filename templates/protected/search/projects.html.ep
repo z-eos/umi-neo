@@ -193,11 +193,22 @@
 	      </div>
 	      <div class="col-11 pt-4">
 		<ul class="list-unstyled">
-		  % foreach (sort(keys(%{$v->{machines}}))) {
+		  %# by environment (none last), then by machine name; a machine
+		  %# in two environments of the project is listed under each
+		  % my @by_env = sort {
+		    % ($a->[0] eq '') <=> ($b->[0] eq '') || $a->[0] cmp $b->[0]
+		    % || ($v->{machines}->{$a->[1]}->{cn}->[0] // '') cmp ($v->{machines}->{$b->[1]}->{cn}->[0] // '')
+		  % } map { my $dn = $_; map { [ $_, $dn ] } keys %{$v->{machine_env}->{$dn} // { '' => 1 }} }
+		  %   keys %{$v->{machines}};
+		  % foreach my $me (@by_env) {
+		    % local $_ = $me->[1];
 		    <li>
 		      <details>
-			<summary class="font-monospace user-select-all">
-			  <%= $v->{machines}->{$_}->{cn}->[0] =%>
+			<summary>
+			  <span class="font-monospace user-select-all"><%= $v->{machines}->{$_}->{cn}->[0] =%></span>
+			  % if ($me->[0] ne '') {
+			    <span class="badge text-bg-secondary ms-2" title="environment"><%= $me->[0] %></span>
+			  % }
 			</summary>
 			<small class="text-muted">
 			  <dl class="row">

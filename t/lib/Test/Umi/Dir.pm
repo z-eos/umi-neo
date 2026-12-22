@@ -36,9 +36,10 @@ with real scope and filter matching (see L<Test::Umi/STATE>).
   groups     admins: jdoe boss; devs: jdoe
   netgroups  ng1: (host1,jdoe,example.org) (host2,boss,example.org)
              ng2: (host3,jdoe,example.org)
-  machines   host1.example.org: horns-n-hooves:dev, web:prod
+  machines   host1.example.org: horns-n-hooves:dev, web:prod, web:stage
              host3.example.org: webshop:dev
              host4.example.org: web (no :ENV)
+             host5.example.org: horns-n-hooves:prod
              (host2 is absent)
   pgp        "John Doe <jdoe@example.org>", "Big Boss <boss@example.org>",
              "Noname Person <noname@example.org>"
@@ -97,9 +98,10 @@ sub directory ($S) {
 
   my $M = "ou=machines,$D";
   $d{$M} = { objectClass => 'organizationalUnit', ou => 'machines' };
-  my %gap = ( 'host1.example.org' => [ 'horns-n-hooves:dev', 'web:prod' ],
+  my %gap = ( 'host1.example.org' => [ 'horns-n-hooves:dev', 'web:prod', 'web:stage' ],
 	      'host3.example.org' => [ 'webshop:dev' ],
-	      'host4.example.org' => [ 'web' ] );
+	      'host4.example.org' => [ 'web' ],
+	      'host5.example.org' => [ 'horns-n-hooves:prod' ] );
   $d{"cn=$_,$M"} = { objectClass => [ 'grayMachine', 'account' ], cn => $_, uid => $_,
 		     grayAssociatedProject => $gap{$_}, grayHostingID => 'ec2',
 		     grayInstanceType => 't3.large', ipHostNumber => '192.0.2.' . substr($_, 4, 1) }

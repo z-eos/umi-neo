@@ -337,7 +337,9 @@ subtree below it:
   cn=repository,cn=PROJ,...     labeledURI links
 
 plus the team members' root accounts and, for admin and coadmin, the
-machines whose grayAssociatedProject is PROJ or PROJ:ENV. The legacy
+machines whose grayAssociatedProject is PROJ or PROJ:ENV, listed by
+environment (alphabetically, those without one last), then by name; a
+machine in two environments of a project is listed under each. The legacy
 ldap.base.project_groups is not read.
 
 A fixed number of searches, whatever the number of projects, made with
@@ -437,8 +439,11 @@ sub search_projects  ($self) {
     my %lc_name = map { (lc($_) => $_) } @project_names;
     foreach my $dn (keys %$m) {
       foreach my $v (@{$m->{$dn}->{grayassociatedproject} // []}) {
-	my $pn = $lc_name{ lc( (split /:/, $v, 2)[0] ) } // next;
+	my ($name, $env) = split /:/, $v, 2;
+	my $pn = $lc_name{ lc $name } // next;
 	$entries->{$pn}->{machines}->{$dn} = $m->{$dn};
+	# environments of the machine for this project ('' when no :ENV)
+	$entries->{$pn}->{machine_env}->{$dn}->{$env // ''} = 1;
       }
     }
   }
