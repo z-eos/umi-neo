@@ -21,11 +21,13 @@
   % stash(debug => undef);
 % }
 
-%# Gather and remove from CHI
-% my $chi = chi('fs')->get('debug');
-% if ($chi) {
-  % $d->{chi} = $chi;
-  % chi('fs')->remove('debug');
+%# Gather and remove from CHI: messages too big for the flash (h_flash_debug)
+% my $k = flash('debug_key');
+% if ( defined $k && $k =~ /^[0-9a-f]{40}$/ ) {
+  % if ( my $chi = chi('fs')->get("debug_$k") ) {
+    % $d->{chi} = $chi;
+    % chi('fs')->remove("debug_$k");
+  % }
 % }
 
 % my $debug = {};

@@ -25,7 +25,6 @@ use Net::LDAP::Constant qw(
 			 );
 use Net::LDAP::Util qw(generalizedTime_to_time escape_filter_value);
 
-use Storable qw(nfreeze);
 use Umi::Ldap;
 
 sub homepage ($self) {
@@ -1038,17 +1037,8 @@ sub modify ($self) {
 	$modified_dn =~ s/^(.*?=)[^,]+(,.*)/$1$crt->{CN}$2/;
 	# $self->h_log(\%debug);
 
-	my $changes_serialized = nfreeze(\%debug);
-	my $changes_size = length($changes_serialized);
-	# $self->h_log($changes_size);
-	if ( $changes_size < 1000 ) {
-	  $self->stash(debug => \%debug);
-	} else {
-	  # causes `Cookie "xxx" is bigger than 4KiB`, so ... if we really need it then put it into CHI
-	  $self->chi('fs')->set( debug => { $msg->{status} => [ $msg->{message}, $self->h_np($changes) ] });
-	}
-
-	# return $self->session( debug => \%debug )
+	# for the page after the redirect (S11)
+	$self->h_flash_debug(\%debug);
 	return $self->redirect_to($self->url_for('modify')
 				  ->query( dn_to_modify => $modified_dn ));
       }
@@ -1070,14 +1060,8 @@ sub modify ($self) {
 	       #dn_to_modify => $attr_to_add
 	      );
 
-  my $changes_serialized = nfreeze(\%debug);
-  my $changes_size = length($changes_serialized);
-  if ( $changes_size < 3500 ) {
-    $self->stash(debug => \%debug);
-  } else {
-    # causes `Cookie "xxx" is bigger than 4KiB`, so ... if we really need it then put it into CHI
-    $self->chi('fs')->set( debug => \%debug );
-  }
+  # rendered on this page: the stash never reaches the session cookie
+  $self->stash(debug => \%debug);
 
   return $self->render(template => 'protected/tool/modify'); #, layout => undef);
 }
