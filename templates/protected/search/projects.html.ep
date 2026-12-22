@@ -6,18 +6,11 @@
 % my $j = 0;
 % my $attr_val_class = "";
 
-% my $contextCSN = stash->{contextCSN};
-% if (defined $contextCSN) {
-  % $contextCSN = '<sup class="umi-text-xxs ms-3 text-secondary align-top"><i>cache on ' . strftime("%F %T", gmtime($contextCSN)) . '</i></sup>';
-% } else {
-  % $contextCSN = '';
-% }
-
 <div class="row w-100 <%= app->{cfg}->{ui}->{page}->{header}->{css} %> mb-3">
   <div class="col-xs-6 col-sm-6 col-md-3 col-lg-3 w-100">
     <h2>
     <i class="fa-solid fa-folder-tree fa-xl text-muted px-3"></i>
-    Projects <%== $contextCSN %>
+    Projects
     </h2>
   </div>
 
@@ -103,17 +96,17 @@
 	      <i class="fa-solid fa-people-roof fa-xl" title="team"></i>
 	    </div>
 	    <div class="col-11 pt-4">
+	      %# teams: cn=ROLE,ou=teams,cn=PROJECT,...; pm first, then by role
 	      % my @roles = sort {
-		% $a =~ /.*_pm,ou=.*/ ? -1 :
-		% $b =~ /.*_pm,ou=.*/ ?  1 :
-		% $a cmp $b
-	      % } %{$v->{group}};
+		% $a =~ /^cn=pm,/i ? -1 :
+		% $b =~ /^cn=pm,/i ?  1 :
+		% lc $a cmp lc $b
+	      % } keys %{$v->{group}};
 	      %# <pre><%= dumper @roles %></pre>
 	      <dl class="row">
 		% for my $role (@roles) {
-		  % next if ref($role) eq 'HASH';
 		  <dt class="col-sm-1 text-end pe-2">
-		    % my $team_role = substr($role,3+length($en)+1,index($role,',')-length($role));
+		    % my ($team_role) = $role =~ /^cn=((?:[^,\\]|\\.)+),/i;
 		    <i class="fa-solid fa-lg <%= app->{cfg}->{ui}->{project}->{team}->{roles}->{$team_role}->{ico} %>"
 		       title="<%= app->{cfg}->{ui}->{project}->{team}->{roles}->{$team_role}->{title} %>"></i>
 		  </dt>

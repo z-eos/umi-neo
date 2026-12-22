@@ -6,6 +6,8 @@ use Mojo::Base 'Mojolicious::Controller', -signatures;
 use Mojo::Util qw(b64_encode dumper);
 
 use Umi::Ldap;
+use Net::LDAP::Constant qw( LDAP_NO_SUCH_OBJECT );
+use Net::LDAP::Util qw( escape_filter_value );
 use Umi::Helpers::SearchResult;
 
 use Encode qw(decode_utf8);
@@ -321,195 +323,130 @@ sub advanced ($self) {
 
 }
 
-#
-# +-------------------------------------------------------------+
-# |                     Start search_projects                   |
-# +-------------------------------------------------------------+
-#                                |
-#                                v
-#               +---------------------------------+
-#               | Fetch Cache ('projects') & CSN  |
-#               +---------------------------------+
-#                                |
-#                 +--------------+--------------+
-#                 |                             |
-#          [Valid Cache]                 [Invalid/No Cache]
-#          (chi CSN >= LDAP CSN)         (Or Cache Empty)
-#                 |                             |
-#                 v                             v
-#         +---------------+             +-------------------------------+
-#         | Load from     |             | Clear Cache & Build Filter    |
-#         | Cache & Stash |             | based on $p->{proj} parameter |
-#         +---------------+             +-------------------------------+
-#                 |                                     |
-#                 |                                     v
-#                 |                     +-------------------------------+
-#                 |                     | 1. LDAP Search for Projects   |
-#                 |                     |    Base: ldap->base->project  |
-#                 |                     |    Get array: @project_names  |
-#                 |                     +-------------------------------+
-#                 |                                     |
-#                 |                                     v
-#                 |                     +-------------------------------+
-#                 |                     | Loop Each Project Name ($p)   |
-#                 |                     +-------------------------------+
-#                 |                                     |
-#                 |       +-----------------------------+-----------------------------+
-#                 |       |                             |                             |
-#                 |       v                             v                             v
-#                 | +-----------------------+     +-----------------------+     +-----------------------+
-#                 | | 2. Get Project Entry  |     | 3. Get Project Groups |     | 5. Get Project Mach.  |
-#                 | |    Base: cn=$p,...    |     |    Filter: (cn=$p*)   |     |    (If admin/coadmin) |
-#                 | +-----------------------+     +-----------------------+     +-----------------------+
-#                 |       |                             |                             |
-#                 |       v                             v                             v
-#                 | Store in:                     Store in:                     Extract array:
-#                 | $entries->{$p}                $entries->{$p}->{group}       associateddomain
-#                 |                                     |                             |
-#                 |                                     v                             v
-#                 |                               +-----------------------+     +-----------------------+
-#                 |                               | 4. Loop Group Members |     | 6. Loop domains &     |
-#                 |                               |    Fetch Account Info |     |    Query Mach. Base   |
-#                 |                               |    Filter: (uid=$mu)  |     |    Filter: (cn=*dom)  |
-#                 |                               +-----------------------+     +-----------------------+
-#                 |                                     |                             |
-#                 |                                     v                             v
-#                 |                               Store in:                     Merge into:
-#                 |                               $entries->{$p}->{team}        $entries->{$p}->{machines}
-#                 |                                     |                             |
-#                 |       +-----------------------------+-----------------------------+
-#                 |       |
-#                 v       v
-# +-------------------------------------------------------------+
-# |            Save to Cache, Stash, and Render Page            |
-# +-------------------------------------------------------------+
-#
-#
+=head1 search_projects
+
+  GET|POST /project[/:proj]
+
+The project page: one project, or all of them (I<proj> C<*> or C<all>).
+Each project is read from its entry under ldap.base.project and the
+subtree below it:
+
+  cn=PROJ,ou=Project            the project
+  ou=teams,cn=PROJ,...          teams: posixGroups, RDN cn = role
+                                (icon and title: ui.project.team.roles)
+  cn=repository,cn=PROJ,...     labeledURI links
+
+plus the team members' root accounts and, for admin and coadmin, the
+machines whose grayAssociatedProject is PROJ or PROJ:ENV. The legacy
+ldap.base.project_groups is not read.
+
+A fixed number of searches, whatever the number of projects, made with
+the logged-in user's credentials; nothing is cached.
+
+=cut
+
 sub search_projects  ($self) {
   my $p = $self->req->params->to_hash;
 
   my $proj = $p->{proj} // $self->stash->{proj} // '';
 
   my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
-
-  my $contextCSN = $ldap->get_contextCSN;
-  my $chi = $self->chi('fs')->get('projects');
-  if ( $chi
-       && ( $proj eq '*' || $proj eq 'all' ) ) {
-    if ($chi->{contextCSN} ge $contextCSN) {
-      $self->h_log($chi->{contextCSN});
-      $self->h_log($contextCSN);
-      $self->stash(
-		   contextCSN => $contextCSN,
-		   entries => $chi->{entries},
-		   base_proj => $chi->{base_proj},
-		   base_acc => $chi->{base_acc}
-		  );
-      return $self->render( template => 'protected/search/projects' );
-    } else {
-      $self->h_log($chi->{contextCSN});
-      $self->h_log($contextCSN);
-      $self->chi('fs')->remove('projects');
-    }
-  }
+  my $cf    = $self->{app}->{cfg}->{ldap};
+  my $pbase = $cf->{base}->{project};
 
   my $filter;
   if ($proj eq 'all') {
     $filter = '(cn=*)';
   } elsif ($proj eq 'disabled') {
     $filter = sprintf("(&(uid=*)(gidNumber=%s))",
-		      $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber});
+		      $cf->{defaults}->{group}->{blocked}->{gidnumber});
   } elsif ($proj eq 'active') {
     $filter = sprintf("(&(uid=*)(!(gidNumber=%s)))",
-		      $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber});
+		      $cf->{defaults}->{group}->{blocked}->{gidnumber});
   } elsif ($proj ne '') {
     $filter = sprintf("(cn=%s)", $proj);
   } else {
     $filter = sprintf("(cn=%s)", $self->session('proj'));
   }
 
-  # $self->h_log($proj);
-  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{project},
-		     filter => $filter,
-		     scope => 'one',
-		     attrs => [qw(cn createTimestamp creatorsName modifiersName modifyTimestamp)] };
-  my $search = $ldap->search( $search_arg );
-  # $self->h_log( $search );
-  $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
+  # search; "no such object" is an empty answer, not an error
+  my $find = sub ($arg) {
+    my $m = $ldap->search($arg);
+    $self->h_log( $self->{app}->h_ldap_err($m, $arg) ) if $m->code && $m->code != LDAP_NO_SUCH_OBJECT;
+    return $m;
+  };
+  # DNs compared case-insensitively, without spaces after commas
+  my $norm = sub ($dn) { lc($dn // '') =~ s/,\s+/,/gr };
+  # parent DN: everything after the first unescaped comma
+  my $parent = sub ($dn) { $dn =~ /^(?:[^,\\]|\\.)+,(.+)\z/s ? $1 : undef };
 
-  my @project_names;
-  push @project_names, $_->get_value('cn') foreach ($search->entries());
+  ### PROJECTS: names, then each project's whole subtree in one search
+  my @project_names = map { $_->get_value('cn') }
+    $find->({ base => $pbase, filter => $filter, scope => 'one',
+	      attrs => [qw(cn createTimestamp creatorsName modifiersName modifyTimestamp)] })->entries;
+  my $bulk = @project_names > 1;
+  my %name_of = map { ($norm->("cn=$_,$pbase") => $_) } @project_names;
+
   my $entries;
-  foreach my $p (@project_names) {
-    ### PROJECT
-    $search_arg = { base => sprintf("cn=%s,%s", $p,
-				    $self->{app}->{cfg}->{ldap}->{base}->{project}) };
-    # $self->h_log($search_arg);
-    $search = $ldap->search( $search_arg );
-    $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-    $entries->{$p} = $search->as_struct;
-
-    ### GROUPS
-    $search_arg = { base => sprintf("ou=group,%s", $self->{app}->{cfg}->{ldap}->{base}->{project}),
-		    filter => sprintf("(cn=%s*)", $p),
-		    attrs => ['*'], };
-    # $self->h_log($search_arg);
-    $search = $ldap->search( $search_arg );
-    $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-    $entries->{$p}->{group} = $search->as_struct;
-    # $self->h_log($entries->{$p}->{group});
-
-    ### TEAM
-    $entries->{$p}->{team} = {};
-    my @groups = $search->entries;
-    foreach my $gr (@groups) {
-      next if ! $gr->exists('memberUid');
-      foreach my $mu (@{$gr->get_value('memberUid', asref => 1)}) {
-	$search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
-			filter => sprintf("(uid=%s)", $mu),
-			scope => 'one',
-			attrs => [qw(uid cn gecos givenName sn telephoneNumber mobile mail jpegPhoto)],
-		      };
-
-	$search = $ldap->search( $search_arg );
-	$self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-
-	# $self->h_log($search->as_struct);
-	%{$entries->{$p}->{team}} = (%{$entries->{$p}->{team}}, %{$search->as_struct});
-      }
-    }
-
-    ### MACHINES
-    # Populates $entries->{$p}->{machines} with data from the LDAP 'machines' branch
-    # where a value of the attribute `grayAssociatedProject' of ou=machines, contains
-    # a value of project name.
-    # (Restricted to 'admin' and 'coadmin' roles).
-    if ( $self->is_role('admin') or  $self->is_role('coadmin') ) {
-      $entries->{$p}->{machines} = {};
-
-      $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{machines},
-		      filter => sprintf("(grayAssociatedProject=*%s*)", $p),
-		      attrs => ['*'], };
-      # $self->h_log($search_arg);
-      $search = $ldap->search( $search_arg );
-      $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-      %{$entries->{$p}->{machines}} = (%{$entries->{$p}->{machines}}, %{$search->as_struct});
+  $entries->{$_} = { group => {}, team => {} } foreach @project_names;
+  my %teams_of;			# project => [ team entries ]
+  if (@project_names) {
+    my $sub = $find->({ base => $bulk ? $pbase : "cn=$project_names[0],$pbase", scope => 'sub' })->as_struct;
+    foreach my $dn (keys %$sub) {
+      # walk up to the entry right under ldap.base.project; legacy
+      # ou=group,ou=Project and anything else not a project is skipped
+      my ($top, $up) = ($dn, $parent->($dn));
+      ($top, $up) = ($up, $parent->($up)) while defined $up && $norm->($up) ne $norm->($pbase);
+      next unless defined $up;
+      my $pn = $name_of{$norm->($top)} // next;
+      $entries->{$pn}->{$dn} = $sub->{$dn};
+      # a team: a direct child of ou=teams,cn=PROJ; its RDN cn is the role
+      $entries->{$pn}->{group}->{$dn} = $sub->{$dn}
+	if $norm->($parent->($dn)) eq $norm->("ou=teams,$top");
     }
   }
 
-  # $self->h_log($entries);
+  ### TEAM: root accounts of the team members, in batches of 50 uids
+  my %members;
+  foreach my $g (map { values %{$_->{group}} } values %$entries) {
+    $members{$_} = 1 foreach @{$g->{memberuid} // []};
+  }
+  my %acc_of;			# uid => { dn => attrs }
+  my @uids = sort keys %members;
+  while ( my @chunk = splice @uids, 0, 50 ) {
+    my $acc = $find->({ base => $cf->{base}->{acc_root}, scope => 'one',
+			filter => '(|' . join('', map { sprintf '(uid=%s)', escape_filter_value($_) } @chunk) . ')',
+			attrs => [qw(uid cn gecos givenName sn telephoneNumber mobile mail jpegPhoto)] })->as_struct;
+    $acc_of{ $acc->{$_}->{uid}->[0] // '' }->{$_} = $acc->{$_} foreach keys %$acc;
+  }
+  foreach my $pn (@project_names) {
+    foreach my $g (values %{$entries->{$pn}->{group}}) {
+      %{$entries->{$pn}->{team}} = ( %{$entries->{$pn}->{team}}, %{$acc_of{$_} // {}} )
+	foreach @{$g->{memberuid} // []};
+    }
+  }
 
-  $self->chi('fs')->set( projects => {
-				      contextCSN => $contextCSN,
-				      entries => $entries,
-				      base_proj => $self->{app}->{cfg}->{ldap}->{base}->{project},
-				      base_acc => $self->{app}->{cfg}->{ldap}->{base}->{acc_root}
-				     });
+  ### MACHINES (admin and coadmin): grayAssociatedProject values are
+  ### PROJ:ENV or PROJ
+  if ( @project_names && ( $self->is_role('admin') or $self->is_role('coadmin') ) ) {
+    $entries->{$_}->{machines} = {} foreach @project_names;
+    my $mf = $bulk ? '(grayAssociatedProject=*)'
+      : sprintf('(|(grayAssociatedProject=%s)(grayAssociatedProject=%s:*))',
+		(escape_filter_value($project_names[0])) x 2);
+    my $m = $find->({ base => $cf->{base}->{machines}, filter => $mf, attrs => ['*'] })->as_struct;
+    my %lc_name = map { (lc($_) => $_) } @project_names;
+    foreach my $dn (keys %$m) {
+      foreach my $v (@{$m->{$dn}->{grayassociatedproject} // []}) {
+	my $pn = $lc_name{ lc( (split /:/, $v, 2)[0] ) } // next;
+	$entries->{$pn}->{machines}->{$dn} = $m->{$dn};
+      }
+    }
+  }
+
   $self->stash( entries => $entries,
-		base_proj => $self->{app}->{cfg}->{ldap}->{base}->{project},
-		base_acc => $self->{app}->{cfg}->{ldap}->{base}->{acc_root} );
+		base_proj => $pbase,
+		base_acc => $cf->{base}->{acc_root} );
   $self->render( template => 'protected/search/projects' );
-
 }
 
 1;

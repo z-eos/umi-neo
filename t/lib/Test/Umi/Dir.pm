@@ -36,10 +36,19 @@ with real scope and filter matching (see L<Test::Umi/STATE>).
   groups     admins: jdoe boss; devs: jdoe
   netgroups  ng1: (host1,jdoe,example.org) (host2,boss,example.org)
              ng2: (host3,jdoe,example.org)
-  machines   host1.example.org host3.example.org (host2 is absent)
+  machines   host1.example.org: horns-n-hooves:dev, web:prod
+             host3.example.org: webshop:dev
+             host4.example.org: web (no :ENV)
+             (host2 is absent)
   pgp        "John Doe <jdoe@example.org>", "Big Boss <boss@example.org>",
              "Noname Person <noname@example.org>"
-  projects   web_dev: jdoe; ops_core: jdoe boss
+  projects   (layout cn=PROJ,ou=Project with ou=teams, cn=repository,
+             ou=hosts, ou=domains)
+             horns-n-hooves  teams pm: jdoe; qa: boss; cs: (none)
+             web             teams back: jdoe; front: boss plain
+             webshop         teams pm: boss
+  legacy     ou=group,ou=Project: web_dev: jdoe; ops_core: jdoe boss
+             (must be ignored)
 
 =cut
 
@@ -88,7 +97,13 @@ sub directory ($S) {
 
   my $M = "ou=machines,$D";
   $d{$M} = { objectClass => 'organizationalUnit', ou => 'machines' };
-  $d{"cn=$_,$M"} = { objectClass => 'device', cn => $_ } foreach qw( host1.example.org host3.example.org );
+  my %gap = ( 'host1.example.org' => [ 'horns-n-hooves:dev', 'web:prod' ],
+	      'host3.example.org' => [ 'webshop:dev' ],
+	      'host4.example.org' => [ 'web' ] );
+  $d{"cn=$_,$M"} = { objectClass => [ 'grayMachine', 'account' ], cn => $_, uid => $_,
+		     grayAssociatedProject => $gap{$_}, grayHostingID => 'ec2',
+		     grayInstanceType => 't3.large', ipHostNumber => '192.0.2.' . substr($_, 4, 1) }
+    foreach sort keys %gap;
 
   my $K = "ou=Keys,ou=PGP,$D";
   $d{$K} = { objectClass => 'organizationalUnit', ou => 'Keys' };
@@ -100,6 +115,33 @@ sub directory ($S) {
 					 pgpKey => "-----BEGIN PGP PUBLIC KEY BLOCK-----\n$_->[1]\n" };
   }
 
+  # projects, current layout
+  my $R = "ou=Project,$D";
+  $d{$R} = { objectClass => 'organizationalUnit', ou => 'Project' };
+  my $project = sub ($name, %teams) {
+    my $p = "cn=$name,$R";
+    $d{$p} = { objectClass => [ 'organizationalRole', 'domainRelatedObject' ], cn => $name,
+	       description => "$name project", associatedDomain => [ map { "$name.$_.example.org" } qw( dev prod ) ],
+	       createTimestamp => '20260101000000Z', creatorsName => "uid=jdoe,$P",
+	       modifyTimestamp => '20261201000000Z', modifiersName => "uid=jdoe,$P" };
+    $d{"ou=teams,$p"}   = { objectClass => 'organizationalUnit', ou => 'teams' };
+    $d{"ou=hosts,$p"}   = { objectClass => [ 'organizationalUnit', 'hostObject' ], ou => 'hosts',
+			    host => "master.$name.prod.example.org" };
+    $d{"ou=domains,$p"} = { objectClass => [ 'organizationalUnit', 'domainRelatedObject' ], ou => 'domains',
+			    associatedDomain => 'example.org' };
+    $d{"cn=repository,$p"} = { objectClass => 'inetOrgPerson', cn => 'repository', sn => "repo_$name",
+			       labeledURI => "https://git.example.org/$name" };
+    my $gid = 10200 + 10 * keys %d;
+    foreach my $role (sort keys %teams) {
+      $d{"cn=$role,ou=teams,$p"} = { objectClass => 'posixGroup', cn => $role, gidNumber => $gid++,
+				     ( @{$teams{$role}} ? ( memberUid => $teams{$role} ) : () ) };
+    }
+  };
+  $project->('horns-n-hooves', pm => [ 'jdoe' ], qa => [ 'boss' ], cs => [] );
+  $project->('web',     back => [ 'jdoe' ], front => [ 'boss', 'plain' ]);
+  $project->('webshop', pm => [ 'boss' ]);
+
+  # legacy project groups: Umi must not read them
   my $G = "ou=group,ou=Project,$D";
   $d{$G} = { objectClass => 'organizationalUnit', ou => 'group' };
   $d{"cn=web_dev,$G"}  = { objectClass => 'posixGroup', cn => 'web_dev', gidNumber => 10101, memberUid => 'jdoe' };

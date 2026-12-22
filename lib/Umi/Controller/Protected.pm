@@ -1098,7 +1098,8 @@ I<uid> selects them:
 
 Each root account comes with its service branches and service
 accounts (without userPassword), PGP keys (pgpUserID holding its
-givenName and sn, or its mail), projects and modifiersName; for admin,
+givenName and sn, or its mail), projects (PROJECT:ROLE for each team
+cn=ROLE,ou=teams,cn=PROJECT it is in) and modifiersName; for admin,
 coadmin and hr also its groups and the servers of its netgroups.
 
 All of it comes from a fixed number of searches, whatever the number
@@ -1311,13 +1312,18 @@ sub profile ($self) {
     }
   }
 
-  ### PROJECTS: projects each root account is a member of
+  ### PROJECTS: project:role for each team (cn=ROLE,ou=teams,cn=PROJECT
+  ### under ldap.base.project) the root account is a member of
   my %member_of;
   if (@roots) {
-    my $pr = $find->({ base => 'ou=group,' . $cf->{base}->{project}, filter => $uid_filter->('memberUid'),
+    my $pbase = $cf->{base}->{project};
+    my $pr = $find->({ base => $pbase, scope => 'sub', filter => $uid_filter->('memberUid'),
 		       attrs => [qw(cn memberUid)] })->as_struct;
-    foreach my $e (values %$pr) {
-      push @{$member_of{$_}}, $e->{cn}->[0] =~ s/_/:/r foreach @{$e->{memberuid} // []};
+    my $rdn = qr/((?:[^,\\]|\\.)+)/;
+    foreach my $dn (keys %$pr) {
+      my ($role, $proj, $rest) = $dn =~ /^cn=$rdn,ou=teams,cn=$rdn,(.+)\z/i or next;
+      next unless $norm->($rest) eq $norm->($pbase);
+      push @{$member_of{$_}}, "$proj:$role" foreach @{$pr->{$dn}->{memberuid} // []};
     }
   }
   @{$projects->{$_}} = sort @{$member_of{$uid{$_}} // []} foreach @roots;

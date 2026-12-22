@@ -52,7 +52,9 @@ subtest 'all profiles' => sub {
     'no givenName: PGP key by mail';
   ok !exists $j->{pgp}->{"uid=plain,$P"}, 'no PGP key for an account that matches none';
 
-  is_deeply $j->{projects}->{$jdoe}, [ 'ops:core', 'web:dev' ], 'projects';
+  is_deeply $j->{projects}->{$jdoe}, [ 'horns-n-hooves:pm', 'web:back' ], 'projects: project:role from ou=teams';
+  is_deeply $j->{projects}->{$boss}, [ 'horns-n-hooves:qa', 'web:front', 'webshop:pm' ],
+    '... legacy ou=group,ou=Project ignored';
   is_deeply $j->{modifiersname}->{$boss}, { gecos => [ 'Jdoe Test' ], uid => [ 'jdoe' ] }, 'modifiersName';
   ok !exists $j->{profiled_user}->{$noname}->{givenname}, 'missing attributes stay missing';
 };
