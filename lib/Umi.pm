@@ -167,7 +167,17 @@ sub startup ($self) {
 
   $self->_startup_routes;
 
-  $self->sessions->default_expiration($self->cfg->{session}->{expiration});
+  # the session cookie holds the LDAP password (S2): encrypted when
+  # Mojolicious (9.39+) and CryptX allow it, and sent only over HTTPS
+  # unless session.secure is 0
+  my $sessions = $self->sessions;
+  $sessions->default_expiration($self->cfg->{session}->{expiration});
+  $sessions->secure( $self->cfg->{session}->{secure} // 1 );
+  if ( $sessions->can('encrypted') && Mojo::Util->can('CRYPTX') && Mojo::Util->CRYPTX ) {
+    $sessions->encrypted(1);
+  } else {
+    $self->log->warn('Umi: session cookie is signed, not encrypted (needs Mojolicious 9.39+ and CryptX)');
+  }
   $self->_startup_session;
 
   # services whose objectClasses need uid/gid numbers must be configured

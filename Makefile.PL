@@ -16,6 +16,7 @@ requires 'Mojolicious::Plugin::Authorization';
 requires 'Mojolicious::Plugin::StaticCache';
 requires 'Mojolicious::Plugin::CHI';
 requires 'Crypt::HSXKPasswd';
+requires 'CryptX';	# encrypted session cookie (S2)
 requires 'Crypt::X509';
 requires 'Crypt::X509::CRL';
 requires 'Data::Printer';

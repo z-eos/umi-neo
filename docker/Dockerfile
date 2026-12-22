@@ -42,6 +42,7 @@ RUN cpan -T -i \
     Mojolicious::Plugin::StaticCache \
     Mojolicious::Plugin::CHI \
     Crypt::HSXKPasswd \
+    CryptX \
     Crypt::X509 \
     Crypt::X509::CRL \
     Data::Printer \
