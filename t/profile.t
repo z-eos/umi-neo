@@ -78,6 +78,12 @@ subtest 'searches do not grow with the number of root accounts' => sub {
   is scalar @{fake_ldap->calls('search')}, $few, "$few searches with 30 more root accounts too";
 };
 
+subtest 'profile lists are for every employee' => sub {
+  my $t = app_as('op');		# not admin, coadmin or hr
+  $t->get_ok('/profile/all')->status_is(200);
+  $t->get_ok('/profile/boss')->status_is(200)->content_like(qr/Boss/);
+};
+
 subtest 'nothing shared between users' => sub {
   my $admin = json(app_as('jdoe'), '/profile/all');
   ok $admin->{groups}->{$jdoe}, 'admin: groups shown';

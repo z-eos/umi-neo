@@ -456,9 +456,10 @@ sub _startup_routes ($self) {
     ->requires(is_role => ['admin,coadmin,hr', {cmp => 'or'}])
     ->to('protected#profile_modify');
 
+  # profile lists are for every employee, like POST /profile; what each
+  # one sees is up to the LDAP ACLs (Umi binds as the logged-in user)
   $protected_root
     ->get( '/profile/:uid' => [ uid => qr/[^\/]+/ ])
-    ->requires(is_role => ['admin,coadmin,hr', {cmp => 'or'}])
     ->to('protected#profile', uid => '');
   $protected_root
     ->post('/profile/:uid' => [ uid => qr/[^\/]+/ ])
