@@ -3138,16 +3138,16 @@ as for an existing entry.
 			    if ( $mesg->{status} eq 'error' ) {
 			      push @{$debug->{error}},
 				Umi::Html->fmt('Error during <mark>%s</mark> group modification:</br>%s',
-					$svc_attrs->{radiusGroupName},$mesg->{message}->{html});
+					$svc_attrs->{radiusGroupName},$mesg->{message});
 			    } else {
 			      push @{$debug->{ok}},
 				Umi::Html->fmt('Group <mark>%s</mark> successfully modified with %s',
-					$svc_attrs->{radiusGroupName},$mesg->{message}->{html});
+					$svc_attrs->{radiusGroupName},$mesg->{message});
 			    }
 			  } else {
 			    push @{$debug->{ok}},
 			      Umi::Html->fmt('DRYRUN: RADIUS group <mark>%s</mark> modify:<br> [ add => [ member => <mark>%s</mark>, ], ]',
-				      $svc_attrs->{radiusGroupName},$mesg->{message}->{html});
+				      $svc_attrs->{radiusGroupName},$mesg->{message});
 			  }
 
 			} else {

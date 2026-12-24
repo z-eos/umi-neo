@@ -20,7 +20,6 @@ use Net::LDAP::Constant qw(
 			    LDAP_CONTROL_SORTRESULT
 			 );
 
-use Umi::Ldap;
 
 sub newsvc ($self) {
   my (%debug, $p); #, $err);
@@ -28,7 +27,7 @@ sub newsvc ($self) {
   %$p = map { $_ => $par->{$_} } grep { defined $par->{$_} && $par->{$_} ne '' } keys %$par;
   $self->h_log($p);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my %schema_all_attributes = map { $_->{name} => $_ } $ldap->schema->all_attributes;
 
   my ($domains, $err) = $ldap->all_hosts;

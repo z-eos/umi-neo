@@ -88,7 +88,7 @@ subtest 'Umi::Ldap read-only guard' => sub {
     is $ldap->delete('cn=a,dc=example,dc=org')->{status},           'error', 'delete refused';
     is $ldap->moddn({ src_dn => 'cn=a,dc=example,dc=org', newrdn => 'cn=b' })->{status}, 'error', 'moddn refused';
     is $ldap->modify('cn=a,dc=example,dc=org', [ replace => [ cn => 'b' ] ])->{status}, 'error', 'modify refused';
-    like $ldap->modify('cn=a,dc=example,dc=org', [])->{message}->{html}, qr/<mark>cn=a,dc=example,dc=org<\/mark>/,
+    like $ldap->modify('cn=a,dc=example,dc=org', [])->{message}, qr/<mark>cn=a,dc=example,dc=org<\/mark>/,
       'message names the entry';
   }
   is_deeply writes(), [], 'nothing written';

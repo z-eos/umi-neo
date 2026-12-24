@@ -5,7 +5,6 @@ package Umi::Controller::Search;
 use Mojo::Base 'Mojolicious::Controller', -signatures;
 use Mojo::Util qw(b64_encode dumper);
 
-use Umi::Ldap;
 use Net::LDAP::Constant qw( LDAP_NO_SUCH_OBJECT );
 use Net::LDAP::Util qw( escape_dn_value escape_filter_value );
 use Umi::Helpers::SearchResult;
@@ -155,7 +154,7 @@ sub search_common  ($self) {
 
   $self->h_log('SEARCH RESULT');
 
-  $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  $ldap = $self->ldap;
 
   $search_arg = { base => $base,
 		  filter => $filter4search,
@@ -273,7 +272,7 @@ sub advanced ($self) {
     $scope  = $p->{search_scope};
   }
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my $search_arg = { base => $base, filter => $filter, scope => $scope };
   $search_arg->{attrs} = $self->h_csv_to_arr($p->{show_attr}) if exists $p->{show_attr};
@@ -352,7 +351,7 @@ sub search_projects  ($self) {
 
   my $proj = $p->{proj} // $self->stash->{proj} // '';
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my $cf    = $self->{app}->{cfg}->{ldap};
   my $pbase = $cf->{base}->{project};
 

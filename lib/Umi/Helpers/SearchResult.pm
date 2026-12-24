@@ -190,8 +190,8 @@ every ranked role.
 
 Returns 1 when I<$dn> is outside any user's subtree. Returns 0 when
 the owner's role cannot be determined: LDAP error, several roles, or no
-LDAP connection. I<$ldap> is reused if given, otherwise one is opened
-with the session credentials.
+LDAP connection. I<$ldap> defaults to the connection of the request,
+C<< $c->ldap >>.
 
 =cut
 
@@ -208,7 +208,7 @@ with the session credentials.
 		   return 0;
 		 };
 
-		 $ldap //= Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+		 $ldap //= $self->ldap;
 		 return $deny->('no LDAP connection') unless defined $ldap;
 
 		 my ($role, $err) = @{ $ldap->get_role($owner) };

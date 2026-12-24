@@ -16,14 +16,13 @@ use Net::LDAP::Constant qw(
 			    LDAP_CONTROL_SORTRESULT
 			 );
 use Net::LDAP::Util qw( escape_dn_value );
-use Umi::Ldap;
 
 sub new_grp ($self) {
   my (%debug, $p);
   $p = $self->req->params->to_hash;
   $self->h_log($p);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my ($emploees, $err);
   ($emploees, $err) = $ldap->all_users;
@@ -73,7 +72,7 @@ sub new_netgrp ($self) {
   }
   # $self->h_log($p);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my ($i, $l, $r, $memberUid, $hosts, $err, $msg, $entry, $search_arg, @tuples, @t, $attrs);
   ($memberUid, $err) = $ldap->all_users({with => 'root_and_ssh'});
@@ -195,7 +194,7 @@ sub ngt {
   my ( $self, $p, $debug ) = @_;
   my ($ret, $hosts);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my ($memberUid, $err) = $ldap->all_users({with => 'root_and_ssh'});
   push @{$debug->{$err->{status}}}, $err->{message} if defined $err;

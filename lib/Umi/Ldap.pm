@@ -16,6 +16,7 @@ use Net::LDAP::Constant qw(
 			    LDAP_SIZELIMIT_EXCEEDED
 			    LDAP_INVALID_DN_SYNTAX
 			    LDAP_INSUFFICIENT_ACCESS
+			    LDAP_UNWILLING_TO_PERFORM
 			    LDAP_CONTROL_SORTRESULT
 			 );
 use Net::LDAP::Util qw(
@@ -267,25 +268,42 @@ sub refused {
 			$op, $dn // '');
 }
 
+=head2 add, modify, delete, moddn
+
+  $msg = $ldap->add($dn, \%attrs);
+  $msg = $ldap->modify($dn, [ add => [ memberUid => $uid ] ]);
+  $msg = $ldap->delete($dn [, $recursively [, $scope]]);
+  $msg = $ldap->moddn({ src_dn => $dn, newrdn => $rdn
+                        [, deleteoldrdn => 1, newsuperior => $dn] });
+
+Change the directory. All four return the same hash:
+
+  status    ok, warn (delete: no such entry) or error
+  code      LDAP result code, 0 on success; 53, unwillingToPerform,
+            for a write refused by Umi itself, see L</refused>
+  message   the text to show, markup (L<Umi::Html>) or plain
+
+A recursive C<delete> removes the entries found in I<$scope>, default
+C<sub>, deepest first, and returns the result of the last one.
+
+=cut
+
+# what add, modify, delete and moddn return
+sub _result ($status, $code, $message) {
+  return { status => $status, code => $code, message => $message };
+}
+
 sub add {
   my ($self, $dn, $attrs) = @_;
-  return { status => 'error', message => $self->refused(add => $dn) } if $READ_ONLY;
-  my ($status, $message);
+  return _result( error => LDAP_UNWILLING_TO_PERFORM, $self->refused(add => $dn) ) if $READ_ONLY;
   my $msg = $self->ldap->add ( $dn, attrs => [%{$attrs}], );
-  if ($msg->is_error()) {
-    $message = $self->err( $msg, 0, $dn );
-    $message->{caller} = 'call to Umi::Ldap::add from ' . (caller(1))[3] . ': ';
-    $status = 'error';
-  } else {
-    $message->{html} = Umi::Html->fmt('DN: %s has been successfully added.', $dn);
-    $status = 'ok';
-  }
-  return {status => $status, message => $message->{html}};
+  return _result( error => $msg->code, $self->err( $msg, 0, $dn )->{html} ) if $msg->is_error;
+  return _result( ok => $msg->code, Umi::Html->fmt('DN: %s has been successfully added.', $dn) );
 }
 
 sub delete {
   my ($self, $dn, $recursively, $scope) = @_;
-  return { status => 'error', message => $self->refused(delete => $dn) } if $READ_ONLY;
+  return _result( error => LDAP_UNWILLING_TO_PERFORM, $self->refused(delete => $dn) ) if $READ_ONLY;
   $recursively = 0 if ! defined $recursively;
   $scope = 'sub' if ! defined $scope;
   my ($entries, $msg, $return, $search);
@@ -299,7 +317,12 @@ sub delete {
     # delete the entries found in a sorted way:
     # those with more "," (= more elements) in their DN, which are deeper in the DIT, first
     # trick for the sorting: tr/,// returns number of , (see perlfaq4 for details)
-    @$entries = sort { $b->dn =~ tr/,// <=> $a->dn =~ tr/,// } $search->entries()
+    @$entries = sort { $b->dn =~ tr/,// <=> $a->dn =~ tr/,// } $search->entries();
+    if ( ! @$entries ) {
+      return _result( ok => $search->code, 'DN: ' . $dn . ' has nothing to delete' ) if ! $search->code;
+      return _result( $search->code == LDAP_NO_SUCH_OBJECT ? 'warn' : 'error',
+		      $search->code, $self->err( $search, 0, $dn )->{html} );
+    }
   } else {
     $entries = [ $dn ];
   }
@@ -308,57 +331,28 @@ sub delete {
     $msg = $self->ldap->delete($e);
     # $self->{app}->h_log($self->err($msg));
     if ( $msg->code == LDAP_SUCCESS ) {
-      $return = { status => 'ok', message => 'DN: ' . $dn . ' has been successfully deleted' };
+      $return = _result( ok => $msg->code, 'DN: ' . $dn . ' has been successfully deleted' );
     } elsif ( $msg->code == LDAP_NO_SUCH_OBJECT ) {
-      $return = { status => 'warn', message => $self->err( $msg, 0, $dn )->{html} };
+      $return = _result( warn => $msg->code, $self->err( $msg, 0, $dn )->{html} );
     } else {
-      $return = { status => 'error', message => $self->err( $msg, 0, $dn )->{html} };
+      $return = _result( error => $msg->code, $self->err( $msg, 0, $dn )->{html} );
     }
   }
 
   return $return;
 }
 
-=head2 modify
-
-EXAMPLE:
-
-      $msg = $ldap->modify( $dn, [ add => [ memberUid => $uid ] ] );
-
-=cut
-
 sub modify {
   my ($self, $dn, $changes ) = @_;
-  return { status => 'error', message => { html => $self->refused(modify => $dn) } } if $READ_ONLY;
-  my ($status, $message);
+  return _result( error => LDAP_UNWILLING_TO_PERFORM, $self->refused(modify => $dn) ) if $READ_ONLY;
   my $msg = $self->ldap->modify ( $dn, changes => $changes, );
-  if ($msg->is_error()) {
-    $message = $self->err( $msg, 0, $dn );
-    $message->{caller} = 'call to Umi::Ldap::modify from ' . (caller(1))[3] . ': ';
-    $status = 'error';
-  } else {
-    $message->{html} = Umi::Html->fmt('DN: %s has been successfully modified.', $dn);
-    $status = 'ok';
-  }
-  return {status => $status, message => $message};
+  return _result( error => $msg->code, $self->err( $msg, 0, $dn )->{html} ) if $msg->is_error;
+  return _result( ok => $msg->code, Umi::Html->fmt('DN: %s has been successfully modified.', $dn) );
 }
-
-=head2 moddn
-
-Net::LDAP->moddn wrapper
-
-expected input:
-
-    src_dn
-    newrdn
-    deleteoldrdn
-    newsuperior
-
-=cut
 
 sub moddn {
   my ($self, $args) = @_;
-  return { status => 'error', message => $self->refused(rename => $args->{src_dn}) } if $READ_ONLY;
+  return _result( error => LDAP_UNWILLING_TO_PERFORM, $self->refused(rename => $args->{src_dn}) ) if $READ_ONLY;
   # $self->{app}->h_log($args);
 
   my $msg;
@@ -375,10 +369,11 @@ sub moddn {
   # $self->{app}->h_log($msg);
   my $return;
   if ($msg->is_error()) {
-    $return = { status => 'error', message => $self->err( $msg, 0, $args->{src_dn} )->{html} };
+    $return = _result( error => $msg->code, $self->err( $msg, 0, $args->{src_dn} )->{html} );
   } else {
-    $return = { status => 'ok', message => Umi::Html->fmt('Entry with DN: <mark>%s</mark> successfully renamed, new RDN: <mark class="bg-success">%s</mark>',
-						   $args->{src_dn}, $args->{newrdn}) };
+    $return = _result( ok => $msg->code,
+		       Umi::Html->fmt('Entry with DN: <mark>%s</mark> successfully renamed, new RDN: <mark class="bg-success">%s</mark>',
+				      $args->{src_dn}, $args->{newrdn}) );
   }
   # $self->{app}->h_log($return);
   return $return;

@@ -12,7 +12,7 @@ use Umi::Controller ();	# controller_class; helpers called on the app during
 
 use Mojo::Base qw( Mojolicious -signatures );
 use Mojo::JSON ();
-use Mojo::Util qw( dumper sha1_sum );
+use Mojo::Util qw( dumper scope_guard sha1_sum );
 use Scalar::Util qw( blessed );
 
 use Net::CIDR::Set;
@@ -38,7 +38,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.15.0';
+our $VERSION = '0.16.0';
 
 has 'cfg' => sub { {} };
 
@@ -227,6 +227,28 @@ sub _startup_session ($self) {
 		 return $next->();
 	       });
 
+  # the LDAP connection of this request, bound with the session
+  # credentials: opened on first use (the protected routes' guard),
+  # then shared by the action and the helpers. undef if the bind fails.
+  # The stash holds it in a sub: System Info and Mojolicious' error
+  # pages dump the stash, and the object has the password and the config.
+  $self->helper( ldap => sub ($c) {
+		   my $get = $c->stash->{'umi.ldap'};
+		   return $get->() if defined $get;
+		   my $ldap = Umi::Ldap->new( $c->app, $c->session('uid'), $c->session('pwd') );
+		   $c->stash('umi.ldap' => sub { $ldap }) if defined $ldap;
+		   return $ldap;
+		 });
+
+  # ... closed when the request is over, also when the action dies
+  $self->hook( around_dispatch => sub ($next, $c) {
+		 my $guard = scope_guard sub {
+		   my $get = delete $c->stash->{'umi.ldap'};
+		   $get->()->ldap->disconnect if defined $get;
+		 };
+		 return $next->();
+	       });
+
   # markup in messages kept for the next request would become text in
   # the JSON session cookie: keep it as { html => ... } (see h_msg)
   $self->hook( after_dispatch => sub ($c) {
@@ -394,16 +416,15 @@ sub _startup_routes ($self) {
     under('/' => sub ($c) {
 	    if ($c->is_user_authenticated) {
 	      # session credentials must still bind (password may have
-	      # been changed or the account locked since login)
-	      my $ldap = Umi::Ldap->new( $c->app, $c->session('uid'), $c->session('pwd') );
-	      if ( ! defined $ldap ) {
+	      # been changed or the account locked since login); the action
+	      # goes on with this connection, see the ldap helper
+	      if ( ! defined $c->ldap ) {
 		$c->log->info(sprintf("=== connect from %s, user %s: session credentials rejected by LDAP, session closed",
 				      $c->tx->remote_address, $c->session('uid')));
 		$c->session(expires => 1);
 		$c->redirect_to('public_root');
 		return 0;
 	      }
-	      $ldap->ldap->disconnect;
 
 	      $c->stash(is_user_authenticated => 1);
 
