@@ -25,7 +25,6 @@ use Net::LDAP::Constant qw(
 			 );
 use Net::LDAP::Util qw(generalizedTime_to_time escape_dn_value escape_filter_value);
 
-use Umi::Ldap;
 
 sub homepage ($self) {
   if ($self->session('debug')) {
@@ -110,7 +109,7 @@ sub delete ($self) {
   my $p = $self->req->params->to_hash;
   $self->h_log($p);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my $auth = $self->h_is_authorized($p->{delete_dn}, $ldap);
 
@@ -133,11 +132,11 @@ sub delete ($self) {
 	if ( $mesg->{status} eq 'error' ) {
 	  push @{$debug{error}},
 	    Umi::Html->fmt('Error deleting <mark>%s</mark> from group:%s</br>%s',
-		    $p->{delete_dn}, $_, $mesg->{message}->{html});
+		    $p->{delete_dn}, $_, $mesg->{message});
 	} else {
 	  push @{$debug{ok}},
 	    Umi::Html->fmt('<mark>%s</mark> successfully deleted from %s',
-		    $p->{delete_dn}, $mesg->{message}->{html});
+		    $p->{delete_dn}, $mesg->{message});
 	}
       }
     }
@@ -147,8 +146,8 @@ sub delete ($self) {
   $msg = $ldap->delete($p->{delete_dn},
 			  exists $p->{delete_recursive} && $p->{delete_recursive} eq 'on' ? 1 : 0);
   push @{$debug{$msg->{status}}}, $msg->{message};
-  $self->stash(debug => \%debug);
   $self->h_log(\%debug);
+  $self->h_flash_debug(\%debug);	# for the page after the redirect
 
   ### alas, this redirect by nature performs a GET request
   return $self
@@ -170,9 +169,9 @@ sub moddn ($self) {
   my $par = $self->req->params->to_hash;
   # $self->h_log($par);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my $msg = $ldap->moddn($par);
-  $self->session( debug => $msg );
+  $self->session( debug => { $msg->{status} => [ $msg->{message} ] } );
 
   ### alas, this redirect by nature performs a GET request
   return $self
@@ -185,7 +184,15 @@ sub moddn ($self) {
 
 =head1 fire
 
-steps to do on employee firing
+steps to do on employee firing:
+
+  - back up the root account and everything below it, as LDIF, to its
+    umiUserBackup
+  - block the root account
+  - delete everything below it
+
+Each step is done only if the one before succeeded. The result is shown
+on the search page.
 
 =cut
 
@@ -195,14 +202,32 @@ sub fire ($self) {
 
   return $self->render(template => 'protected/home') unless $p->{fire_dn};
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
+
+  my %debug;
+  my $done = sub ($status, $message) {
+    push @{$debug{$status}}, $message;
+    $self->h_flash_debug(\%debug);	# for the page after the redirect
+    #################################################################
+    # alas, no POST, this redirect by nature performs a GET request #
+    #################################################################
+    return $self
+      ->redirect_to($self->url_for('search_common')
+		    ->query( search_base_case => $p->{search_base_case},
+			     search_filter => $p->{search_filter},
+			     ldap_subtree => $p->{ldap_subtree} )
+		   );
+  };
 
   my $search_arg = { base => $p->{fire_dn},
 		     scope => 'sub',
 		     attrs => [] };
   # $self->h_log($search_arg);
   my $search = $ldap->search( $search_arg );
-  $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+  if ( $search->code ) {	# no backup, or an incomplete one: stop
+    $self->h_log( $self->h_ldap_err($search, $search_arg) );
+    return $done->( error => $ldap->err($search, 0, $p->{fire_dn})->{html} );
+  }
 
   my ($ldif, $root_e);
   foreach ($search->entries) {
@@ -247,27 +272,14 @@ sub fire ($self) {
 
   push @$changes, replace => $replace;
 
-  # !!! TODO TO FINISH ERROR HANDLING !!!
   # $self->h_log($changes);
   my $msg = $ldap->modify($p->{fire_dn}, $changes);
   $self->h_log($msg);
-  if ( $msg->{status} eq 'ok' ) {
-    $self->session(debug => {$msg->{status} => [ $msg->{message} ]});
+  return $done->( $msg->{status}, $msg->{message} ) if $msg->{status} ne 'ok';
+  push @{$debug{ok}}, $msg->{message};
 
-    $msg = $ldap->delete($p->{fire_dn}, 1, 'children');
-    push @{$self->session->{debug}->{$msg->{status}}}, $msg->{message};
-
-    #################################################################
-    # alas, no POST, this redirect by nature performs a GET request #
-    #################################################################
-    return $self
-      ->redirect_to($self->url_for('search_common')
-		    ->query( search_base_case => $p->{search_base_case},
-			     search_filter => $p->{search_filter},
-			     ldap_subtree => $p->{ldap_subtree} )
-		   );
-  }
-
+  $msg = $ldap->delete($p->{fire_dn}, 1, 'children');
+  return $done->( $msg->{status}, $msg->{message} );
 }
 
 =head2 block
@@ -287,7 +299,7 @@ sub block ($self) {
 
   return $self->render(template => 'protected/home') unless $p->{block_dn};
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my $search_arg = { base => $p->{block_dn}, scope => 'sub', attrs => [] };
   # $self->h_log($search_arg);
@@ -411,7 +423,7 @@ sub ldif_import ($self) {
   $ldif->{file} = $p->{file} if defined $p->{file};
   # $self->h_log($ldif);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my $res = $ldap->ldif_read(defined $p->{file} && $p->{file} ne '' ? $p->{file} : $p->{ldif} );
 
@@ -433,7 +445,7 @@ template
 sub ldif_clone ($self) {
   my $p = $self->req->params->to_hash;
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my ($ldif, $search, $search_arg, $res);
   if ( ! exists $p->{ldif} ) {
@@ -473,7 +485,7 @@ sub ldif_export ($self) {
   my $v = $self->validation;
   return $self->render(template => 'protected/tool/ldif-export') unless $v->has_data;
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my $p = $self->req->params->to_hash;
   # $self->h_log($p);
@@ -512,7 +524,7 @@ sub ldif_export_searchresult ($self) {
   my $p = $self->req->params->to_hash;
    $self->h_log($p);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my $search_arg = { base => $p->{base_dn}, scope => $p->{search_scope} };
   $search_arg->{attrs} = $self->h_csv_to_arr($p->{show_attr}) if exists $p->{show_attr};
 
@@ -553,7 +565,7 @@ undo changes in the accesslog object chosen
 sub undo_al ($self) {
   my $p = $self->req->params->to_hash;
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   $self->h_log($ldap->undo_al($p->{dn_to_undo}));
 
   $self->req->params->merge( ldif => $ldap->undo_al($p->{dn_to_undo})->{ldif} );
@@ -562,7 +574,7 @@ sub undo_al ($self) {
 }
 
 sub sysinfo ($self) {
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my $schema = $ldap->schema;
   my %oc = map { $_->{name} => $_ } $schema->all_objectclasses;
   my %aa = map { $_->{name} => $_ } $schema->all_attributes;
@@ -683,7 +695,7 @@ sub pwdgen ($self) {
     } else {
       my ($ldap, $search, $search_arg, $pwd_from_ldap, $match, $mesg);
       if (exists $par->{pwd_chg_dn}) {
-	$ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+	$ldap = $self->ldap;
 	if (exists $par->{pwd_vrf}) {
 	  ### password verification against LDAP
 	  $search_arg = { base => $par->{pwd_chg_dn}, attrs => ['userPassword'] };
@@ -702,7 +714,7 @@ sub pwdgen ($self) {
 	  $self->h_log($mesg );
 	  # $self->h_log( $self->{app}->h_ldap_err($mesg, undef) ) if $mesg->code;
 	  $self->stash({debug =>
-			{ $mesg->{status} => [ $mesg->{message}->{html},
+			{ $mesg->{status} => [ $mesg->{message},
 					       Umi::Html->fmt('new password: <span class="badge text-bg-secondary user-select-all">%s</span>',
 						       $pwdgen->{clear}),
 					       $qr->{html} ]
@@ -783,7 +795,7 @@ sub keygen_gpg ($self) {
     # $self->h_log($self->session('user_obj')->{mail});
     # $self->h_log('!!! FINISH keygen_gpg controller !!!');
 
-    $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+    $ldap = $self->ldap;
     $search_arg = {
 		   base => $self->{app}->{cfg}->{ldap}->{base}->{pgp},
 		   filter => sprintf("(|(pgpUserID=*%s*)(pgpUserID=*%s*))", escape_filter_value($p->{name}->{real}), escape_filter_value($p->{name}->{email}))
@@ -846,7 +858,7 @@ sub keyimport_gpg ($self) {
   $self->stash(debug => $key->{gpg}->{debug}) if exists $key->{gpg}->{debug};
 
   if ( !exists $key->{gpg}->{debug}->{error} ) {
-    my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+    my $ldap = $self->ldap;
     my ($add_dn, $add_arg);
     $add_dn = sprintf("pgpCertID=%s,%s",
 		      $key->{gpg}->{send_key}->{pgpCertID},
@@ -932,7 +944,7 @@ sub modify ($self) {
   return $self->render(template => 'protected/tool/modify') unless $v->has_data;
   # return $self->render(template => 'protected/tool/modify') unless %$p;
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my $search_arg = { base => $p->{dn_to_modify}, scope => 'base' };
   $search_arg->{attrs} = defined $attr_to_add ? [$attr_to_add] : [];
   # $self->h_log( $search_arg );
@@ -991,7 +1003,7 @@ sub modify ($self) {
     if ($changes) {
       $self->h_log($changes);
       my $msg = $ldap->modify($s->entry->dn, $changes);
-      push @{$debug{$msg->{status}}}, $msg->{message}->{html};
+      push @{$debug{$msg->{status}}}, $msg->{message};
     }
   } else {
     ###############################################
@@ -1024,7 +1036,7 @@ sub modify ($self) {
     if ($changes) {
       # $self->h_log($changes);
       my $msg = $ldap->modify($s->entry->dn, $changes);
-      push @{$debug{$msg->{status}}}, $msg->{message}->{html}, $self->h_np($changes);
+      push @{$debug{$msg->{status}}}, $msg->{message}, $self->h_np($changes);
 
       if ( exists $p->{'userCertificate;binary'} ) {
 	# ($service) = $p->{authorizedService} =~ /([^@]+)/;
@@ -1097,7 +1109,7 @@ sub profile ($self) {
   my $reqpath = $self->req->url->to_abs->path;
   my ($uid, $filter, $data);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my $contextCSN = $ldap->get_contextCSN;
   if ( $reqpath =~ /^\/audit\/.*$/ ) {
@@ -1392,7 +1404,7 @@ sub profile_new ($self) {
   my $nl = lc $self->h_translit($p->{sn});
   my $nn = sprintf("%s %s", $self->h_translit($p->{givenName}), $self->h_translit($p->{sn}));
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
 		     filter => sprintf("(|(&(givenName=%s)(sn=%s))(uid=%s.%s))",
 				       $p->{givenName}, $p->{sn}, $nf, $nl),
@@ -1485,6 +1497,11 @@ sub profile_new ($self) {
 
 modification of profile
 
+telephoneNumber and umiUserIm are comma separated lists in the form, and
+all their values are saved as they are in it. Phone numbers are checked
+(L<Umi::Helpers::Common/h_telephonenumber>) unless the field was not
+touched.
+
 =cut
 
 sub profile_modify ($self) {
@@ -1520,7 +1537,7 @@ sub profile_modify ($self) {
   $from_form->{uid_to_modify} = $uid;
   $self->stash(uid_to_modify => $uid);
 
-  my $ldap = Umi::Ldap->new($self->{app}, $self->session('uid'), $self->session('pwd'));
+  my $ldap = $self->ldap;
   my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
 		     filter => sprintf('(uid=%s)', escape_filter_value($uid)),
 		     scope => 'one',
@@ -1551,16 +1568,28 @@ sub profile_modify ($self) {
   # $self->h_log($from_form);
   $self->stash(from_ldap => $from_ldap);
 
-  $from_form->{telephoneNumber} = $self->h_telephonenumber($from_form->{telephoneNumber})->{num}
-    if exists $from_form->{telephoneNumber} && $from_form->{telephoneNumber} ne '';
+  # phone numbers not touched in the form are neither checked nor
+  # rewritten. On an error the list of numbers is incomplete or empty,
+  # and must not be saved: the missing ones would be removed.
+  my $phone_err;
+  if ( exists $from_form->{telephoneNumber} ) {
+    my $was = $from_ldap->{telephoneNumber} // [];
+    if ( $from_form->{telephoneNumber} eq join(', ', @$was) ) {
+      $from_form->{telephoneNumber} = $was;
+    } else {
+      my $phones = $self->h_telephonenumber($from_form->{telephoneNumber});
+      $phone_err = $phones->{err};
+      $from_form->{telephoneNumber} = $phones->{num};
+    }
+  }
 
   if ( exists $from_form->{umiUserIm} && $from_form->{umiUserIm} ne '' ) {
     my @im = split /\s*,\s*/, $from_form->{umiUserIm};
-    @im = map { s/[\s]+//gr } @im;
+    @im = grep { $_ ne '' } map { s/[\s]+//gr } @im;
     my %t;
     $t{$_} = 1 foreach (@im);
     @im = keys %t;
-    $from_form->{umiUserIm} = \@im if @im;
+    $from_form->{umiUserIm} = \@im;
   }
 
   $self->stash(from_form => $from_form);
@@ -1615,6 +1644,7 @@ sub profile_modify ($self) {
   $v->error( givenName => ['UTF-8 and - characters only'] ) if $v->error('givenName');
   $v->error( sn        => ['UTF-8 and - characters only'] ) if $v->error('sn');
   $v->error( title     => ['UTF-8 and - characters only'] ) if $v->error('title');
+  $v->error( telephoneNumber => [$phone_err] ) if defined $phone_err;
 
   if ( ! $v->has_error ) {
     # $self->h_log($from_form);
@@ -1635,24 +1665,8 @@ sub profile_modify ($self) {
     $f{umiUserDateOfTermination} = $self->h_ts_to_generalizedTime($f{umiUserDateOfTermination})
       if exists $f{umiUserDateOfTermination} && $f{umiUserDateOfTermination} ne '';
 
-    ############################################################
-    # telephoneNumber and umiUserIm attributes values are      #
-    # treated as array refs, so diif should be done separately #
-    ############################################################
-    my ($l_tel, $f_tel, $diff_tel, $l_im, $f_im, $diff_im);
-    if ( exists $l{telephoneNumber} && exists $f{telephoneNumber} ) {
-      $l_tel = delete $l{telephoneNumber};
-      $f_tel = delete $f{telephoneNumber};
-      $diff_tel = $self->h_array_diff($l_tel, $f_tel);
-      #$self->h_log($diff_tel);
-    }
-    if ( exists $l{umiUserIm} && exists $f{umiUserIm} ) {
-      $l_im = delete $l{umiUserIm};
-      $f_im = delete $f{umiUserIm};
-      $diff_im = $self->h_array_diff($l_im, $f_im);
-      #$self->h_log($diff_im);
-    }
-
+    # telephoneNumber and umiUserIm are array refs on both sides: a
+    # change replaces all values, an empty list removes the attribute
     my $diff = $self->h_hash_diff( \%l, \%f);
     # $self->h_log($diff);
     # $self->h_log([keys(%l)]);
@@ -1669,14 +1683,10 @@ sub profile_modify ($self) {
     if ( %{$diff->{added}} ) {
       push @$add, $_ => $diff->{added}->{$_} foreach (keys(%{$diff->{added}}));
     }
-    push @$add, telephoneNumber => $diff_tel->{added} if defined $diff_tel && exists $diff_tel->{added} && @{$diff_tel->{added}};
-    push @$add, umiUserIm => $diff_im->{added} if defined $diff_im && exists $diff_im->{added} && @{$diff_im->{added}};
 
     if ( %{$diff->{removed}} ) {
       push @$delete, $_ => [] foreach (keys(%{$diff->{removed}}));
     }
-    push @$delete, telephoneNumber => $diff_tel->{removed} if defined $diff_tel && exists $diff_tel->{removed} && @{$diff_tel->{added}};
-    push @$delete, umiUserIm => $diff_im->{removed} if defined $diff_im && exists $diff_im->{removed} && @{$diff_im->{added}};
 
     if ( %{$diff->{changed}} ) {
       push @$replace, $_ => $diff->{changed}->{$_}->{new} foreach (keys(%{$diff->{changed}}));
@@ -1719,8 +1729,9 @@ the project exists or can not be added, nothing else is created.
 =cut
 
 sub project_new ($self) {
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my ($employees, $err) = $ldap->all_users;
+  return $self->h_render_err(@$err) if defined $err;
   my $cf  = $self->{app}->{cfg}->{ldap};
   my $par = $self->req->params->to_hash;
   $self->stash(project_new_params => $par, employees => $employees);
@@ -1815,7 +1826,7 @@ sub project_modify ($self) {
   $from_form->{proj_to_modify} = $proj;
   $self->stash(proj_to_modify => $proj);
 
-  my $ldap = Umi::Ldap->new($self->{app}, $self->session('uid'), $self->session('pwd'));
+  my $ldap = $self->ldap;
   my $cf   = $self->{app}->{cfg}->{ldap};
   my @roles = sort keys %{$self->{app}->{cfg}->{ui}->{project}->{team}->{roles}};
   my $debug;
@@ -1851,7 +1862,7 @@ sub project_modify ($self) {
 
   ### EMPLOYEES: team member select elements
   my ($employees, $err) = $ldap->all_users;
-  push @{$debug->{$err->{status}}}, $err->{message} if defined $err;
+  return $self->h_render_err(@$err) if defined $err;
   $self->stash( debug => $debug, employees => $employees, from_ldap => $from_ldap,
 		from_form => $from_form, proj => $self->stash->{proj}, project_team_roles => \@roles );
 
@@ -2019,7 +2030,7 @@ sub groups ($self) {
   $self->h_log($self->h_get_rdn_val($p->{dn_to_group}));
   $self->stash( dn_to_group => $p->{dn_to_group} );
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   #--- BEFORE SUBMIT start --------------------------------------
   my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{group},
@@ -2119,7 +2130,7 @@ sub onboarding ($self) {
 
   my ($ldap, $search, $search_arg, $root);
   if ( $p ) {
-    $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+    $ldap = $self->ldap;
     $search_arg = { base => $p->{dn_to_onboard}, scope => 'base', };
     $search = $ldap->search( $search_arg );
     # $self->h_log($search_arg);
@@ -2277,18 +2288,16 @@ sub sargon ($self) {
   }
   $self->h_log($p);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my %schema_all_attributes = map { $_->{name} => $_ } $ldap->schema->all_attributes;
 
   my ($sargonUser, $groups, $sargonHost, $err);
   ($sargonUser, $err) = $ldap->all_users;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
   ($groups, $err) = $ldap->all_groups;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
   ($sargonHost, $err) = $ldap->all_hosts;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
+  return $self->h_render_err(@$err) if defined $err;
 
   $p->{sargonMount} = [$p->{sargonMount}] if exists $p->{sargonMount} && ref($p->{sargonMount}) ne 'ARRAY';
   $p->{sargonMount} = [''] if ! exists $p->{sargonMount};
@@ -2355,20 +2364,18 @@ sub sudo ($self) {
   }
   $self->h_log($p);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my %schema_all_attributes = map { $_->{name} => $_ } $ldap->schema->all_attributes;
 
   my ($msg, $sudoUser, $groups, $sudoHost, $err);
   ($sudoUser, $err) = $ldap->all_users;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
   unshift @$sudoUser, '', 'ALL';
   ($groups, $err) = $ldap->all_groups;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
   unshift @$groups, '', 'ALL';
   ($sudoHost, $err) = $ldap->all_hosts;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
+  return $self->h_render_err(@$err) if defined $err;
   unshift @$sudoHost, '', 'ALL';
 
   $p->{sudoCommand} = [$p->{sudoCommand}] if exists $p->{sudoCommand} && ref($p->{sudoCommand}) ne 'ARRAY';
@@ -2455,7 +2462,7 @@ Domain occurrence frequency in LDAP objects
 
 sub audit_dns_chart ($self) {
   my %debug;
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my ($data, $err) = $ldap->all_hosts('frequencies');
   push @{$debug{error}}, @$err if defined $err;
   # $self->h_log($data);
@@ -2494,7 +2501,7 @@ sub audit_ages_chart ($self) {
   }
 
   my %debug;
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
 		     filter => $filter,
@@ -2529,7 +2536,7 @@ sub audit_services_chart ($self) {
   # $self->h_log($self->stash('state'));
 
   my %debug;
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my $filter;
   if ( defined $self->stash('service') ) {
     if ( $self->stash('service') eq 'all' ) {
@@ -2600,7 +2607,7 @@ sub audit_gpg_keys ($self) {
 
   # $self->h_log($self->stash->{key});
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my $attrs = [qw(pgpCertID pgpKeyID pgpUserID pgpKeyCreateTime pgpKeyExpireTime pgpKey)];
   my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{pgp},
@@ -2678,15 +2685,14 @@ sub docker_registry_group ($self) {
     );
   }
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my ($search, $search_arg);
   my ($memberUid, $err) = $ldap->all_users({
     with => 'svc',
     svc  => { as => 'web@tools.norse.co', rest => '(objectClass=uidObject)' }
   });
-  push @{$debug{$err->{status}}}, $err->{message}->{html} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
 
   my @members_orig = sort map { $_->[1] } @$memberUid;
 
@@ -2755,7 +2761,7 @@ sub docker_registry_group ($self) {
     $self->h_log($attrs);
 
     my $msg = $ldap->add( $dn, $attrs );
-    push @{$debug{$msg->{status}}}, $msg->{message}->{html} if ref $msg;
+    push @{$debug{$msg->{status}}}, $msg->{message} if ref $msg;
     $self->stash(
       debug                               => \%debug,
       dn_to_modify_docker_registry_group => $dn,
@@ -2823,7 +2829,7 @@ sub docker_registry_group ($self) {
 
       if (@changes) {
 	my $msg = $ldap->modify($gr_dn, \@changes);
-	push @{$debug{$msg->{status}}}, [ $msg->{message}->{html}, $self->h_np(\@changes) ] if ref $msg;
+	push @{$debug{$msg->{status}}}, $msg->{message}, $self->h_np(\@changes) if ref $msg;
 
 	# Refresh entry after modification
 	$search = $ldap->search( $search_arg );
@@ -3064,12 +3070,11 @@ sub docker_registry_namespace ($self) {
     return [ grep { defined && length } @$list ];
   };
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my ($search, $search_arg);
   my ($memberUid_orig, $err) = $ldap->all_users({with => 'svc', svc => {as => 'web@tools.norse.co', rest => '(objectClass=uidObject)'}});
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
 
   my @memberUid_orig = sort map { $_->[1] } @$memberUid_orig;
 
@@ -3325,7 +3330,7 @@ sub docker_registry_namespace ($self) {
 
       if (@ns_changes) {
 	my $msg = $ldap->modify($ns_dn, \@ns_changes);
-	push @{$debug{$msg->{status}}}, $msg->{message}->{html} if ref $msg;
+	push @{$debug{$msg->{status}}}, $msg->{message} if ref $msg;
 	$self->h_log('DEBUG: here we modify: ' . $ns_dn);
 	$self->h_log(\@ns_changes);
       }
@@ -3391,7 +3396,7 @@ sub docker_registry_namespace ($self) {
 
 	  if (@g_changes) {
 	    my $msg = $ldap->modify($ldap_g->{dn}, \@g_changes);
-	    push @{$debug{$msg->{status}}}, $msg->{message}->{html} if ref $msg;
+	    push @{$debug{$msg->{status}}}, $msg->{message} if ref $msg;
 	    $self->h_log('DEBUG: here we modify: ' . $ldap_g->{dn});
 	    $self->h_log(\@g_changes);
 	  }

@@ -16,19 +16,17 @@ use Net::LDAP::Constant qw(
 			    LDAP_CONTROL_SORTRESULT
 			 );
 use Net::LDAP::Util qw( escape_dn_value );
-use Umi::Ldap;
 
 sub new_grp ($self) {
   my (%debug, $p);
   $p = $self->req->params->to_hash;
   $self->h_log($p);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my ($emploees, $err);
   ($emploees, $err) = $ldap->all_users;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
   # $self->h_log($emploees);
 
   $self->stash( debug => \%debug,
@@ -73,16 +71,14 @@ sub new_netgrp ($self) {
   }
   # $self->h_log($p);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my ($i, $l, $r, $memberUid, $hosts, $err, $msg, $entry, $search_arg, @tuples, @t, $attrs);
   ($memberUid, $err) = $ldap->all_users({with => 'root_and_ssh'});
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
   my %memberUid_hash = map { $_->[1] => $_->[0] } @$memberUid;
   ($hosts, $err) = $ldap->all_hosts;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
   my %hosts_hash = map { $_ => 1 } @$hosts;
 
   $self->stash( debug => \%debug,
@@ -130,9 +126,10 @@ sub new_netgrp ($self) {
 		      $attrs);
     push @{$debug{$msg->{status}}}, $msg->{message};
 
-    ($hosts, $err) = $ldap->all_hosts;
-    push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-    undef $err;
+    # the entry is there now: on error show it with the result, and
+    # keep the hosts loaded before
+    my ($hosts_now, $e) = $ldap->all_hosts;
+    defined $e ? push @{$debug{error}}, @$e : ( $hosts = $hosts_now );
 
     # $self->h_log($p);
     $self->stash( attrs => $attrs,
@@ -172,10 +169,6 @@ sub new_netgrp ($self) {
 	# $self->h_log($ngt);
       }
 
-      # ($hosts, $err) = $ldap->all_hosts;
-      # push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-      # undef $err;
-
       $self->stash( hosts_orig => $hosts );
 
     }
@@ -195,14 +188,14 @@ sub ngt {
   my ( $self, $p, $debug ) = @_;
   my ($ret, $hosts);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my ($memberUid, $err) = $ldap->all_users({with => 'root_and_ssh'});
-  push @{$debug->{$err->{status}}}, $err->{message} if defined $err;
+  push @{$debug->{error}}, @$err if defined $err;
   undef $err;
   my %memberUid_hash = map { $_->[1] => $_->[0] } @$memberUid;
   ($hosts, $err) = $ldap->all_hosts;
-  push @{$debug->{$err->{status}}}, $err->{message} if defined $err;
+  push @{$debug->{error}}, @$err if defined $err;
   undef $err;
   my %hosts_hash = map { $_ => 1 } @$hosts;
 

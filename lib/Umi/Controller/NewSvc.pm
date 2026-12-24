@@ -20,7 +20,6 @@ use Net::LDAP::Constant qw(
 			    LDAP_CONTROL_SORTRESULT
 			 );
 
-use Umi::Ldap;
 
 sub newsvc ($self) {
   my (%debug, $p); #, $err);
@@ -28,12 +27,11 @@ sub newsvc ($self) {
   %$p = map { $_ => $par->{$_} } grep { defined $par->{$_} && $par->{$_} ne '' } keys %$par;
   $self->h_log($p);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
   my %schema_all_attributes = map { $_->{name} => $_ } $ldap->schema->all_attributes;
 
   my ($domains, $err) = $ldap->all_hosts;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
 
   ########################
   # RADIUS related stuff #
@@ -105,13 +103,10 @@ sub newsvc ($self) {
       $v->error( umiOvpnCfgIfconfigPush => [ 'wrong ip address/es' ] )
 	if exists $p->{umiOvpnCfgIfconfigPush} && (! $self->h_is_ip($l) || ! $self->h_is_ip($r) );
     } elsif ( $_ eq 'umiOvpnCfgIroute' ) {
-      if ( $_ =~ /^\S+\s+\S+$/ ) {
-	$v->error( umiOvpnCfgIroute => [ 'wrong network address and/or netmask' ] )
-	  if exists $p->{umiOvpnCfgIroute} && ! $self->h_is_ip_pair($_);
-      } else {
-	$v->error( umiOvpnCfgIroute => [ 'wrong network address' ] )
-	  if exists $p->{umiOvpnCfgIroute} && ! $self->h_is_ip($_);
-      }
+      # OpenVPN option --iroute network [netmask]
+      my $iroute = $p->{umiOvpnCfgIroute};
+      $v->error( umiOvpnCfgIroute => [ 'wrong network address and/or netmask' ] )
+	if defined $iroute && ! $self->h_is_ip($iroute) && ! $self->h_is_ip_pair($iroute);
     } else {
       # # $self->h_log($_);
       # $v->required($_);

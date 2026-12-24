@@ -80,10 +80,13 @@
       <ul id="debug-<%= $k %>" class="list-unstyled <%= $k eq 'error' ? 'my-0' : 'mt-2' %>">
 	%# items are text unless marked as markup (Umi::Html), see h_msg
 	% for my $item (@{ $debug->{$k} }) {
-	  % if ( $k eq 'error' ) {
-	<li><pre class="umi-text-tiny"><%= h_msg $item %></pre></li>
+	  % my $m = h_msg $item;
+	  % if ( $k eq 'error' && ref $m ) {
+	<li><div class="umi-text-tiny"><%= $m %></div></li>
+	  % } elsif ( $k eq 'error' ) {
+	<li><pre class="umi-text-tiny"><%= $m %></pre></li>
 	  % } else {
-	<li><%= h_msg $item %></li>
+	<li><%= $m %></li>
 	  % }
 	% }
       </ul>

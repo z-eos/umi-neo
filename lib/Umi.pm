@@ -12,7 +12,7 @@ use Umi::Controller ();	# controller_class; helpers called on the app during
 
 use Mojo::Base qw( Mojolicious -signatures );
 use Mojo::JSON ();
-use Mojo::Util qw( dumper sha1_sum );
+use Mojo::Util qw( dumper scope_guard sha1_sum );
 use Scalar::Util qw( blessed );
 
 use Net::CIDR::Set;
@@ -27,18 +27,20 @@ use Data::Printer {
 		 SCALAR => sub {
 		   my ($scalar, $ddp) = @_;
 		   return 'undef' unless defined $$scalar;
-		   # checks for actual control characters and high bytes
-		   # while preserving newlines (\x0A), carriage returns
-		   # (\x0D), and tabs (\x09)
-		   if ($$scalar =~ /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\xFF]/) {
+		   # text is shown decoded; binary is what is not valid
+		   # UTF-8 (U+FFFD: Net::LDAP decoded it anyway), or has
+		   # control characters other than \t, \n and \r
+		   my $str  = $$scalar;
+		   my $text = utf8::is_utf8($str) || utf8::decode($str);
+		   if ( ! $text || $str =~ /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\x{FFFD}]/ ) {
 		     return '=' x 10 . ' [ BINARY DATA ] ' . '=' x 10;
 		   }
-		   return $$scalar;
+		   return $str;
 		 },
 		}],
   };
 
-our $VERSION = '0.15.0';
+our $VERSION = '0.16.4';
 
 has 'cfg' => sub { {} };
 
@@ -198,6 +200,11 @@ sub _startup_session ($self) {
 		  if ($self->app->cfg->{debug}->{level} > 0) {
 		    $name = defined $name ? sprintf("\n%s = ", $name) : '';
 		    my ($package, $filename, $line) = caller(1);
+		    # a copy of STDERR: Mojo::Log encodes what it writes there
+		    open(my $err, '>&', \*STDERR) or return;
+		    binmode $err, ':utf8';
+		    # not "output => $err": Data::Printer has no colors then
+		    local *STDERR = $err;
 		    p $val, caller_message => "$package $filename:$line$name";
 		  }
 		});
@@ -224,6 +231,28 @@ sub _startup_session ($self) {
   # (S5). Umi::Ldap refuses writes while the flag is set.
   $self->hook( around_action => sub ($next, $c, $action, $last) {
 		 local $Umi::Ldap::READ_ONLY = $c->req->method =~ /^(?:GET|HEAD|OPTIONS)$/ ? 1 : 0;
+		 return $next->();
+	       });
+
+  # the LDAP connection of this request, bound with the session
+  # credentials: opened on first use (the protected routes' guard),
+  # then shared by the action and the helpers. undef if the bind fails.
+  # The stash holds it in a sub: System Info and Mojolicious' error
+  # pages dump the stash, and the object has the password and the config.
+  $self->helper( ldap => sub ($c) {
+		   my $get = $c->stash->{'umi.ldap'};
+		   return $get->() if defined $get;
+		   my $ldap = Umi::Ldap->new( $c->app, $c->session('uid'), $c->session('pwd') );
+		   $c->stash('umi.ldap' => sub { $ldap }) if defined $ldap;
+		   return $ldap;
+		 });
+
+  # ... closed when the request is over, also when the action dies
+  $self->hook( around_dispatch => sub ($next, $c) {
+		 my $guard = scope_guard sub {
+		   my $get = delete $c->stash->{'umi.ldap'};
+		   $get->()->ldap->disconnect if defined $get;
+		 };
 		 return $next->();
 	       });
 
@@ -394,16 +423,15 @@ sub _startup_routes ($self) {
     under('/' => sub ($c) {
 	    if ($c->is_user_authenticated) {
 	      # session credentials must still bind (password may have
-	      # been changed or the account locked since login)
-	      my $ldap = Umi::Ldap->new( $c->app, $c->session('uid'), $c->session('pwd') );
-	      if ( ! defined $ldap ) {
+	      # been changed or the account locked since login); the action
+	      # goes on with this connection, see the ldap helper
+	      if ( ! defined $c->ldap ) {
 		$c->log->info(sprintf("=== connect from %s, user %s: session credentials rejected by LDAP, session closed",
 				      $c->tx->remote_address, $c->session('uid')));
 		$c->session(expires => 1);
 		$c->redirect_to('public_root');
 		return 0;
 	      }
-	      $ldap->ldap->disconnect;
 
 	      $c->stash(is_user_authenticated => 1);
 
@@ -421,6 +449,10 @@ sub _startup_routes ($self) {
 			     debug => { error => [ 'The form has expired or did not come from this site. Reload the page and submit it again.' ] });
 		  return 0;
 		}
+		# checked, and not form data: actions tell "opened" from
+		# "submitted" by the number of parameters, or turn each one
+		# into an attribute (B47)
+		$c->req->params->remove('csrf_token');
 	      }
 	      $self->log->info("Successfull authentication occured, protected routes are available.");
 	      return 1;

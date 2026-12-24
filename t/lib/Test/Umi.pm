@@ -249,6 +249,10 @@ sub error_name ($self) { $self->{code} ? 'LDAP_FAKE_ERROR' : 'LDAP_SUCCESS' }
 sub error_text ($self) { $self->{text} }
 sub error_desc ($self) { $self->{text} }
 sub server_error ($self) { $self->{server_error} // '' }
+# a failed search has no entries
+sub count      ($self) { 0 }
+sub entries    ($self) { () }
+sub entry      ($self, $i = 0) { undef }
 
 package Test::Umi::FakeLDAP::Search;
 
@@ -281,6 +285,7 @@ sub get_value  ($self, $a, %o) {
   my $v = $self->{attrs}->{$k};
   return $o{asref} ? [ ref $v ? @$v : $v ] : ref $v ? $v->[0] : $v;
 }
+sub ldif       ($self, %o) { Net::LDAP::Entry->new($self->{dn}, %{$self->{attrs}})->ldif(%o) }
 
 1;
 

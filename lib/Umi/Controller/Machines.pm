@@ -209,7 +209,7 @@ sub create_or_update ($self) {
     if ($changes) {
       $msg = $ldap->modify($dn, $changes);
     } else {
-      $msg = { status => 'ok', message => 'Host data is intact. No changes made.' };
+      $msg = { status => 'ok', code => 0, message => 'Host data is intact. No changes made.' };
     }
   } else {
 
@@ -221,6 +221,12 @@ sub create_or_update ($self) {
 
   }
 
+  # NB: if a client of this endpoint breaks on the reply, look here.
+  # Before R1 (one result shape) result.message of an updated host was an
+  # object, { html => TEXT, and on error also code, name, text, desc, ... };
+  # now it is text, as it always was for a new host. A client that reads
+  # result.message.html must read result.message, and result.code for the
+  # LDAP result code.
   $self->render(json => { result => $msg });
 }
 

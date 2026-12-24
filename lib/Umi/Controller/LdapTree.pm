@@ -5,7 +5,6 @@ package Umi::Controller::Ldaptree;
 use Mojo::Base 'Umi::Controller', -signatures;
 use Mojo::Util qw( dumper );
 
-use Umi::Ldap;
 use Umi::Noder;
 use Umi::Constants qw(RE);
 
@@ -13,7 +12,7 @@ sub obj ($self) {
   my $par = $self->req->params->to_hash;
   # $self->h_log($par);
 
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   my ( $return, $as_hash );
 
@@ -76,7 +75,7 @@ sub ipa ($self) {
 
   my ( $key, $val, $k, $v, $l, $r, $f, $tmp, $entry_svc, $entry_dhcp, $entry_ovpn, $ipspace, $ip_used );
   my $ipa = Net::CIDR::Set->new;
-  my $ldap = Umi::Ldap->new( $self->{app}, $self->session('uid'), $self->session('pwd') );
+  my $ldap = $self->ldap;
 
   if ( $arg->{naddr} =~ /$re->{net2b}/ || $arg->{naddr} =~ /$re->{net3b}/ ) {
     $f = sprintf('(|(umiOvpnCfgIfconfigPush=*%s.*)(umiOvpnCfgIroute=%s.*)(dhcpStatements=fixed-address %s.*)(ipHostNumber=%s.*))',

@@ -149,6 +149,23 @@ attrs: %s\n",
 				);
 		});
 
+=head2 h_render_err
+
+  return $c->h_render_err(@$err) if defined $err;
+
+Render the home page with the error texts I<@err> instead of the page
+asked for. For a form whose users, groups or hosts list could not be
+loaded (L<Umi::Ldap/all_users>, C<all_groups>, C<all_hosts>): the edit
+forms build their member lists from it, so saving a form with an empty
+list would remove the members.
+
+=cut
+
+  $app->helper( h_render_err => sub {
+		  my ($self, @err) = @_;
+		  return $self->render( template => 'protected/home', debug => { error => [ @err ] } );
+		});
+
 =head2 h_pad_base64
 
   my $padded = $c->h_pad_base64($str);
@@ -3138,16 +3155,16 @@ as for an existing entry.
 			    if ( $mesg->{status} eq 'error' ) {
 			      push @{$debug->{error}},
 				Umi::Html->fmt('Error during <mark>%s</mark> group modification:</br>%s',
-					$svc_attrs->{radiusGroupName},$mesg->{message}->{html});
+					$svc_attrs->{radiusGroupName},$mesg->{message});
 			    } else {
 			      push @{$debug->{ok}},
 				Umi::Html->fmt('Group <mark>%s</mark> successfully modified with %s',
-					$svc_attrs->{radiusGroupName},$mesg->{message}->{html});
+					$svc_attrs->{radiusGroupName},$mesg->{message});
 			    }
 			  } else {
 			    push @{$debug->{ok}},
 			      Umi::Html->fmt('DRYRUN: RADIUS group <mark>%s</mark> modify:<br> [ add => [ member => <mark>%s</mark>, ], ]',
-				      $svc_attrs->{radiusGroupName},$mesg->{message}->{html});
+				      $svc_attrs->{radiusGroupName},$mesg->{message});
 			  }
 
 			} else {

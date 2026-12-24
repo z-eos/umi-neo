@@ -16,6 +16,7 @@ use Net::LDAP::Constant qw(
 			    LDAP_SIZELIMIT_EXCEEDED
 			    LDAP_INVALID_DN_SYNTAX
 			    LDAP_INSUFFICIENT_ACCESS
+			    LDAP_UNWILLING_TO_PERFORM
 			    LDAP_CONTROL_SORTRESULT
 			 );
 use Net::LDAP::Util qw(
@@ -267,98 +268,168 @@ sub refused {
 			$op, $dn // '');
 }
 
+=head2 add, modify, delete, moddn
+
+  $msg = $ldap->add($dn, \%attrs);
+  $msg = $ldap->modify($dn, [ add => [ memberUid => $uid ] ]);
+  $msg = $ldap->delete($dn [, $recursively [, $scope]]);
+  $msg = $ldap->moddn({ src_dn => $dn, newrdn => $rdn
+                        [, deleteoldrdn => 1, newsuperior => $dn] });
+
+Change the directory. All four return the same hash:
+
+  status    ok, warn (delete: no such entry) or error
+  code      LDAP result code, 0 on success; 53, unwillingToPerform,
+            for a write refused by Umi itself, see L</refused>
+  message   the text to show, markup (L<Umi::Html>) or plain
+
+A recursive C<delete> removes the entries found in I<$scope>, default
+C<sub>, deepest first. It goes on when an entry can not be deleted, but
+does not try the entries above that one. I<status> is error if any
+entry failed, I<code> is that of the first failure, and I<message>
+lists the entries not deleted, each with the reason and the LDAP error,
+and those deleted. When the search for the entries
+fails or is cut by a size limit, nothing is deleted.
+
+=cut
+
+# what add, modify, delete and moddn return
+sub _result ($status, $code, $message) {
+  return { status => $status, code => $code, message => $message };
+}
+
 sub add {
   my ($self, $dn, $attrs) = @_;
-  return { status => 'error', message => $self->refused(add => $dn) } if $READ_ONLY;
-  my ($status, $message);
+  return _result( error => LDAP_UNWILLING_TO_PERFORM, $self->refused(add => $dn) ) if $READ_ONLY;
   my $msg = $self->ldap->add ( $dn, attrs => [%{$attrs}], );
-  if ($msg->is_error()) {
-    $message = $self->err( $msg, 0, $dn );
-    $message->{caller} = 'call to Umi::Ldap::add from ' . (caller(1))[3] . ': ';
-    $status = 'error';
-  } else {
-    $message->{html} = Umi::Html->fmt('DN: %s has been successfully added.', $dn);
-    $status = 'ok';
-  }
-  return {status => $status, message => $message->{html}};
+  return _result( error => $msg->code, $self->err( $msg, 0, $dn )->{html} ) if $msg->is_error;
+  return _result( ok => $msg->code, Umi::Html->fmt('DN: %s has been successfully added.', $dn) );
 }
 
 sub delete {
   my ($self, $dn, $recursively, $scope) = @_;
-  return { status => 'error', message => $self->refused(delete => $dn) } if $READ_ONLY;
-  $recursively = 0 if ! defined $recursively;
-  $scope = 'sub' if ! defined $scope;
-  my ($entries, $msg, $return, $search);
+  return _result( error => LDAP_UNWILLING_TO_PERFORM, $self->refused(delete => $dn) ) if $READ_ONLY;
 
   # !! to add it latter # my $g_mod = $self->del_from_groups($dn);
   # !! to add it latter # push @{$return->{error}}, $g_mod->{error} if defined $g_mod->{error};
 
-  if ($recursively) {
-    $search = $self->search({ base => $dn, filter => '(objectclass=*)', scope => $scope });
-    ## taken from perl-ldap/contrib/recursive-ldap-delete.pl
-    # delete the entries found in a sorted way:
-    # those with more "," (= more elements) in their DN, which are deeper in the DIT, first
-    # trick for the sorting: tr/,// returns number of , (see perlfaq4 for details)
-    @$entries = sort { $b->dn =~ tr/,// <=> $a->dn =~ tr/,// } $search->entries()
-  } else {
-    $entries = [ $dn ];
+  my $msg;
+  if ( ! $recursively ) {
+    $msg = $self->ldap->delete($dn);
+    return _result( ok => $msg->code, 'DN: ' . $dn . ' has been successfully deleted' )
+      if $msg->code == LDAP_SUCCESS;
+    return _result( $msg->code == LDAP_NO_SUCH_OBJECT ? 'warn' : 'error',
+		    $msg->code, $self->err( $msg, 0, $dn )->{html} );
   }
 
-  foreach my $e (@$entries) {
+  $scope //= 'sub';
+  my $search = $self->search({ base => $dn, filter => '(objectclass=*)', scope => $scope, attrs => [ '1.1' ] });
+  # an incomplete answer (size limit) is an error too: delete nothing
+  return _result( $search->code == LDAP_NO_SUCH_OBJECT ? 'warn' : 'error',
+		  $search->code, $self->err( $search, 0, $dn )->{html} ) if $search->code;
+
+  ## taken from perl-ldap/contrib/recursive-ldap-delete.pl
+  # delete the entries found in a sorted way:
+  # those with more "," (= more elements) in their DN, which are deeper in the DIT, first
+  # trick for the sorting: tr/,// returns number of , (see perlfaq4 for details)
+  my @dns = sort { $b =~ tr/,// <=> $a =~ tr/,// } map { $_->dn } $search->entries;
+  return _result( ok => LDAP_SUCCESS, 'DN: ' . $dn . ' has nothing to delete' ) if ! @dns;
+
+  my ($code, @deleted, @failed, @gone, @not_deleted);
+  foreach my $e (@dns) {
+    # not a leaf as long as an entry below it is there
+    if ( grep { /,\Q$e\E\z/i } @failed ) {
+      push @not_deleted, { dn => $e };
+      next;
+    }
     $msg = $self->ldap->delete($e);
-    # $self->{app}->h_log($self->err($msg));
     if ( $msg->code == LDAP_SUCCESS ) {
-      $return = { status => 'ok', message => 'DN: ' . $dn . ' has been successfully deleted' };
+      push @deleted, { dn => $e };
     } elsif ( $msg->code == LDAP_NO_SUCH_OBJECT ) {
-      $return = { status => 'warn', message => $self->err( $msg, 0, $dn )->{html} };
+      push @gone, { dn => $e };
     } else {
-      $return = { status => 'error', message => $self->err( $msg, 0, $dn )->{html} };
+      push @failed, $e;
+      push @not_deleted, { dn => $e, err => $self->err( $msg, 0, $e ) };
+      $code //= $msg->code;
     }
   }
 
-  return $return;
+  return _result( @failed ? 'error' : @gone ? 'warn' : 'ok',
+		  $code // ( @gone ? LDAP_NO_SUCH_OBJECT : LDAP_SUCCESS ),
+		  $self->_delete_report($dn, $scope, \@deleted, \@not_deleted, \@gone) );
 }
 
-=head2 modify
+# the message of a recursive delete: a foldable card per list, a row per
+# entry { dn => DN [, err => what err() returns] }, the part of the DN
+# common to all of them dimmed. DELETED is folded when something failed.
+sub _delete_report {
+  my ($self, $dn, $scope, $deleted, $not_deleted, $gone) = @_;
+  state $n = 0;
+  my $id = sprintf('umi-delete-%d-%d', $$, ++$n);	# collapse targets, unique on the page
 
-EXAMPLE:
+  my $fold = sub ($target, $open, $class, $label) {
+    return Umi::Html->fmt( '<button type="button" class="%s umi-fold" data-bs-toggle="collapse" data-bs-target="#%s" aria-expanded="%s" aria-controls="%s">%s<i class="fa-solid fa-chevron-up ms-2 small"></i></button>',
+			   $class, $target, $open ? 'true' : 'false', $target, $label );
+  };
 
-      $msg = $ldap->modify( $dn, [ add => [ memberUid => $uid ] ] );
+  my $i = 0;
+  my $row = sub ($e, $kept) {
+    my ($rel) = $e->{dn} =~ /^(.+),\Q$dn\E\z/i;
+    my $name = defined $rel
+      ? Umi::Html->fmt('<b>%s</b><span class="opacity-50">,%s</span>', $rel, $dn)
+      : Umi::Html->fmt('<b>%s</b>', $e->{dn});
+    my ($why, $details) = ('', '');
+    if ( my $err = $e->{err} ) {
+      my $target = "$id-err-" . ++$i;
+      $why = Umi::Html->fmt( '<span class="ms-auto ps-2 text-nowrap"><span class="badge text-bg-danger">%s</span>%s</span>', $err->{desc},
+			     $fold->($target, 1, 'btn btn-link btn-sm p-0 ms-2 text-nowrap', 'details') );
+      my $note = $self->{app}->{cfg}->{ldap}->{err}->{ $err->{code} };
+      my @dl = ( [ 'code',         "$err->{code}, $err->{name}" ],
+		 [ 'error text',   $err->{text} ],
+		 [ 'server error', $err->{srv} ],
+		 [ 'matched DN',   $err->{matchedDN} ],
+		 [ 'admin note',   length($note // '') ? Umi::Html->new($note) : '' ] );	# config: trusted markup
+      $details = Umi::Html->fmt( '<div id="%s" class="collapse show"><dl class="row g-0 small mt-2 mb-0 ps-3 border-start border-danger border-3">%s</dl></div>',
+				 $target,
+				 Umi::Html->new( join '', map {
+				   Umi::Html->fmt('<dt class="col-3 fw-normal text-body-secondary">%s</dt><dd class="col-9 mb-0">%s</dd>', @$_)
+				 } grep { length($_->[1] // '') } @dl ) );
+    } elsif ( $kept ) {
+      $why = Umi::Html->new('<span class="badge text-bg-secondary ms-auto" title="an entry below it could not be deleted">kept: entry below it</span>');
+    }
+    return Umi::Html->fmt( '<li class="list-group-item"><div class="d-flex flex-wrap align-items-center"><span class="font-monospace small text-break">%s</span>%s</div>%s</li>',
+			   $name, $why, $details );
+  };
 
-=cut
+  my $card = sub ($color, $icon, $header, $list, $open) {
+    my $target = $id . '-' . lc($header) =~ s/ /-/gr;
+    my $label  = Umi::Html->fmt( '<span class="me-auto"><i class="fa-solid %s me-2"></i><b>%s</b> <span class="badge rounded-pill text-bg-%s ms-1">%s</span></span>',
+				 $icon, $header, $color, scalar @$list );
+    return Umi::Html->fmt( '<div class="card border-%s-subtle mb-2">%s<div id="%s" class="collapse%s"><ul class="list-group list-group-flush">%s</ul></div></div>',
+			   $color,
+			   $fold->($target, $open, "card-header btn d-flex align-items-center text-start rounded-0 bg-$color-subtle text-$color-emphasis", $label),
+			   $target, $open ? ' show' : '',
+			   Umi::Html->new( join '', map { $row->($_, $header eq 'NOT DELETED') } @$list ) );
+  };
+
+  return Umi::Html->fmt( '<div class="fs-6 umi-delete-report"><p class="mb-2">%s <b class="font-monospace">%s</b></p>%s%s%s</div>',
+			 $scope eq 'sub' ? 'Recursive delete of' : 'Delete of all entries below', $dn,
+			 @$not_deleted ? $card->('danger', 'fa-circle-xmark', 'NOT DELETED', $not_deleted, 1) : '',
+			 $card->('success', 'fa-circle-check', 'DELETED', $deleted, ! @$not_deleted),
+			 @$gone ? $card->('warning', 'fa-circle-question', 'ALREADY GONE', $gone, 1) : '' );
+}
 
 sub modify {
   my ($self, $dn, $changes ) = @_;
-  return { status => 'error', message => { html => $self->refused(modify => $dn) } } if $READ_ONLY;
-  my ($status, $message);
+  return _result( error => LDAP_UNWILLING_TO_PERFORM, $self->refused(modify => $dn) ) if $READ_ONLY;
   my $msg = $self->ldap->modify ( $dn, changes => $changes, );
-  if ($msg->is_error()) {
-    $message = $self->err( $msg, 0, $dn );
-    $message->{caller} = 'call to Umi::Ldap::modify from ' . (caller(1))[3] . ': ';
-    $status = 'error';
-  } else {
-    $message->{html} = Umi::Html->fmt('DN: %s has been successfully modified.', $dn);
-    $status = 'ok';
-  }
-  return {status => $status, message => $message};
+  return _result( error => $msg->code, $self->err( $msg, 0, $dn )->{html} ) if $msg->is_error;
+  return _result( ok => $msg->code, Umi::Html->fmt('DN: %s has been successfully modified.', $dn) );
 }
-
-=head2 moddn
-
-Net::LDAP->moddn wrapper
-
-expected input:
-
-    src_dn
-    newrdn
-    deleteoldrdn
-    newsuperior
-
-=cut
 
 sub moddn {
   my ($self, $args) = @_;
-  return { status => 'error', message => $self->refused(rename => $args->{src_dn}) } if $READ_ONLY;
+  return _result( error => LDAP_UNWILLING_TO_PERFORM, $self->refused(rename => $args->{src_dn}) ) if $READ_ONLY;
   # $self->{app}->h_log($args);
 
   my $msg;
@@ -375,10 +446,11 @@ sub moddn {
   # $self->{app}->h_log($msg);
   my $return;
   if ($msg->is_error()) {
-    $return = { status => 'error', message => $self->err( $msg, 0, $args->{src_dn} )->{html} };
+    $return = _result( error => $msg->code, $self->err( $msg, 0, $args->{src_dn} )->{html} );
   } else {
-    $return = { status => 'ok', message => Umi::Html->fmt('Entry with DN: <mark>%s</mark> successfully renamed, new RDN: <mark class="bg-success">%s</mark>',
-						   $args->{src_dn}, $args->{newrdn}) };
+    $return = _result( ok => $msg->code,
+		       Umi::Html->fmt('Entry with DN: <mark>%s</mark> successfully renamed, new RDN: <mark class="bg-success">%s</mark>',
+				      $args->{src_dn}, $args->{newrdn}) );
   }
   # $self->{app}->h_log($return);
   return $return;
@@ -704,7 +776,7 @@ sub get_cert {
     # $self->{app}->h_log( $search_arg );
     if ( $msg->code && $msg->code != LDAP_NO_SUCH_OBJECT ) {
       $self->{app}->h_log( $self->{app}->h_ldap_err($msg, $search_arg) );
-      $err = $self->{app}->h_ldap_err($msg, $search_arg)->{html};
+      $err = $self->{app}->h_ldap_err($msg, $search_arg);
     } elsif ( $msg->count && $msg->count > 0 && ! $msg->entry->exists($attr) ) {
       $err = 'attribute ' . $attr . ' does not exist';
       $self->{app}->h_log( $err );
@@ -860,9 +932,10 @@ sub all_hosts {
 
 =head2 all_groups
 
-get all hosts used in ou=machines and ou=Netgroups
+  ($groups, $err) = $ldap->all_groups;
 
-return array/ref of group names arrayref and error (if any)
+The names of all groups under ldap.base.group. I<$err> as for
+L</all_hosts>.
 
 =cut
 
@@ -872,7 +945,7 @@ sub all_groups ($self) {
   $mesg = $self->search( $search_arg );
   if ( $mesg->code && $mesg->code != 32 ) {
     $self->{app}->h_log( $self->{app}->h_ldap_err($mesg, $search_arg) );
-    $err = $self->{app}->h_ldap_err($mesg, $search_arg);
+    $err = [ $self->{app}->h_ldap_err($mesg, $search_arg) ];
   } else {
     @$res = map { $_->get_value('cn') } $mesg->sorted('cn');
   }
@@ -888,7 +961,7 @@ get all active (not disabled) users list of categories
     ssh            ssh service accounts only
     web            web service accounts only
 
-return all, unique users arrayref and error (if any)
+return all, unique users arrayref and I<$err> as for L</all_hosts>
 
 =cut
 
@@ -941,7 +1014,7 @@ sub all_users {
   $mesg = $self->search( $o->{$arg->{with}} );
   if ( $mesg->code && $mesg->code != 32 ) {
     $self->{app}->h_log( $self->{app}->h_ldap_err($mesg, $o->{$arg->{with}}) );
-    $err = $self->{app}->h_ldap_err($mesg, $o->{$arg->{with}});
+    $err = [ $self->{app}->h_ldap_err($mesg, $o->{$arg->{with}}) ];
   } else {
     # $self->{app}->h_log( $mesg->as_struct );
     my ($i, %seen, $res);
