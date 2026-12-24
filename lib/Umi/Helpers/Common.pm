@@ -1981,6 +1981,24 @@ or, if no password could be generated, only C<{ error =E<gt> $err }>. Check C<er
 		  return $p->{return};
 		});
 
+=head2 h_pwd_block
+
+  my $userPassword = $c->h_pwd_block($userPassword);
+
+The value of a blocked userPassword: C<{!}> before the stored value. No
+password matches it, slapd(8) refuses a scheme it does not know. A bare
+C<!>, put there before 0.16.11, is replaced: slapd takes a value without
+a scheme for clear text, so the value itself was the password. A value
+already blocked is returned as it is.
+
+=cut
+
+  $app->helper( h_pwd_block => sub {
+		  my ($self, $value) = @_;
+		  return $value if $value =~ /^\{!\}/;
+		  return '{!}' . $value =~ s/^!+//r;
+		});
+
 =head2 h_hash_diff
 
   my $diff = $c->h_hash_diff($orig_hashref, $mod_hashref);

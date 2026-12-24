@@ -142,7 +142,7 @@
 	  %= hidden_field 'ldap_subtree' => $e->dn
 	    <button type="submit" class="btn px-0 fw-bold border-0" title="Click to get branch object subtree">
 	      % if ( scalar @dn_ico ) {
-		% if ( ($e->exists('userPassword') && $e->get_value('userPassword') =~ /^\!.*/) ||
+		% if ( ($e->exists('userPassword') && $e->get_value('userPassword') =~ /^(?:!|\{!\})/) ||
 		% ($e->exists('umiOvpnAddStatus') &&
 		%  ($e->get_value('umiOvpnAddStatus') eq 'disabled' ||
 		%   $e->get_value('umiOvpnAddStatus') eq '0' ) )
@@ -247,9 +247,9 @@
 
 		  % } elsif ( $attr eq 'userPassword' )
 		  % {
-		    % if ( $attr_val =~ /^\!.*/) {
+		    % if ( $attr_val =~ /^(?:!|\{!\})/) {
 		      <i class="fa-solid fa-triangle-exclamation text-danger me-2"
-			 title="password 1-st character is an exclamation mark"></i>
+			 title="password is blocked"></i>
 		      <%== '<i class="fa-solid fa-asterisk text-danger"></i>' x 6 %>
 		    % } else {
 		      <%== '<i class="fa-solid fa-asterisk text-muted"></i>' x 6 %>

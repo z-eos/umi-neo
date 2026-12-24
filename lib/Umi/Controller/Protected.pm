@@ -272,7 +272,7 @@ sub fire ($self) {
   }
 
   push @$replace, gidNumber => $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
-  push @$replace, userPassword => '!' . $root_e->get_value('userPassword') if $root_e->exists('userPassword');
+  push @$replace, userPassword => $self->h_pwd_block( $root_e->get_value('userPassword') ) if $root_e->exists('userPassword');
 
   push @$changes, replace => $replace;
 
@@ -290,6 +290,10 @@ sub fire ($self) {
 
 block all user accounts (via password change and ssh-key modification)
 to make it impossible to use any of them
+
+The password is blocked by L<Umi::Helpers::Common/h_pwd_block>. An
+account without a password is left without one. Blocking an account once
+more corrects a password blocked with a leading C<!>, as Umi did before.
 
 unblock is possible only via password change, ssh-key modification and
 removal from the special group for blocked users
@@ -326,14 +330,15 @@ sub block ($self) {
       $msg = $ldap->modify( $e->dn,
 			    [
 			     replace => [ gidNumber => $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber},
-					  userPassword => '!' . $e->get_value('userPassword') ]
+					  ( $e->exists('userPassword')
+					    ? ( userPassword => $self->h_pwd_block( $e->get_value('userPassword') ) ) : () ) ]
 			    ] );
       push @{$debug{$msg->{status}}}, $msg->{message};
     } else {
 
-      if ( $e->exists('userPassword') && substr($e->get_value('userPassword'), 0, 1) ne '!') {
+      if ( $e->exists('userPassword') && $e->get_value('userPassword') !~ /^\{!\}/ ) {
 	$msg = $ldap->modify( $e->dn, [ replace =>
-					[ userPassword =>	sprintf("!%s", $e->get_value('userPassword')), ],
+					[ userPassword => $self->h_pwd_block( $e->get_value('userPassword') ), ],
 				      ], );
 
 	push @{$debug{$msg->{status}}}, $msg->{message};
