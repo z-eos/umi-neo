@@ -37,6 +37,7 @@ my @forms = (
   [ '/netgroup/new',    dn_to_modify_netgr => "cn=gone,ou=access,ou=Netgroups,dc=example,dc=org" ],
   [ '/docker/registry/namespace/new', dn_to_modify_docker_registry_namespace => $N ],
   [ '/tool/pwdgen',     pwd_vrf => 'x', pwd_chg_dn => $N ],
+  [ '/block',           block_dn => $N ],
   [ '/delete',          delete_dn => "uid=x,authorizedService=dot1x-eap-tls\@example.org,$N" ],
 );
 
@@ -63,6 +64,22 @@ subtest 'the entry can not be read: LDAP error' => sub {
   submit('/profile/newsvc', dn_to_new_svc => $N, authorizedService => 'mail', associatedDomain => 'example.org')
     ->status_is(200)->content_like(qr/error name/, "the LDAP error is shown")->content_unlike(qr/No entry/);
   is_deeply writes(), [], '... nothing written';
+};
+
+subtest 'block' => sub {
+  submit('/block', block_dn => "uid=boss,$P")->status_is(302);
+  is_deeply [ map { $_->[1] } @{ writes() } ], [ "uid=boss,$P", "uid=boss\@example.org,authorizedService=mail\@example.org,uid=boss,$P" ],
+    'root account and service account blocked';
+  $t->get_ok($t->tx->res->headers->location)->status_is(200)->content_unlike(qr/Not all accounts/);
+
+  # the search was cut: entries and an error
+  no warnings 'redefine';
+  local *Test::Umi::FakeLDAP::Search::code = sub { 4 };
+  submit('/block', block_dn => "uid=boss,$P")->status_is(302);
+  is scalar @{ writes() }, 2, 'search cut: what was found is blocked';
+  my $next = $t->tx->res->headers->location;
+  local *Test::Umi::FakeLDAP::Search::code = sub { 0 };
+  $t->get_ok($next)->content_like(qr/Not all accounts of .* are blocked/, '... and the page says so');
 };
 
 subtest 'no photo field in the request' => sub {

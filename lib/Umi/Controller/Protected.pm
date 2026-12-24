@@ -294,6 +294,9 @@ to make it impossible to use any of them
 unblock is possible only via password change, ssh-key modification and
 removal from the special group for blocked users
 
+An account that is missing or can not be read is reported, and nothing
+is changed.
+
 =cut
 
 
@@ -309,8 +312,13 @@ sub block ($self) {
   # $self->h_log($search_arg);
   my $search = $ldap->search( $search_arg );
   $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+  return $self->h_render_no_entry($search, $p->{block_dn}) unless $search->count;
 
   my (%debug, $msg);
+  # not all entries were read: those found are blocked, the rest is not
+  push @{$debug{error}}, Umi::Html->fmt('Not all accounts of <mark>%s</mark> are blocked: %s',
+					$p->{block_dn}, $ldap->err($search, 0, $p->{block_dn})->{html})
+    if $search->code;
   foreach my $e ( $search->entries ) {
     next if $e->dn =~ /^authorizedService=/;
 
@@ -360,10 +368,7 @@ sub block ($self) {
     }
   }
 
-  ### alas, this redirect by nature performs a GET request and the only way
-  ### to pass debug is chi (not stash, not flash)
-  #$self->chi('fs')->set( debug => \%debug );
-  $self->flash( debug => \%debug );
+  $self->h_flash_debug(\%debug);	# for the page after the redirect
   return $self
     ->redirect_to($self->url_for('search_common')
 		  ->query( search_base_case => $p->{search_base_case},
