@@ -1,7 +1,8 @@
 # -*- mode: cperl; eval: (follow-mode 1); -*-
 #
 # password generator: a failure is tried again; if it lasts, a message
-# and nothing written (B55)
+# and nothing written (B55); the settings of the form are used, within
+# limits, and kept (B56, B57); presets (B58, B29); several passwords
 
 use Mojo::Base -strict, -signatures;
 
@@ -58,6 +59,75 @@ subtest 'it fails every time' => sub {
   submit('/profile/newsvc', dn_to_new_svc => "uid=plain,$P", authorizedService => 'web', associatedDomain => 'example.org')
     ->content_like(qr/is not created: Password generation failure/);
   is scalar( grep { $_->[1] =~ /^uid=/ } @{ writes() } ), 0, 'new service: no account';
+};
+
+# --- settings of the form
+
+$fails = 0;
+sub gen (%f) { my $r = $t->app->h_pwdgen({ pwd_alg => 'alg-xkcd', %f }); $r->{error} // $r->{clear} }
+
+subtest 'settings are used' => sub {
+  my %none = ( xk_separator_character => 'sep-none' );
+  my %plus = ( xk_separator_character => 'sep-char', xk_separator_character_char => '+' );
+  like gen(),                                       qr/^[A-Za-z]{4,8}(?:-[A-Za-z]{4,8}){4}$/, 'preset only';
+  like gen(xk_num_words => 2, %plus),               qr/^[A-Za-z]+\+[A-Za-z]+$/,   'number of words, separator';
+  like gen(xk_num_words => 2, %none, xk_case_transform => 'UPPER'), qr/^[A-Z]{8,16}$/, 'no separator, case';
+  like gen(xk_word_length_min => 5, xk_word_length_max => 5), qr/^\pL{5}(?:-\pL{5}){4}$/, 'word length';
+  like gen(%plus, xk_num_words => 2, xk_padding_digits_before => 1, xk_padding_digits_after => 3), qr/^\d\+\pL+\+\pL+\+\d{3}$/, 'digits';
+  like gen(xk_separator_character => 'sep-random', xk_separator_alphabet => '= ~', xk_num_words => 2), qr/^\pL+[=~]\pL+$/, 'alphabet, spaces dropped';
+  my %fixed = ( xk_padding_type => 'pad-fixed', xk_padding_characters_before => 2, xk_padding_characters_after => 0 );
+  like gen(%fixed, xk_padding_character => 'pch-character', xk_padding_character_char => '!'), qr/^!!\pL.*\pL$/, 'fixed padding';
+  like gen(%fixed, xk_padding_character => 'pch-separator'), qr/^--\pL.*\pL$/, '... with the separator';
+  is length gen(xk_padding_type => 'pad-adaptive', xk_pad_to_length => 50, xk_padding_character => 'pch-random', xk_padding_alphabet => '!?'), 50, 'padding to a length';
+  like gen(pwd_alg => 'alg-wifi', xk_padding_type => 'pad-none', xk_padding_digits_after => 0), qr/\pL$/, 'padding of the preset turned off';
+  my %f = ( pwd_alg => 'alg-xkcd', %none );
+  my %was = %f;
+  $t->app->h_pwdgen(\%f);
+  is_deeply \%f, \%was, 'parameters are not changed';
+};
+
+subtest 'presets' => sub {
+  my $presets = $t->app->h_pwdgen_presets;
+  foreach ( sort keys %$presets ) {
+    my $c = $presets->{$_}->{config};
+    my $r = $t->app->h_pwdgen({ pwd_alg => 'alg-' . lc });
+    ok length( $r->{clear} // '' ), "$_: $r->{clear}";
+    ok @{ $c->{separator_alphabet} // [] } > 1, '... has a separator alphabet' if $c->{separator_character} eq 'RANDOM';
+  }
+  is length gen(pwd_alg => 'alg-web16'), 16, 'WEB16: 16 characters';
+  is gen(pwd_alg => 'alg-foo'), 'Unknown preset: FOO', 'unknown preset';
+  is gen(pwd_alg => 'alg-userdefined'), 'The password is empty.', 'USERDEFINED without a password';
+};
+
+subtest 'limits' => sub {
+  like gen(@$_), qr/^\Q$_->[0]\E|expected|greater|refused|letters long/, "@$_" foreach
+    [ xk_num_words => 1 ], [ xk_num_words => 1000 ], [ xk_num_words => 'x' ], [ xk_padding_digits_after => 50000 ],
+    [ xk_padding_type => 'pad-adaptive', xk_pad_to_length => 5, xk_padding_character => 'pch-separator' ], [ pwd_num => 11 ], [ pwd_num => 0 ],
+    [ xk_word_length_min => 8, xk_word_length_max => 4 ], [ xk_word_length_min => 12, xk_word_length_max => 13 ],
+    [ xk_separator_character => 'sep-char', xk_separator_character_char => 'a' ];
+  is gen(xk_separator_character => 'sep-char', xk_separator_character_char => 'a'),
+    "The generator refused these settings.\nValue 'a' is not a valid value for the config key 'separator_character' - must be a single Symbol or one of the special values: 'NONE' or 'RANDOM'",
+    'the reason is told';
+};
+
+subtest 'the form' => sub {
+  my %f = ( pwd_alg => 'alg-web32', pwd_num => 3, xk_num_words => 7, xk_case_transform => 'UPPER',
+	    xk_separator_character => 'sep-char', xk_separator_character_char => '+', xk_padding_type => 'pad-none',
+	    xk_padding_digits_before => 0, xk_padding_digits_after => 0 );
+  submit('/tool/pwdgen', %f)->element_count_is('.umi-pwd', 3)->element_count_is('.umi-pwd > .user-select-all', 3)
+    ->element_count_is('.umi-pwd img', 3)
+    ->text_like('.umi-pwd > .user-select-all', qr/^[A-Z]+(?:\+[A-Z]+){6}$/)
+    ->element_exists('#pwd_alg option[value="alg-web32"][selected]')->element_exists('#xk_num_words option[value="7"][selected]')
+    ->element_exists('#pwd_num option[value="3"][selected]')
+    ->element_exists('#xk_separator_character_char[value="+"]')->content_like(qr/var submitted = true/, 'the script keeps them');
+  submit('/tool/pwdgen', %f, pwd_num => 1)->element_exists_not('.umi-pwd')->element_exists('#pwd-qr', 'one: as before');
+  submit('/tool/pwdgen', %f, pwd_alg => 'alg-foo')->content_like(qr/Unknown preset/);
+  $t->get_ok('/tool/pwdgen')->content_like(qr/var submitted = false/);
+
+  $S->{calls} = [];
+  submit('/tool/pwdgen', %f, pwd_chg_dn => "uid=boss,$P")->element_exists_not('#pwd_num', 'password of an account: one')
+    ->element_exists_not('.umi-pwd');
+  is scalar @{ writes() }, 1, '... changed once';
 };
 
 subtest 'onboarding' => sub {

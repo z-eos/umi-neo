@@ -702,6 +702,7 @@ sub pwdgen ($self) {
   if ( ! $v->has_error ) {
 
     # $self->h_log($par);
+    delete $par->{pwd_num} if exists $par->{pwd_chg_dn};	# an account has one password
     $pwdgen = $self->h_pwdgen($par);
     # $self->h_log($pwdgen);
     if ( exists $pwdgen->{error} ) {
@@ -737,10 +738,16 @@ sub pwdgen ($self) {
 			}});
 	}
       } else {
+	my $badge = '<span class="badge text-bg-secondary user-select-all">%s</span>';
+	# several: each one on its own line, selected by a click on its
+	# own, with a QR code to open
 	$self->stash({debug =>
-		      { ok  => [ Umi::Html->fmt('<span class="badge text-bg-secondary user-select-all">%s</span>',
-					 $pwdgen->{clear}),
-				 $qr->{html} ]
+		      { ok  => @{$pwdgen->{all}} == 1
+			? [ Umi::Html->fmt($badge, $pwdgen->{clear}), $qr->{html} ]
+			: [ map { Umi::Html->fmt('<div class="umi-pwd mb-2">' . $badge
+						 . '<details class="d-inline-block ms-3 align-top"><summary class="umi-text-tiny">QR</summary>%s</details></div>',
+						 $_, $self->h_qrcode({toqr => $_, mod => 3, html => 1})->{html}) }
+			    @{$pwdgen->{all}} ]
 		      }});
       }
     }

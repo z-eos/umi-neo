@@ -1720,239 +1720,203 @@ END_INPUT
 # noAI #		  return $res;
 # noAI #		});
 
+=head2 h_pwdgen_presets
+
+  my $presets = $c->h_pwdgen_presets;
+
+The presets of L<Crypt::HSXKPasswd>, name =E<gt> { config, description },
+for the generator and its form. Every RANDOM separator or padding has its
+alphabet. WEB16 ends with one digit, as on xkpasswd.net: with two it is
+17 characters long.
+
+=cut
+
+  $app->helper( h_pwdgen_presets => sub {
+		  my $self = shift;
+		  my %presets;
+		  my $default = Crypt::HSXKPasswd->preset_config('DEFAULT')->{symbol_alphabet};
+		  foreach my $name ( Crypt::HSXKPasswd->defined_presets ) {
+		    my $c = Crypt::HSXKPasswd->preset_config($name);
+		    foreach ( qw( separator padding ) ) {
+		      $c->{$_ . '_alphabet'} //= [ @{ $c->{symbol_alphabet} // $default } ]
+			if ( $c->{$_ . '_character'} // '' ) eq 'RANDOM';
+		    }
+		    $c->{padding_digits_after} = 1 if $name eq 'WEB16';
+		    $presets{$name} = { config => $c, description => Crypt::HSXKPasswd->preset_description($name) };
+		  }
+		  return \%presets;
+		});
+
+=head2 h_pwdgen_config
+
+  my ($config, $error) = $c->h_pwdgen_config(\%params);
+
+Configuration for L<Crypt::HSXKPasswd>: the preset, with the xk_*
+fields of the form over it. A field that is absent or empty leaves the
+value of the preset. I<$error> is text; I<$config> is undef then.
+
+Limits: num_words, word_length_min and word_length_max as in
+tool.pwdgen.xk of the config, padding digits and characters 0 to 5
+(d_padd.max, s_padd.max), pad_to_length 12 to 256.
+
+=cut
+
+  $app->helper( h_pwdgen_config => sub {
+		  my ( $self, $par ) = @_;
+		  my $cf = $app->{cfg}->{tool}->{pwdgen}->{xk};
+		  # the form sends a preset as the class name from templates/protected/tool/pwdgen-create.html.ep
+		  my $name = defined $par->{pwd_alg} ? uc( $par->{pwd_alg} =~ s/^alg-//ir ) : $cf->{preset_default};
+		  my $preset = $self->h_pwdgen_presets->{$name}
+		    or return ( undef, "Unknown preset: $name" );
+		  my $c = $preset->{config};
+
+		  # sep-*, pad-*, pch-* are the options of the form; characters
+		  # in an alphabet may be separated by spaces
+		  my %f = map { ( substr($_, 3) => $par->{$_} ) } grep { /^xk_/ && length( $par->{$_} // '' ) } keys %$par;
+		  my $set = sub { my $key = shift; $c->{$key} = $f{$key} if defined $f{$key} };
+		  my $abc = sub {
+		    my $key = shift;
+		    my %seen;
+		    my @s = grep { ! /\s/ && ! $seen{$_}++ } split //, $f{$key} // '';
+		    $c->{$key} = \@s if @s;
+		  };
+
+		  $set->($_) foreach qw( num_words word_length_min word_length_max case_transform
+					 padding_digits_before padding_digits_after );
+
+		  my $sep = $f{separator_character} // '';
+		  if ( $sep eq 'sep-none' ) {
+		    $c->{separator_character} = 'NONE';
+		  } elsif ( $sep eq 'sep-char' ) {
+		    $c->{separator_character} = $f{separator_character_char} // '';
+		  } elsif ( $sep eq 'sep-random' ) {
+		    $c->{separator_character} = 'RANDOM';
+		    $abc->('separator_alphabet');
+		  }
+
+		  my $pad = $f{padding_type} // '';
+		  $c->{padding_type} = uc $1 if $pad =~ /^pad-(none|fixed|adaptive)$/;
+		  if ( $c->{padding_type} eq 'FIXED' ) {
+		    $set->($_) foreach qw( padding_characters_before padding_characters_after );
+		    $c->{$_} //= 0 foreach qw( padding_characters_before padding_characters_after );
+		  } elsif ( $c->{padding_type} eq 'ADAPTIVE' ) {
+		    $set->('pad_to_length');
+		  }
+		  if ( $c->{padding_type} ne 'NONE' ) {
+		    my $pch = $f{padding_character} // '';
+		    if ( $pch eq 'pch-separator' ) {
+		      $c->{padding_character} = 'SEPARATOR';
+		    } elsif ( $pch eq 'pch-character' ) {
+		      $c->{padding_character} = $f{padding_character_char} // '';
+		    } elsif ( $pch eq 'pch-random' ) {
+		      $c->{padding_character} = 'RANDOM';
+		      $abc->('padding_alphabet');
+		    }
+		  }
+
+		  my $w = [ $cf->{word_length_min} // 4, $cf->{word_length_max} // 13 ];
+		  my %limit = ( num_words => [ $cf->{num_words}->{min} // 2, $cf->{num_words}->{max} // 15 ],
+				word_length_min => $w,
+				word_length_max => $w,
+				pad_to_length => [ 12, 256 ],
+				( map { ( "padding_digits_$_"     => [ 0, $cf->{d_padd}->{max} // 5 ],
+					  "padding_characters_$_" => [ 0, $cf->{s_padd}->{max} // 5 ] ) } qw( before after ) ) );
+		  foreach ( sort keys %limit ) {
+		    next unless defined $c->{$_};
+		    my ($min, $max) = @{$limit{$_}};
+		    return ( undef, "$_: a number from $min to $max is expected" )
+		      unless $c->{$_} =~ /^[0-9]{1,4}$/ && $c->{$_} >= $min && $c->{$_} <= $max;
+		    $c->{$_} += 0;
+		  }
+		  return ( undef, 'word_length_min is greater than word_length_max' )
+		    if $c->{word_length_min} > $c->{word_length_max};
+		  return $c;
+		});
+
 =head2 h_pwdgen
 
   my $pwd_res = $c->h_pwdgen(\%params);
 
-Generates or validates passwords using C<Crypt::HSXKPasswd> and produces C<{SSHA}> hashes for OpenLDAP C<userPassword> fields.
+Generate passwords with L<Crypt::HSXKPasswd>, or take the one given, and
+make the C<{SSHA}> hash for userPassword.
 
 =over 4
 
-=item B<Inputs>: C<$par> (HashRef)
+=item B<Inputs>: C<$par> (HashRef), is not changed
 
 =over 4
 
-=item * C<pwd_alg> (String, Optional) - Preset class name (e.g. C<alg-web32>).
+=item * C<pwd_alg> - preset as in the form (e.g. C<alg-web32>), or C<alg-userdefined>. Default: preset_default of the config, with its num_words.val.
 
-=item * C<pwd_num> (Integer, Optional) - Number of passwords.
+=item * C<pwd_num> - number of passwords, 1 to 10. Default 1.
 
-=item * C<pwd_vrf> / C<pwd_userdefined> (String, Optional) - Plaintext password for direct hashing instead of random generation.
+=item * C<pwd_vrf>, or C<pwd_userdefined> with C<alg-userdefined> - the password itself, nothing is generated.
 
-=item * C<xk_*> (Various, Optional) - C<Crypt::HSXKPasswd> overrides (e.g. C<xk_num_words>).
+=item * C<xk_*> - changes to the preset, see L</h_pwdgen_config>.
 
 =back
 
-=item B<Returns>: HashRef - C<{ clear =E<gt> $plain, ssha =E<gt> '{SSHA}...', stats =E<gt> \%stats, status =E<gt> $status }>,
-or, if no password could be generated, only C<{ error =E<gt> $err }>. Check C<error> before writing anything.
+=item B<Returns>: HashRef - C<{ clear =E<gt> $plain, all =E<gt> [ $plain, ... ], ssha =E<gt> '{SSHA}...', stats =E<gt> \%stats, status =E<gt> $status }>,
+C<clear> and C<ssha> are of the first password. If there is no password, only C<{ error =E<gt> $err }>. Check C<error> before writing anything.
 
 =back
 
 =cut
 
-  # PWDGEN
-  # expected at least xk_num_words
   $app->helper( h_pwdgen => sub {
 		  my ( $self, $par ) = @_;
-		  # $self->h_log($par);
-		  my ($xk, $error);
-		  my $cf = $app->{cfg}->{tool}->{pwdgen} // undef;
-		  my $p;
-		  # we need at least this for "default generating"
-		  $p->{xk_num_words} = $cf->{xk}->{num_words}->{val} if ! defined $p;
-		  $par->{xk_num_words} //= $cf->{xk}->{num_words}->{val};
-		  # as pwd_alg value, form returns preset name as class name defined in templates/protected/tool/pwdgen-create.html.ep
-		  $p->{palg} = exists $par->{pwd_alg} ? uc substr($par->{pwd_alg}, 4) : $cf->{xk}->{preset_default};
-		  $p->{pnum} = exists $par->{pwd_num} ? $par->{pwd_num} : $cf->{pnum};
-		  if ( exists $par->{pwd_vrf} && $par->{pwd_vrf} ne '' ) {
-		    $p->{pwd}->{clear} = $par->{pwd_vrf};
-		  } elsif ( exists $par->{pwd_alg} && $par->{pwd_alg} eq 'alg-userdefined' ) {
-		    $p->{pwd}->{clear} = $par->{pwd_userdefined};
+		  my $cf = $app->{cfg}->{tool}->{pwdgen};
+		  my ( $error, @pwd, %gen );
+		  $par = { %{ $par // {} } };
+
+		  if ( length( $par->{pwd_vrf} // '' ) ) {
+		    @pwd = ( $par->{pwd_vrf} );
+		  } elsif ( ( $par->{pwd_alg} // '' ) eq 'alg-userdefined' ) {
+		    return { error => 'The password is empty.' } unless length( $par->{pwd_userdefined} // '' );
+		    @pwd = ( $par->{pwd_userdefined} );
 		  } else {
-		    $p->{pwd}->{clear} = undef;
-		  }
-		  # $self->h_log($p);
+		    $par->{xk_num_words} //= $cf->{xk}->{num_words}->{val} unless defined $par->{pwd_alg};
+		    my $num = $par->{pwd_num} // 1;
+		    return { error => 'Number of passwords: a number from 1 to 10 is expected' }
+		      unless $num =~ /^(?:[1-9]|10)$/;
 
-		  if (! defined $p->{pwd}->{clear} ) { #}|| $p->{pwd}->{clear} eq '') {
-		    ##########################################
-		    # PASSWORD GENERATION (not verification) #
-		    ##########################################
+		    ( my $xk_cf, $error ) = $self->h_pwdgen_config($par);
+		    return { error => $error } if defined $error;
 
-		    Crypt::HSXKPasswd->module_config('DEBUG', $cf->{xk}->{cfg}->{DEBUG});
-		    Crypt::HSXKPasswd->module_config('ENTROPY_WARNINGS', $cf->{xk}->{cfg}->{ENTROPY_WARNINGS});
-		    Crypt::HSXKPasswd->module_config('LOG_ERRORS', $cf->{xk}->{cfg}->{LOG_ERRORS});
-		    my $xk_cf = Crypt::HSXKPasswd->preset_config( $p->{palg} );
-		    # $self->h_log($xk_cf);
-
-		    if ( defined $par && ref($par) eq 'HASH' && exists $par->{xk_num_words} ) {
-		      ###########################################################################################
-		      # Crypt::HSXKPasswd(3) -> CONFIGURATION                                                   #
-		      # sep-*, pad-* pch-* are defined in templates/protected/tool/pwdgen-create.html.ep        #
-		      ###########################################################################################
-
-		      if ( exists $par->{xk_separator_character} && $par->{xk_separator_character} eq 'sep-none' ) {
-			$par->{xk_separator_character} = 'NONE';
-			delete $par->{xk_separator_character_char};
-			delete $par->{xk_separator_alphabet};
-		      } elsif ( exists $par->{xk_separator_character} && $par->{xk_separator_character} eq 'sep-char' ) {
-			$par->{xk_separator_character} = $par->{xk_separator_character_char};
-			delete $par->{xk_separator_character_char};
-			delete $par->{xk_separator_alphabet};
-		      } elsif ( exists $par->{xk_separator_character} && $par->{xk_separator_character} eq 'sep-random' ) {
-			$par->{xk_separator_character} = 'RANDOM';
-			$par->{xk_separator_alphabet} = [ split //, $self->h_lrtrim({str => $par->{'xk_separator_alphabet'}}) ];
-			delete $par->{xk_separator_character_char};
-		      }
-
-# Claude fix bellow#		      if ( exists $par->{xk_padding_type} && $par->{xk_padding_type} eq 'pad-none' ) {
-# Claude fix bellow#			$par->{xk_padding_type} = 'NONE';
-# Claude fix bellow#			delete $par->{xk_pad_to_length};
-# Claude fix bellow#			delete $par->{xk_padding_alphabet};
-# Claude fix bellow#			delete $par->{xk_padding_character};
-# Claude fix bellow#			delete $par->{xk_padding_character_random};
-# Claude fix bellow#			delete $par->{xk_padding_character_after};
-# Claude fix bellow#			delete $par->{xk_padding_character_before};
-# Claude fix bellow#			delete $par->{xk_padding_character_separator};
-# Claude fix bellow#		      } elsif ( exists $par->{xk_padding_type} && $par->{xk_padding_type} eq 'pad-fixed' ) {
-# Claude fix bellow#			$par->{xk_padding_type} = 'FIXED';
-# Claude fix bellow#		      } elsif ( exists $par->{xk_padding_type} && $par->{xk_padding_type} eq 'pad-adaptive' ) {
-# Claude fix bellow#			$par->{xk_padding_type} = 'ADAPTIVE';
-# Claude fix bellow#		      }
-# Claude fix bellow#
-# Claude fix bellow#		      if ( exists $par->{xk_padding_character} && $par->{xk_padding_character} eq 'pch-separator' ) {
-# Claude fix bellow#			$par->{xk_padding_character} = 'SEPARATOR';
-# Claude fix bellow#			delete $par->{xk_padding_alphabet};
-# Claude fix bellow#		      } elsif ( exists $par->{xk_padding_character} && $par->{xk_padding_character} eq 'pch-random' ) {
-# Claude fix bellow#			$par->{xk_padding_character} = 'RANDOM';
-# Claude fix bellow#			$par->{xk_padding_alphabet} = [ split //, $self->h_lrtrim({str => $par->{'xk_padding_alphabet'}}) ];
-# Claude fix bellow#		      } elsif ( exists $par->{xk_padding_character} && $par->{xk_padding_character} eq 'pch-character' ) {
-# Claude fix bellow#			$par->{xk_padding_character} = $par->{xk_padding_character_char};
-# Claude fix bellow#			delete $par->{xk_padding_character_char};
-# Claude fix bellow#			delete $par->{xk_padding_alphabet};
-# Claude fix bellow#		      }
-
-		      # --- padding type -------------------------------------------------
-		      if ( ($par->{xk_padding_type} // '') eq 'pad-none' ) {
-			$par->{xk_padding_type} = 'NONE';
-			delete @{$par}{qw(xk_pad_to_length xk_padding_alphabet xk_padding_character
-					  xk_padding_character_char
-					  xk_padding_characters_before xk_padding_characters_after)};
-		      } elsif ( ($par->{xk_padding_type} // '') eq 'pad-fixed' ) {
-			$par->{xk_padding_type} = 'FIXED';
-			delete $par->{xk_pad_to_length};
-			# FIXED needs both counts; empty means 0
-			for my $k (qw(xk_padding_characters_before xk_padding_characters_after)) {
-			  $par->{$k} = 0 if ($par->{$k} // '') eq '';
-			}
-		      } elsif ( ($par->{xk_padding_type} // '') eq 'pad-adaptive' ) {
-			$par->{xk_padding_type} = 'ADAPTIVE';
-			delete @{$par}{qw(xk_padding_characters_before xk_padding_characters_after)};
-		      }
-
-		      # --- padding character --------------------------------------------
-		      if ( ($par->{xk_padding_character} // '') eq 'pch-separator' ) {
-			$par->{xk_padding_character} = 'SEPARATOR';
-			delete @{$par}{qw(xk_padding_alphabet xk_padding_character_char)};
-		      } elsif ( ($par->{xk_padding_character} // '') eq 'pch-random' ) {
-			$par->{xk_padding_character} = 'RANDOM';
-			$par->{xk_padding_alphabet}  = [ split //, $self->h_lrtrim({str => $par->{xk_padding_alphabet} // ''}) ];
-			delete $par->{xk_padding_character_char};
-		      } elsif ( ($par->{xk_padding_character} // '') eq 'pch-character' ) {
-			$par->{xk_padding_character} = $par->{xk_padding_character_char};
-			delete @{$par}{qw(xk_padding_character_char xk_padding_alphabet)};
-		      }
-
-		      # --- empty alphabets: let the module fall back to symbol_alphabet --
-		      for my $k (qw(xk_separator_alphabet xk_padding_alphabet)) {
-			delete $par->{$k} if ref $par->{$k} eq 'ARRAY' && !@{ $par->{$k} };
-		      }
-
-		      # $self->h_log($par);
-
-		      if (keys %{$par}) {
-			my $j;
-# Claude fix bellow #			foreach my $i (keys %{$par}) {
-# Claude fix bellow #			  next if $i !~ /^xk_/;
-# Claude fix bellow #			  $j = substr $i, 3;
-# Claude fix bellow #
-# Claude fix bellow #			  if ( ! defined $par->{$i} ||
-# Claude fix bellow #			       $par->{$i} eq '' ||
-# Claude fix bellow #			       (exists $par->{$i} && exists $xk_cf->{$j} && $xk_cf->{$j} eq $par->{$i}) ) {
-# Claude fix bellow #			    next;
-# Claude fix bellow #			  } else {
-# Claude fix bellow #			    $xk_cf->{$j} = $par->{$i};
-# Claude fix bellow #			  }
-# Claude fix bellow #
-# Claude fix bellow #			}
-
-			my $xk_cf = Crypt::HSXKPasswd->preset_config( $p->{palg} );
-			# all possible presets keys list
-			my %valid = map { $_ => 1 } qw(
-							allow_accents
-							case_transform
-							num_words
-							pad_to_length
-							padding_alphabet
-							padding_character
-							padding_characters_after
-							padding_characters_before
-							padding_digits_after
-							padding_digits_before
-							padding_type
-							separator_alphabet
-							separator_character
-							symbol_alphabet
-							word_length_max
-							word_length_min
-						     );
-
-			foreach my $i (keys %{$par}) {
-			  next if $i !~ /^xk_/;
-			  my $j = substr $i, 3;
-			  next unless $valid{$j}; # ignore UI-only fields
-			  next if ! defined $par->{$i} || $par->{$i} eq '';
-			  $xk_cf->{$j} = $par->{$i};
-			}
-
-		      }
-
-		      # $self->h_log($xk_cf);
-
-		      try {
-			$xk = Crypt::HSXKPasswd->new( config => $xk_cf );
-		      }
-		      catch { $error = $_; };
-
-		      if ( ! defined $error ) {
-			# password() dies on a random number below 0.0001 (Perl
-			# prints it as 9.0e-05), about once in 1000: try again (B55)
-			my $xk_err;
-			foreach ( 1 .. 5 ) {
-			  try   { $p->{pwd}->{clear} = $xk->password( $p->{pnum} ); }
-			  catch { $xk_err = $_; };
-			  last if length( $p->{pwd}->{clear} // '' );
-			}
-			if ( length( $p->{pwd}->{clear} // '' ) ) {
-			  %{$p->{pwd}->{stats}} = $xk->stats();
-			  $p->{pwd}->{status}   = $xk->status();
-			} else {
-			  $error = 'Password generation failure.';
-			  $self->h_log($xk_err // $error);
-			}
-		      } else {
-			$self->h_log($error);
-		      }
-
+		    Crypt::HSXKPasswd->module_config( $_, $cf->{xk}->{cfg}->{$_} ) foreach qw( DEBUG ENTROPY_WARNINGS LOG_ERRORS );
+		    my $xk;
+		    try   { $xk = Crypt::HSXKPasswd->new( config => $xk_cf ); }
+		    catch { $error = $_; };
+		    if ( defined $error ) {
+		      # the module tells what is wrong in lines "* Value ... (in ...)"
+		      my @why = $error =~ /^\* (Value .+?)(?: \(in .*)?$/mg;
+		      $self->h_log($error) unless @why;
+		      return { error => join( "\n", 'The generator refused these settings.', @why ) };
 		    }
-		  }
-		  # elsif ( ref($p->{pwd}) ne 'HASH' ) {
-		  #   #########################
-		  #   # PASSWORD VERIFICATION #
-		  #   #########################
-		  #   $p->{return}->{clear} = $p->{pwd};
-		  # }
 
-		  # no password: no hash either, it would be that of an empty one
-		  return { error => $error } if $error;
+		    %{$gen{stats}} = $xk->stats;
+		    # with a few words left, they repeat in the password
+		    return { error => sprintf('Only %d words are %d to %d letters long, at least 50 are needed.',
+					      $gen{stats}->{dictionary_words_filtered}, @$xk_cf{qw( word_length_min word_length_max )}) }
+		      if $gen{stats}->{dictionary_words_filtered} < 50;
+
+		    foreach ( 1 .. $num ) {
+		      # password() dies on a random number below 0.0001 (Perl
+		      # prints it as 9.0e-05), about once in 1000: try again (B55)
+		      my ( $pwd, $xk_err );
+		      foreach ( 1 .. 5 ) {
+			try   { $pwd = $xk->password; }
+			catch { $xk_err = $_; };
+			last if length( $pwd // '' );
+		      }
+		      if ( ! length( $pwd // '' ) ) {
+			$self->h_log( $xk_err // 'empty password' );
+			return { error => 'Password generation failure.' };
+		      }
+		      push @pwd, $pwd;
+		    }
+		    $gen{status} = $xk->status;
+		  }
 
 		  # http://www.openldap.org/faq/data/cache/347.html
 		  #
@@ -1963,22 +1927,17 @@ or, if no password could be generated, only C<{ error =E<gt> $err }>. Check C<er
 		  # used as userPassword attribute value
 		  my $sha = Digest::SHA->new( $cf->{sha}->{alg} );
 		  # Digest::SHA->add expects octets (bytes), not Perl’s internal character strings.
-		  $sha->add(encode 'UTF-8', $p->{pwd}->{clear});
+		  $sha->add(encode 'UTF-8', $pwd[0]);
 		  $sha->add(encode 'UTF-8', $cf->{sha}->{salt});
-		  $p->{return} =
+		  return
 		    {
-		     clear => $p->{pwd}->{clear},
+		     %gen,
+		     clear => $pwd[0],
+		     all   => \@pwd,
 		     # WARNING Mojo::Util->b64_encode produces wrong result
 		     #ssha  => '{SSHA}' . $self->h_pad_base64($self->b64_encode( $sha->digest . $cf->{sha}->{salt}, ''))
 		     ssha  => '{SSHA}' . $self->h_pad_base64(encode_base64( $sha->digest . $cf->{sha}->{salt}, ''))
 		    };
-
-		  $p->{return}->{stats}  = $p->{pwd}->{stats}  if exists $p->{pwd} && exists $p->{pwd}->{stats};
-		  $p->{return}->{status} = $p->{pwd}->{status} if exists $p->{pwd} && exists $p->{pwd}->{status};
-
-		  # $self->h_log($p);
-
-		  return $p->{return};
 		});
 
 =head2 h_pwd_block
