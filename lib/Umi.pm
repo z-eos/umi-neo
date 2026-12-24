@@ -203,7 +203,9 @@ sub _startup_session ($self) {
 		    # a copy of STDERR: Mojo::Log encodes what it writes there
 		    open(my $err, '>&', \*STDERR) or return;
 		    binmode $err, ':utf8';
-		    p $val, caller_message => "$package $filename:$line$name", output => $err;
+		    # not "output => $err": Data::Printer has no colors then
+		    local *STDERR = $err;
+		    p $val, caller_message => "$package $filename:$line$name";
 		  }
 		});
 

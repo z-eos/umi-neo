@@ -55,6 +55,16 @@ subtest 'binary data' => sub {
   }
 };
 
+subtest 'h_log colors, as Data::Printer decides for STDERR' => sub {
+  delete local @ENV{qw( ANSI_COLORS_DISABLED COLORTERM TERM_PROGRAM )};
+  local $ENV{TERM} = 'xterm';
+  like   logged({ cn => 'x' }), qr/\e\[/, 'color terminal';
+  local $ENV{TERM} = 'dumb';
+  unlike logged({ cn => 'x' }), qr/\e\[/, 'no color terminal';
+  local @ENV{qw( TERM ANSI_COLORS_DISABLED )} = ( 'xterm', 1 );
+  unlike logged({ cn => 'x' }), qr/\e\[/, 'ANSI_COLORS_DISABLED';
+};
+
 subtest 'values are not changed' => sub {
   my $val = encode('UTF-8', 'Зевс');
   my $was = $val;
