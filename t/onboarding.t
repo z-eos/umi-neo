@@ -1,7 +1,9 @@
 # -*- mode: cperl; eval: (follow-mode 1); -*-
 #
 # onboarding: only for the logged in user (S14), keys before any change
-# (B49), the page shows what was done (B50) and is not cached (S20)
+# (B49), the page shows what was done (B50) and is not cached (S20), each
+# FQDN on its own (B51), SSH key to the accounts found (B21), no givenName
+# or mail (B53)
 
 use Mojo::Base -strict, -signatures;
 
@@ -101,6 +103,90 @@ subtest 'service account refused' => sub {
   $S->{add_fail} = qr/^uid=plain,authorizedService=gitlab/;
   onboard()->content_like(qr/Completed with errors/)->content_like(qr/no account was created/);
   is scalar( () = $t->tx->res->body =~ /BEGIN PGP MESSAGE/g ), 4, 'no password for it';
+};
+
+# ui.onboarding.services for one onboarding
+sub services ($services, $code) {
+  my $c = $t->app->cfg->{ui}->{onboarding};
+  local $c->{services} = $services;
+  $code->();
+}
+# a service branch of the user with the accounts named
+sub branch ($svc, %acc) {
+  my $b = "authorizedService=$svc,$ME";
+  $S->{dir}->{$b} = { objectClass => ['account'], uid => "${svc}_plain", authorizedService => $svc };
+  $S->{dir}->{"uid=$_,$b"} = { objectClass => ['posixAccount'], uid => $_, userPassword => '{SSHA}x', %{ $acc{$_} } } foreach keys %acc;
+}
+sub added () { [ sort map { $_->[1] } grep { $_->[0] eq 'add' && $_->[1] =~ /authorizedService=/ } @{ writes() } ] }
+sub attrs ($dn) { my ($w) = grep { $_->[0] eq 'add' && $_->[1] =~ $dn } @{ writes() }; +{ @{ $w->[2]->{attrs} } } }
+
+my $gitlab = { gitlab => { svc => 'gitlab', fqdn => [qw( a.example.org b.example.org )], icon => '' } };
+my $ssh    = { 'ssh-acc' => { svc => 'ssh-acc', fqdn => [qw( .a.org .b.org )], icon => '' } };
+
+subtest 'each FQDN on its own (B51)' => sub {
+  foreach ( [ 'a', 'b' ], [ 'b', 'a' ] ) {
+    my ($has, $new) = @$_;
+    login();
+    branch( "gitlab\@$has.example.org", plain => {} );
+    services( $gitlab, sub { onboard() } );
+    is_deeply added(), [ "authorizedService=gitlab\@$new.example.org,$ME", "uid=plain,authorizedService=gitlab\@$new.example.org,$ME" ],
+      "account on $has: one created on $new";
+    $t->content_like(qr/Complete successfully/)->content_like(qr/You already have account/);
+    is scalar( () = $t->tx->res->body =~ /BEGIN PGP MESSAGE/g ), 2, 'passwords: root account and the new one';
+  }
+};
+
+subtest 'service branch without an account (B51)' => sub {
+  login();
+  branch( 'gitlab@a.example.org' );
+  branch( 'gitlab@b.example.org', plain => {} );
+  services( $gitlab, sub { onboard() } );
+  is_deeply added(), [ "uid=plain,authorizedService=gitlab\@a.example.org,$ME" ], 'account created in it';
+};
+
+subtest 'search error (B51)' => sub {
+  login();
+  $S->{fail} = qr/^authorizedService=gitlab\@a/;
+  services( $gitlab, sub { onboard() } );
+  delete $S->{fail};
+  is_deeply added(), [ "authorizedService=gitlab\@b.example.org,$ME", "uid=plain,authorizedService=gitlab\@b.example.org,$ME" ],
+    'nothing created there';
+  $t->content_like(qr/Completed with errors/)->content_like(qr/no account was created/)->content_like(qr/authorizedService=gitlab\@a\.example\.org.*admin note/s, 'the page tells which search');
+};
+
+subtest 'SSH key goes to all ssh-acc accounts found (B21)' => sub {
+  login();
+  branch( 'ssh-acc@.a.org', plain => {}, robot => {} );
+  branch( 'ssh-acc@.b.org', other => {},
+	  gone => { userPassword => '{!}{SSHA}x' },
+	  off  => { gidNumber => $t->app->cfg->{ldap}->{defaults}->{group}->{blocked}->{gidnumber} } );
+  services( $ssh, sub { onboard() } );
+  my @m = grep { $_->[0] eq 'modify' && $_->[1] ne $ME } @{ writes() };
+  is_deeply [ sort map { $_->[1] } @m ],
+    [ "uid=other,authorizedService=ssh-acc\@.b.org,$ME", map { "uid=$_,authorizedService=ssh-acc\@.a.org,$ME" } qw( plain robot ) ],
+    'accounts of both FQDNs, the blocked ones left out';
+  like $m[0]->[2]->{changes}->[1]->[1], qr/^ssh-/, 'the public key';
+  is $m[0]->[2]->{changes}->[0], 'add', 'old keys stay';
+  is_deeply added(), [], 'no account created';
+  $t->content_like(qr/uid=$_,.*is blocked, the new SSH key is not added/) foreach qw( gone off );
+};
+
+subtest 'no givenName, no mail (B53)' => sub {
+  login();
+  $t->post_ok('/logout');
+  $t = Test::Umi->new(ldap => sub ($S) { $S->{dir} = directory($S); $S->{no_such} = qr/^authorizedService=/;
+					 delete @{ $S->{dir}->{$ME} }{qw( givenName mail )} });
+  $t->post_ok('/login' => form => { username => 'plain', password => 'secret' })->status_is(302);
+  my @warn;
+  local $SIG{__WARN__} = sub { push @warn, @_ };
+  $tok = $t->get_ok('/onboarding')->tx->res->dom->at('meta[name="csrf-token"]')->{content};
+  $S->{calls} = [];
+  services( { gitlab => { %{ $gitlab->{gitlab} }, fqdn => ['a.example.org'] } }, sub { onboard() } );
+  is attrs(qr/^authorizedService=/)->{uid}, 'gitlab@a.example.org_test', 'uid of the service branch';
+  my $id = attrs(qr/^pgpCertID=/)->{pgpUserID};
+  $id = $id->[0] if ref $id;
+  like $id, qr/^Test \([^)]+\)$/, 'GPG key without an address';
+  is_deeply [ grep { /uninitialized/ } @warn ], [], 'no warnings';
 };
 
 done_testing;
