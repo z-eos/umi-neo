@@ -93,10 +93,9 @@ sub newsvc ($self) {
     if ( $_ eq 'associatedDomain' ) {
       $v->error(associatedDomain  => ['Domain is not set, it is mandatory!']) unless exists $p->{associatedDomain};
     } elsif ( $_ eq 'userPassword' ) {
-      # $v->required('password1');
-      # $v->required('password2');
-      # $v->error( password1 => [ 'field password1 is required' ] ) if ! exists $p->{password1};
-      # $v->error( password2 => [ 'field password2 is required' ] ) if ! exists $p->{password2};
+      # both empty: a password is generated
+      $v->error( password1 => [ 'type the password in both fields, or in none to get a generated one' ] )
+	if exists $p->{password1} xor exists $p->{password2};
       $v->error( password1 => [ 'new password and its confirmation do not match' ] )
 	if exists $p->{password1} && exists $p->{password2} && $p->{password1} ne $p->{password2};
     } elsif ( $_ eq 'umiOvpnCfgIfconfigPush' ) {
@@ -137,6 +136,8 @@ sub newsvc ($self) {
   }
 
   if ( ! $v->has_error ) {
+
+    $self->res->headers->cache_control('no-store');	# the page shows the new password
 
     #################
     # newsvc branch #

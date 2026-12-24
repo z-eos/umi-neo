@@ -2,7 +2,9 @@
 #
 # password generator: a failure is tried again; if it lasts, a message
 # and nothing written (B55); the settings of the form are used, within
-# limits, and kept (B56, B57); presets (B58, B29); several passwords
+# limits, and kept (B56, B57); presets (B58, B29); several passwords;
+# own passwords by role (S22), no caching (S23), both password fields of
+# a new service (B59)
 
 use Mojo::Base -strict, -signatures;
 
@@ -128,6 +130,41 @@ subtest 'the form' => sub {
   submit('/tool/pwdgen', %f, pwd_chg_dn => "uid=boss,$P")->element_exists_not('#pwd_num', 'password of an account: one')
     ->element_exists_not('.umi-pwd');
   is scalar @{ writes() }, 1, '... changed once';
+};
+
+subtest 'not cached' => sub {
+  $t->get_ok('/tool/pwdgen')->header_isnt('Cache-Control' => 'no-store', 'the empty form may be');
+  submit('/tool/pwdgen', @$_)->header_is('Cache-Control' => 'no-store')
+    foreach [ pwd_alg => 'alg-xkcd', xk_num_words => 5 ], [ %change ], [ pwd_vrf => 'x', pwd_chg_dn => "uid=boss,$P" ];
+};
+
+subtest 'new service, password fields' => sub {
+  my %svc = ( dn_to_new_svc => "uid=plain,$P", authorizedService => 'web', associatedDomain => 'example.org' );
+  my $new = sub (%f) {
+    ($S->{dir}, $S->{calls}) = (directory($S), []);
+    submit('/profile/newsvc', %svc, %f);
+  };
+  foreach ( [ password1 => 'x', password2 => '' ], [ password1 => '', password2 => 'x' ] ) {
+    $new->(@$_)->content_like(qr/type the password in both fields/, "one of two: @$_");
+    is_deeply writes(), [], '... nothing written';
+  }
+  $new->(password1 => 'x', password2 => 'y')->content_like(qr/do not match/);
+  $new->(password1 => 'Own-1', password2 => 'Own-1')->text_is('#debug-ok .user-select-all' => 'Own-1', 'both: used')
+    ->header_is('Cache-Control' => 'no-store');
+  $new->(password1 => '', password2 => '')->text_like('#debug-ok .user-select-all' => qr/^\pL+(?:-\pL+){4}$/, 'none: generated');
+};
+
+subtest 'USERDEFINED by role' => sub {
+  my %own = ( pwd_alg => 'alg-userdefined', pwd_userdefined => 'Own-1' );
+  $S->{calls} = [];
+  submit('/tool/pwdgen', %own, pwd_chg_dn => "uid=boss,$P")->content_like(qr/new password: .*Own-1/, 'admin');
+  is scalar @{ writes() }, 1, '... changed';
+  login('plain');
+  foreach my $f ( { %own, pwd_chg_dn => "uid=plain,$P" }, { %own } ) {
+    $t->post_ok('/tool/pwdgen' => form => { %$f, csrf_token => $tok })->status_is(403)->content_like(qr/admin and coadmin only/);
+  }
+  is_deeply writes(), [], 'no role: nothing written';
+  submit('/tool/pwdgen', pwd_alg => 'alg-xkcd', xk_num_words => 5, pwd_chg_dn => "uid=plain,$P")->content_like(qr/new password: /, 'generated: allowed');
 };
 
 subtest 'onboarding' => sub {

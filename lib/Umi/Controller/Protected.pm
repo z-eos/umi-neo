@@ -640,6 +640,17 @@ sub version ($self) {
 			debug => $debug );
 }
 
+=head2 pwdgen
+
+  GET /tool/pwdgen   POST /tool/pwdgen
+
+Generate passwords, change the password of an account (pwd_chg_dn), or
+compare one with the stored hash (pwd_vrf). A password of one's own
+choice (alg-userdefined) is for the roles admin and coadmin only. A page
+with a password is not to be cached.
+
+=cut
+
 sub pwdgen ($self) {
   my $cf = $self->{app}->{cfg}->{tool}->{pwdgen}->{xk};
   my $par = $self->req->params->to_hash;
@@ -656,6 +667,13 @@ sub pwdgen ($self) {
   $self->stash({ pwdgen_params => $par }) if exists $par->{pwd_chg_dn};
 
   return $self->render( template => 'protected/tool/pwdgen' ) unless exists $par->{pwd_vrf} || exists $par->{pwd_alg};
+
+  # the form does not offer it either
+  return $self->render( template => 'protected/tool/pwdgen', status => 403,
+			debug => { error => [ 'USERDEFINED is for the roles admin and coadmin only. Nothing is changed.' ] } )
+    if ( $par->{pwd_alg} // '' ) eq 'alg-userdefined' && ! $self->is_role('admin,coadmin', {cmp => 'or'});
+
+  $self->res->headers->cache_control('no-store');
 
   my $v = $self->validation;
 
