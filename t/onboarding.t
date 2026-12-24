@@ -3,7 +3,7 @@
 # onboarding: only for the logged in user (S14), keys before any change
 # (B49), the page shows what was done (B50) and is not cached (S20), each
 # FQDN on its own (B51), SSH key to the accounts found (B21), no givenName
-# or mail (B53)
+# or mail (B53), keys made by Umi before are replaced (B66)
 
 use Mojo::Base -strict, -signatures;
 
@@ -187,6 +187,88 @@ subtest 'no givenName, no mail (B53)' => sub {
   $id = $id->[0] if ref $id;
   like $id, qr/^Test \([^)]+\)$/, 'GPG key without an address';
   is_deeply [ grep { /uninitialized/ } @warn ], [], 'no warnings';
+};
+
+my $UMI = 'by umi for Plain Test (plain@example.org) on 20250102030405';
+my $PGP = 'ou=Keys,ou=PGP,dc=example,dc=org';
+
+subtest 'h_key_made_by_umi (B66)' => sub {
+  my $a = $t->app;
+  foreach ( [ "ssh-ed25519 AAAAC3 $UMI",                    1, 'made by Umi' ],
+	    [ "ssh-ed25519 AAAAC3 $UMI\n",                  1, '... with a newline' ],
+	    [ "ecdsa-sha2-nistp256 AAAAE2 $UMI",            1, '... ECDSA' ],
+	    [ 'ssh-rsa AAAAB3 by umi for noname noname (noemail) on 20250102030405', 1, '... without name and mail' ],
+	    [ qq{from="0.0.0.0" ssh-ed25519 AAAAC3 $UMI},   1, '... blocked' ],
+	    [ qq{from="10.0.0.1" ssh-ed25519 AAAAC3 $UMI}, 'options', '... with options' ],
+	    [ qq{from="0.0.0.0",no-pty ssh-ed25519 AAAAC3 $UMI}, 'options', '... blocked, with options' ],
+	    [ 'ssh-ed25519 AAAAC3',                         0, 'no comment' ],
+	    [ 'ssh-ed25519 AAAAC3 plain@home',              0, 'other comment' ],
+	    [ "ssh-ed25519 AAAAC3 $UMI laptop",             0, 'text after the date' ],
+	    [ "ssh-ed25519 AAAAC3 not $UMI",                0, 'text before' ],
+	    [ 'ssh-ed25519 AAAAC3 by umi for Plain Test (p@x) on 2025', 0, 'date too short' ] ) {
+    is $a->h_key_made_by_umi( ssh => $_->[0] ), $_->[1], $_->[2];
+  }
+  my $new = 'Ann Lee (by umi on 20261224000000) <ann@x.org>';
+  foreach ( [ 'Ann Lee (by umi on 20250102030405) <ann@x.org>',    1, 'GPG: same user' ],
+	    [ 'Joann Lee (by umi on 20250102030405) <ann@x.org>',  0, '... other name' ],
+	    [ 'Ann Lee (by umi on 20250102030405) <joann@x.org>',  0, '... other mail' ],
+	    [ 'Ann Lee (by umi on 20250102030405)',                0, '... no mail' ],
+	    [ 'Ann Lee (work) <ann@x.org>',                        0, '... other comment' ],
+	    [ 'Ann Lee <ann@x.org>',                               0, '... no comment' ] ) {
+    is $a->h_key_made_by_umi( gpg => $_->[0], $new ), $_->[1], $_->[2];
+  }
+};
+
+subtest 'SSH key made by Umi is replaced (B66)' => sub {
+  login();
+  my @keep = ( 'ssh-rsa AAAAB3 plain@home', "ssh-rsa AAAAB4 $UMI laptop", qq{from="10.0.0.1" ssh-rsa AAAAB5 $UMI} );
+  my @old  = ( "ssh-ed25519 AAAAC3 $UMI", qq{from="0.0.0.0" ssh-ed25519 AAAAC4 $UMI} );
+  branch( 'ssh-acc@.a.org', plain => { sshPublicKey => [ $keep[0], @old, @keep[1,2] ] } );
+  branch( 'ssh-acc@.b.org', other => { sshPublicKey => [ $keep[0] ] } );
+  services( $ssh, sub { onboard() } );
+  my %m = map { ( $_->[1] => $_->[2]->{changes} ) } grep { $_->[0] eq 'modify' && $_->[1] ne $ME } @{ writes() };
+  my $c = $m{"uid=plain,authorizedService=ssh-acc\@.a.org,$ME"};
+  is_deeply [ @$c[0,1,2] ], [ delete => [ sshPublicKey => \@old ], 'add' ], 'old ones deleted, the new one added, in one modify';
+  like $c->[3]->[1], qr/^ssh-ed25519 .* by umi for .* on \d{14}$/, 'the new key would be recognized next time';
+  is $t->app->h_key_made_by_umi( ssh => $c->[3]->[1] ), 1, '... it is';
+  is $m{"uid=other,authorizedService=ssh-acc\@.b.org,$ME"}->[0], 'add', 'none made by Umi: only added';
+  $t->content_like(qr/has options before it and is left as it is/);
+};
+
+# GPG keys in LDAP: pgpCertID => pgpUserID
+sub pgp (%k) { $S->{dir}->{"pgpCertID=$_,$PGP"} = { objectClass => ['pgpKeyInfo'], pgpCertID => $_, pgpUserID => $k{$_} } foreach keys %k }
+sub deleted () { [ sort map { $_->[1] =~ /^pgpCertID=(\w+)/ } grep { $_->[0] eq 'delete' } @{ writes() } ] }
+my %pgp = ( A1 => 'Plain Test (by umi on 20250102030405) <plain@example.org>',
+	    A2 => 'Plain Test (by umi on 20250602030405) <plain@example.org>',
+	    B1 => 'Plain Test (work) <plain@example.org>',
+	    B2 => 'Complain Test (by umi on 20250102030405) <plain@example.org>',
+	    B3 => 'Plain Test (by umi on 20250102030405) <other@example.org>',
+	    B4 => 'Plain Test (by umi on 20250102030405)' );
+# with a mail or without one
+sub login_mail ($mail) {
+  $t = Test::Umi->new(ldap => sub ($S) { $S->{dir} = directory($S); $S->{no_such} = qr/^authorizedService=/;
+					 $S->{dir}->{$ME}->{mail} = $mail; delete $S->{dir}->{$ME}->{mail} unless $mail });
+  $t->post_ok('/login' => form => { username => 'plain', password => 'secret' })->status_is(302);
+  $tok = $t->get_ok('/onboarding')->tx->res->dom->at('meta[name="csrf-token"]')->{content};
+  pgp(%pgp);
+  $S->{calls} = [];
+}
+
+subtest 'GPG key made by Umi is replaced (B66)' => sub {
+  login_mail('plain@example.org');
+  onboard()->content_like(qr/Complete successfully/);
+  is_deeply deleted(), [qw( A1 A2 )], 'only those of the user made by Umi';
+  my @o = map { $_->[0] } grep { $_->[1] =~ /^pgpCertID=/ } @{ writes() };
+  is_deeply \@o, [qw( add delete delete )], 'the new one is added first';
+
+  login_mail('plain@example.org');
+  $S->{add_fail} = qr/^pgpCertID=/;
+  onboard()->content_like(qr/Completed with errors/);
+  is_deeply deleted(), [], 'the new one refused: none deleted';
+
+  login_mail('');
+  onboard()->content_like(qr/can not be told from those of a namesake.*pgpCertID=B4/s);
+  is_deeply deleted(), [], 'no mail: none deleted';
 };
 
 done_testing;

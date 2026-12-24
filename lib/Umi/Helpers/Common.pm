@@ -1169,6 +1169,43 @@ L</h_keygen_gpg> earlier in the same request. Returns
 		  return $res;
 		});
 
+=head2 h_key_made_by_umi
+
+  my $by_umi = $c->h_key_made_by_umi( ssh => $public_key );
+  my $by_umi = $c->h_key_made_by_umi( gpg => $user_id, $new_user_id );
+
+Tell if a key was made by L</h_keygen_ssh> or L</h_keygen_gpg>. The only
+trace of that is the comment they write, DATE has 14 digits:
+
+  ssh   ssh-ed25519 AAAA... by umi for NAME (MAIL) on DATE
+  gpg   NAME (by umi on DATE) <MAIL>
+
+B<ssh>: returns 1; C<options> if there are options before the key, other
+than the C<from="0.0.0.0"> of a blocked account; 0 for any other key. The
+comment begins with C<tool.ssh.comment>, NAME and MAIL can be anything.
+
+B<gpg>: returns 1 if I<$user_id> is the same as I<$new_user_id>, the one
+of a new key of the same user, except for DATE; 0 otherwise. Without
+MAIL, a key of a namesake is the same too.
+
+=cut
+
+  $app->helper( h_key_made_by_umi => sub {
+		  my ( $self, $type, $key, $new ) = @_;
+		  # bytes: LDAP values are decoded, those of gpg(1) are not
+		  foreach ( $key, $new ) { utf8::encode($_) if defined && utf8::is_utf8($_) }
+
+		  if ( $type eq 'gpg' ) {
+		    s/ on \K\d{14}(?=\))/DATE/ or return 0 foreach $key, $new;
+		    return $key eq $new ? 1 : 0;
+		  }
+
+		  my $comment = $app->{cfg}->{tool}->{ssh}->{comment} // 'Umi generated for';	# as in h_keygen_ssh
+		  utf8::encode($comment) if utf8::is_utf8($comment);
+		  return 0 unless $key =~ /^(|.*[ \t])(?:ssh|ecdsa|sk)-[^ \t"]+[ \t]+AAAA[A-Za-z0-9+\/=]+[ \t]+\Q$comment\E .*\(.*\) on \d{14}\s*\z/;
+		  return $1 =~ /^(?:from="0\.0\.0\.0"[ \t]+)?\z/ ? 1 : 'options';
+		});
+
 =head2 h_keygen_gpg
 
   my $res = $c->h_keygen_gpg({ key_type => 'eddsa', bits => 4096, send_key => 0 });
@@ -1189,7 +1226,7 @@ Generates or imports a GPG keypair using system C<gpg(1)>.
 
 =item * C<send_key> (Boolean, Optional) - Send generated key to LDAP keyserver (Default: C<0>).
 
-=item * C<name> (HashRef, Optional) - C<{ real =E<gt> $name, email =E<gt> $email }>.
+=item * C<name> (HashRef, Optional) - C<{ real =E<gt> $name, email =E<gt> $email }>. Without C<email> the key has the name only.
 
 =item * C<to_enc> (HashRef, Optional) - Key/value pairs of strings to encrypt with the new key.
 
@@ -1270,6 +1307,9 @@ Generates or imports a GPG keypair using system C<gpg(1)>.
 		    #    Subkey-Type: default									      #
 		    ###################################################################################################
 
+		    # a key without an address is valid, a made up address is not
+		    my $name_email = length( $arg->{name}->{email} // '' ) ? "Name-Email: $arg->{name}->{email}\n" : '';
+
 		    # Create batch file for unattended key generation
 		    ($fh, $tf) = tempfile( 'batch.XXXXXX', DIR => $ENV{GNUPGHOME} );
 		    if ($arg->{key_type} eq 'eddsa') {
@@ -1284,8 +1324,7 @@ Subkey-Type: ecdh
 Subkey-Curve: Curve25519
 Subkey-Usage: encrypt
 Name-Real: $arg->{name}->{real}
-Name-Email: $arg->{name}->{email}
-Name-Comment: $app->{cfg}->{tool}->{gpg}->{comment} on $date
+${name_email}Name-Comment: $app->{cfg}->{tool}->{gpg}->{comment} on $date
 Expire-Date: $app->{cfg}->{tool}->{gpg}->{expire}
 %commit
 %echo Done
@@ -1300,8 +1339,7 @@ Key-Length: $arg->{bits}
 Subkey-Type: $arg->{key_type}
 Subkey-Length: $arg->{bits}
 Name-Real: $arg->{name}->{real}
-Name-Email: $arg->{name}->{email}
-Name-Comment: $app->{cfg}->{tool}->{gpg}->{comment} on $date
+${name_email}Name-Comment: $app->{cfg}->{tool}->{gpg}->{comment} on $date
 Expire-Date: $app->{cfg}->{tool}->{gpg}->{expire}
 %commit
 %echo Done
@@ -2866,13 +2904,14 @@ Checks if an LDAP service branch DN exists, creating it if it does not.
 		  if ($if_exist->count) {
 		    return { br_dn => $br_dn };
 		  } else {
-		    # Build a UID. If $p->{login} exists, use it; otherwise use lowercased "givenName.sn" from $root.
+		    # Build a UID. If $p->{login} exists, use it; otherwise use lowercased "givenName.sn" from $root,
+		    # or "sn" alone without givenName.
 		    my $uid = sprintf('%s@%s_%s',
 				      $p->{authorizedService},
 				      $p->{associatedDomain},
 				      exists $p->{login}
 				      ? $p->{login}
-				      : lc(sprintf("%s.%s", $root->get_value('givenName'), $root->get_value('sn')))
+				      : lc(join('.', grep { length( $_ // '' ) } map { scalar $root->get_value($_) } qw(givenName sn)))
 				     );
 
 		    # Construct the branch attributes.

@@ -2143,28 +2143,54 @@ ui.onboarding.services, an SSH and a GPG key, and a new password of the
 root account. Can be repeated, for a lost password or key. The POST has
 no parameters; any sent are ignored.
 
+Each FQDN of a service is checked on its own: an account is created if
+the service branch is missing or empty, none if the search fails. The new
+SSH public key goes to all ssh-acc accounts found, except the blocked
+ones.
+
 The keys are made first; if that fails, nothing is changed. The password
 of the root account is replaced last. The page shows what was done, with
 the passwords encrypted with the new GPG key, and is not to be cached.
 
+A user has one SSH and one GPG key made by Umi: each onboarding replaces
+those made before. They are known by their comment. The flow:
+
+  1. both key pairs are made; the private keys are only on the page
+
+  2. SSH, for each ssh-acc account found, in one modify:
+       "by umi for NAME (MAIL) on DATE"  deleted, the new key is added
+       same, with options before it      left, named on the page
+       same, with from="0.0.0.0"         deleted (disabled by "block")
+       any other comment                 left
+     a blocked account is not touched; a new account gets the new key
+
+  3. GPG, under ldap.base.pgp:
+       the new key is added; if that fails, none is deleted
+       "NAME (by umi on DATE) <MAIL>"    deleted, if NAME and MAIL are
+                                         the same as in the new key
+       same, user without mail           left, the page tells so
+       any other pgpUserID               left
+
+"by umi for" is tool.ssh.comment, "by umi" is tool.gpg.comment: keys made
+before a change of these are not recognized. Keys of the key generators
+in Tools have the same comments and are replaced too. See
+L<Umi::Helpers::Common/h_key_made_by_umi>.
+
 structure of svc_details
 
     $svc_details = {
-      $service_name => {
-	exists => 0 | 1,   # whether the service entry already existed (1) or was newly created (0)
-	added  => [        # present only if exists == 0 and new entries were added
-	  {
-	    fqdn        => $fqdn,          # fully qualified domain name (associatedDomain)
-	    failed      => 1,              # only if the account was not created; no svc_details then
-	    svc_details => {
-	      uid          => $uid,        # login name generated or supplied
-	      userPassword => $cleartext,  # cleartext password, if generated (or cert CN, if cert-based)
-	      # more fields may appear in future if svc_details is expanded
-	    },
+      $service_name => [               # one for each FQDN
+	{
+	  fqdn        => $fqdn,          # associatedDomain
+	  exists      => 1,              # only if there was an account already
+	  failed      => 1,              # only if no account was created
+	  svc_details => {               # only if an account was created
+	    uid          => $uid,        # login name generated
+	    userPassword => $cleartext,  # cleartext password (or cert CN, if cert-based)
 	  },
-	  ...
-	],
-      },
+	},
+	...
+      ],
       ...
     };
 
@@ -2205,14 +2231,12 @@ sub onboarding ($self) {
 		      scope => 'one' };
       # $self->h_log($search_arg);
       $search = $ldap->search( $search_arg );
-      $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code && $search->code != LDAP_NO_SUCH_OBJECT;
-      if ($search->code && $search->code == LDAP_NO_SUCH_OBJECT) {
-	$service->{$svc}->{exists} = 0;
+      if ( $search->code && $search->code != LDAP_NO_SUCH_OBJECT ) {
+	$self->h_log( $self->{app}->h_ldap_err($search, $search_arg) );
+	$service->{$svc}->{$d}->{error} = $ldap->err($search, 0, $search_arg->{base})->{html};
       } else {
-	foreach my $e ($search->entries) {
-	  $service->{$svc}->{exists} = 1;
-	  push @{$service->{$svc}->{acc}}, $e;
-	}
+	# no branch or an empty one: no account
+	$service->{$svc}->{$d}->{acc} = [ $search->entries ];
       }
     }
   }
@@ -2234,7 +2258,7 @@ sub onboarding ($self) {
   my $ok = eval {
     $k_ssh = $self->h_keygen_ssh;
     $k_gpg = $self->h_keygen_gpg({ name => { real  => join(' ', grep { defined } @$user{qw(givenname sn)}),
-					     email => $user->{mail} // 'mail is absent' },
+					     email => $user->{mail} },
 				   to_enc => { root => $root_pwd->{clear} } });
     1;
   };
@@ -2254,47 +2278,69 @@ sub onboarding ($self) {
 
   my (%to_enc, $op_dn, $mesg, $op_attrs);
   foreach my $svc (keys %$service) {
-    # next if $service->{$svc}->{exists} == 1;
-
     foreach my $d (@{$svcs->{$svc}->{fqdn}}) {
+      my $found = $service->{$svc}->{$d};
+
+      if ( $found->{error} ) {
+	push @{$debug{error}}, $found->{error};
+	push @{$svc_details->{$svc}}, { fqdn => $d, failed => 1 };
+	next;
+      }
+
+      if ( @{$found->{acc}} ) {
+	push @{$svc_details->{$svc}}, { fqdn => $d, exists => 1 };
+	next if $svc ne 'ssh-acc';
+	foreach my $e ( @{$found->{acc}} ) {
+	  # a new key would let a blocked account in again
+	  if ( ( $e->get_value('gidNumber') // '' ) eq $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber}
+	       || ( $e->get_value('userPassword') // '' ) =~ /^(?:!|\{!\})/ ) {
+	    push @{$debug{warn}}, Umi::Html->fmt('<mark>%s</mark> is blocked, the new SSH key is not added', $e->dn);
+	    next;
+	  }
+	  # flow of the keys, step 2 (see POD): the keys Umi made before are
+	  # replaced, in one modify, so the account is never without a key
+	  my @old;
+	  foreach my $key ( @{ $e->get_value('sshPublicKey', asref => 1) // [] } ) {
+	    my $by_umi = $self->h_key_made_by_umi( ssh => $key ) or next;
+	    if ( $by_umi eq 'options' ) {
+	      # set by hand, a restriction may be: not to be lost silently
+	      push @{$debug{warn}}, Umi::Html->fmt('<mark>%s</mark>: a key made by Umi has options before it and is left as it is: <code>%s</code>', $e->dn, $key);
+	    } else {
+	      push @old, $key;
+	    }
+	  }
+	  next if $dry_run;
+	  $mesg = $ldap->modify( $e->dn, [ ( @old ? ( delete => [ sshPublicKey => \@old ] ) : () ),
+					   add => [ sshPublicKey => $k_ssh->{public} ] ] );
+	  push @{$debug{$mesg->{status}}}, $mesg->{message};
+	}
+	next;
+      }
+
       # all there is to a new account; nothing comes from the form
       my $p = { dn_to_onboard     => $dn,
 		authorizedService => $svcs->{$svc}->{svc},
 		associatedDomain  => $d,
 		( $svc eq 'ssh-acc' ? ( sshKeyText => $k_ssh->{public} ) : () ) };
-      if ( $service->{$svc}->{exists} == 0 ) {
-	$br = $self->h_branch_add_if_not_exists($p, $ldap, $root, \%debug, $dry_run);
-	$s = $self->h_service_add_if_not_exists($p, $ldap, $root, $br, \%debug, $dry_run);
-	if ( defined $s->{msg} && $s->{msg}->{status} eq 'ok' ) {
-	  push @{$svc_details->{$svc}->{added}}, { fqdn => $d, svc_details => $s->{svc_details} };
-	  $to_enc{ 'svc_' . $svc . $d . $s->{svc_details}->{uid} } = $s->{svc_details}->{userPassword};
-	} else {
-	  push @{$svc_details->{$svc}->{added}}, { fqdn => $d, failed => 1 };
-	}
-      } elsif ( $svc eq 'ssh-acc' ) {
-	$op_dn = sprintf('uid=%s,authorizedService=%s@%s,%s',
-			 escape_dn_value(lc(sprintf("%s.%s", $self->session->{user_obj}->{givenname}, $self->session->{user_obj}->{sn}))),
-			 $svc,
-			 $d,
-			 $dn);
-	$op_attrs = [ add => [ sshPublicKey => $k_ssh->{public} ] ];
-	#$self->h_log($add_dn);
-	#$self->h_log($add_attrs);
-	$mesg = $ldap->modify( $op_dn, $op_attrs );
-	push @{$debug{$mesg->{status}}}, $mesg->{message};
+      $br = $self->h_branch_add_if_not_exists($p, $ldap, $root, \%debug, $dry_run);
+      $s = $self->h_service_add_if_not_exists($p, $ldap, $root, $br, \%debug, $dry_run);
+      if ( defined $s->{msg} && $s->{msg}->{status} eq 'ok' ) {
+	push @{$svc_details->{$svc}}, { fqdn => $d, svc_details => $s->{svc_details} };
+	$to_enc{ 'svc_' . $svc . $d . $s->{svc_details}->{uid} } = $s->{svc_details}->{userPassword};
+      } else {
+	push @{$svc_details->{$svc}}, { fqdn => $d, failed => 1 };
       }
     }
-
-    $svc_details->{$svc}->{exists} = $service->{$svc}->{exists} == 1 ? 1 : 0;
   }
   # passwords of the accounts created, for the page
   my $enc = $self->h_gpg_encrypt($k_gpg->{fingerprint}, \%to_enc);
   $k_gpg->{enc}->{$_} = $enc->{enc}->{$_} foreach keys %{$enc->{enc}};
   push @{$debug{error}}, @{$enc->{error}} if @{$enc->{error}};
 
-  #############################
-  # Add the GPG key to LDAP   #
-  #############################
+  ##########################################################
+  # GPG key to LDAP: the new one first, then the ones made #
+  # by Umi before are deleted (flow of the keys, step 3)   #
+  ##########################################################
   if ( $dry_run == 0 && exists $k_gpg->{send_key} ) {
     $op_dn = sprintf("pgpCertID=%s,%s",
 		     $k_gpg->{send_key}->{pgpCertID},
@@ -2306,6 +2352,31 @@ sub onboarding ($self) {
     #$self->h_log($add_attrs);
     $mesg = $ldap->add( $op_dn, $op_attrs );
     push @{$debug{$mesg->{status}}}, $mesg->{message};
+
+    # name, comment and mail are those of the new key, only the date differs
+    my $uid = $k_gpg->{send_key}->{pgpUserID};
+    if ( $mesg->{status} eq 'ok' && $uid =~ /^(.* on )\d{14}(\).*)\z/s ) {
+      $search_arg = { base   => $self->{app}->{cfg}->{ldap}->{base}->{pgp},
+		      filter => sprintf('(pgpUserID=%s*%s)', map { escape_filter_value($_) } $1, $2),
+		      attrs  => [ 'pgpUserID' ] };
+      $search = $ldap->search( $search_arg );
+      if ( $search->code ) {
+	$self->h_log( $self->{app}->h_ldap_err($search, $search_arg) );
+	push @{$debug{error}}, $ldap->err($search, 0, $search_arg->{base})->{html};
+      }
+      # the filter is not exact (case, "*"), h_key_made_by_umi is
+      my @old = grep { lc $_->dn ne lc $op_dn && $self->h_key_made_by_umi( gpg => $_->get_value('pgpUserID'), $uid ) } $search->entries;
+      if ( @old && ! length( $user->{mail} // '' ) ) {
+	# a key of a namesake without mail looks the same
+	push @{$debug{warn}}, Umi::Html->fmt('You have no mail, so your older GPG keys can not be told from those of a namesake and are not deleted: %s',
+					     join(', ', map { $_->dn } @old));
+      } else {
+	foreach (@old) {
+	  $mesg = $ldap->delete( $_->dn, 0 );
+	  push @{$debug{$mesg->{status}}}, $mesg->{message};
+	}
+      }
+    }
   }
   # $self->h_log('DEBUG: ONBOARDING: gpg keypair generated');
 
@@ -2320,7 +2391,6 @@ sub onboarding ($self) {
   }
 
   delete $debug{ok};
-  delete $service->{$_}->{acc} foreach (keys %$service);
 
   $self->stash( debug => \%debug,
 		root_pwd_changed => $root_pwd_changed,
