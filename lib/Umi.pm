@@ -27,18 +27,20 @@ use Data::Printer {
 		 SCALAR => sub {
 		   my ($scalar, $ddp) = @_;
 		   return 'undef' unless defined $$scalar;
-		   # checks for actual control characters and high bytes
-		   # while preserving newlines (\x0A), carriage returns
-		   # (\x0D), and tabs (\x09)
-		   if ($$scalar =~ /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\xFF]/) {
+		   # text is shown decoded; binary is what is not valid
+		   # UTF-8 (U+FFFD: Net::LDAP decoded it anyway), or has
+		   # control characters other than \t, \n and \r
+		   my $str  = $$scalar;
+		   my $text = utf8::is_utf8($str) || utf8::decode($str);
+		   if ( ! $text || $str =~ /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\x{FFFD}]/ ) {
 		     return '=' x 10 . ' [ BINARY DATA ] ' . '=' x 10;
 		   }
-		   return $$scalar;
+		   return $str;
 		 },
 		}],
   };
 
-our $VERSION = '0.16.3';
+our $VERSION = '0.16.4';
 
 has 'cfg' => sub { {} };
 
@@ -198,7 +200,10 @@ sub _startup_session ($self) {
 		  if ($self->app->cfg->{debug}->{level} > 0) {
 		    $name = defined $name ? sprintf("\n%s = ", $name) : '';
 		    my ($package, $filename, $line) = caller(1);
-		    p $val, caller_message => "$package $filename:$line$name";
+		    # a copy of STDERR: Mojo::Log encodes what it writes there
+		    open(my $err, '>&', \*STDERR) or return;
+		    binmode $err, ':utf8';
+		    p $val, caller_message => "$package $filename:$line$name", output => $err;
 		  }
 		});
 
