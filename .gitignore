@@ -10,9 +10,23 @@
 
 *~
 .*~
-/umi.yml
+/conf/
 .tt
 README.URL
+
+# Mojolicious
+/log/
+hypnotoad.pid
+
+# backups, patches and what patch(1) leaves
+*.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*
+*.orig
+*.rej
+*.patch
+
+# Emacs
+.#*
+\#*#
 
 # Devel::Cover
 cover_db/
