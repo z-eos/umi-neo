@@ -287,8 +287,8 @@ A recursive C<delete> removes the entries found in I<$scope>, default
 C<sub>, deepest first. It goes on when an entry can not be deleted, but
 does not try the entries above that one. I<status> is error if any
 entry failed, I<code> is that of the first failure, and I<message>
-gives the numbers deleted and not deleted, the entries kept and the
-LDAP error of each one that failed. When the search for the entries
+lists the entries deleted and, with the reason, those not deleted,
+followed by the full LDAP errors. When the search for the entries
 fails or is cut by a size limit, nothing is deleted.
 
 =cut
@@ -335,30 +335,39 @@ sub delete {
   my @dns = sort { $b =~ tr/,// <=> $a =~ tr/,// } map { $_->dn } $search->entries;
   return _result( ok => LDAP_SUCCESS, 'DN: ' . $dn . ' has nothing to delete' ) if ! @dns;
 
-  my ($deleted, $code, @failed, @gone, @kept, @err) = (0);
+  my ($code, @deleted, @failed, @gone, @not_deleted, @err);
   foreach my $e (@dns) {
     # not a leaf as long as an entry below it is there
     if ( grep { /,\Q$e\E\z/i } @failed ) {
-      push @kept, $e;
+      push @not_deleted, [ $e, 'kept, an entry below it could not be deleted' ];
       next;
     }
     $msg = $self->ldap->delete($e);
     if ( $msg->code == LDAP_SUCCESS ) {
-      $deleted++;
+      push @deleted, [ $e ];
     } elsif ( $msg->code == LDAP_NO_SUCH_OBJECT ) {
-      push @gone, $e;
+      push @gone, [ $e ];
     } else {
       push @failed, $e;
+      push @not_deleted, [ $e, ldap_error_desc($msg) ];
       push @err, $self->err( $msg, 0, $e )->{html};
       $code //= $msg->code;
     }
   }
 
-  my $what = $scope eq 'sub' ? 'DN: %s' : 'entries below DN: %s';
-  my $html = Umi::Html->fmt("$what: %s deleted, %s not deleted", $dn, $deleted, @failed + @kept);
-  $html .= Umi::Html->fmt('<br>already gone: <mark>%s</mark>', $_) foreach @gone;
-  $html .= Umi::Html->fmt('<br>kept, an entry below it could not be deleted: <mark>%s</mark>', $_) foreach @kept;
-  $html .= join '', map { "<hr>$_" } @err;
+  # HEADER: N, then the entries, each with the reason if there is one
+  my $list = sub ($header, @e) {
+    return Umi::Html->fmt( '<p class="mb-0 mt-2"><b>%s: %s</b></p><ul class="mb-0">%s</ul>', $header, scalar @e,
+			   Umi::Html->new( join '', map {
+			     Umi::Html->fmt( defined $_->[1] ? '<li>%s: <i>%s</i></li>' : '<li>%s</li>', @$_ )
+			   } @e ) );
+  };
+  my $html = join '',
+    Umi::Html->fmt( $scope eq 'sub' ? 'DN: <b>%s</b>' : 'Entries below DN: <b>%s</b>', $dn ),
+    $list->( 'DELETED', @deleted ),
+    $list->( 'NOT DELETED', @not_deleted ),
+    @gone ? $list->( 'ALREADY GONE', @gone ) : (),
+    map { "<hr>$_" } @err;
 
   return _result( @failed ? 'error' : @gone ? 'warn' : 'ok',
 		  $code // ( @gone ? LDAP_NO_SUCH_OBJECT : LDAP_SUCCESS ),
