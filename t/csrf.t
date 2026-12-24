@@ -8,8 +8,11 @@ use Mojo::Base -strict, -signatures;
 use Test::More;
 use lib 't/lib';
 use Test::Umi qw( fake_ldap );
-
+use Test::Umi::Dir qw( directory );
+use Mojo::Util qw( dumper );
 use Umi::Ldap;
+
+my $S = \%Test::Umi::FakeLDAP::S;
 
 my $LDIF = "dn: cn=x,ou=People,dc=example,dc=org\nobjectClass: top\nobjectClass: device\ncn: x\n";
 
@@ -68,6 +71,51 @@ subtest 'POST with the token' => sub {
   $t->post_ok('/tool/ldif-import' => form => { ldif => $LDIF, csrf_token => $field })
     ->status_is(200);
   is scalar @{fake_ldap->calls('add')}, 1, 'token from the form field: written';
+};
+
+subtest 'the token is not form data' => sub {
+  my $G = 'ou=Group,ou=DockerRegistry,dc=example,dc=org';
+  my $N = 'ou=Namespace,ou=DockerRegistry,dc=example,dc=org';
+  my $R = 'uid=boss,ou=People,dc=example,dc=org';
+  my $t = Test::Umi->new(ldap => sub ($S) {
+    $S->{dir} = directory($S);
+    $S->{dir}->{"cn=g,$G"} = { objectClass => 'ostiariusGroup', cn => 'g', description => 'd', ostiariusNamespace => 'n',
+			       ostiariusMemberName => [ 'jdoe' ], ostiariusPermissions => [ 'pull' ] };
+    $S->{dir}->{"cn=n,$N"} = { objectClass => 'ostiariusNamespace', cn => 'n', description => 'd', ostiariusRepository => [ 'r' ] };
+  });
+  $t->post_ok('/login' => form => { username => 'jdoe', password => 'secret' })->status_is(302);
+  my $tok = token($t);
+
+  # the search page's menu button: its form as rendered
+  $t->get_ok('/search/common?search_filter=(cn=ng1)&ldap_subtree=ou=Netgroups,dc=example,dc=org')->status_is(200);
+  my $f = $t->tx->res->dom->at('form[action="/netgroup/new"]');
+  my %f = map { $_->{name} => $_->{value} } $f->find('input')->each;
+  is_deeply [ sort keys %f ], [ qw( csrf_token dn_to_modify_netgr ) ], 'menu button "modify netgr"';
+
+  # opening an entry in its edit form is not a submit of that form
+  foreach ( [ '/netgroup/new', %f ],
+	    [ '/docker/registry/group/new',     dn_to_modify_docker_registry_group     => "cn=g,$G" ],
+	    [ '/docker/registry/namespace/new', dn_to_modify_docker_registry_namespace => "cn=n,$N" ],
+	    [ '/project/modify',                proj_to_modify => 'web' ],
+	    [ '/profile/modify',                uid_to_modify  => 'boss' ],
+	    [ '/tool/modify',                   dn_to_modify   => $R ] ) {
+    my ($path, %p) = @$_;
+    $S->{calls} = [];
+    $t->post_ok($path => form => { %p, csrf_token => $tok })->status_is(200);
+    is_deeply writes(), [], "$path opened: nothing written";
+  }
+
+  # a submitted form: the token is not an attribute
+  foreach ( [ '/tool/modify', dn_to_modify => $R, title => 'x', l => 'Kyiv' ],
+	    [ '/profile/modify', uid_to_modify => 'boss', givenName => 'Big', sn => 'Boss', title => 'x', l => 'Kyiv',
+	      umiUserDateOfEmployment => '2020-01-01', umiUserGender => 1, umiUserCountryOfResidence => 'UA',
+	      jpegPhoto => { content => '', filename => '' } ] ) {
+    my ($path, %p) = @$_;
+    $S->{calls} = [];
+    $t->post_ok($path => form => { %p, csrf_token => $tok })->status_is(200);
+    is scalar @{writes()}, 1, "$path submitted: written";
+    unlike dumper(writes()), qr/csrf_token/, '... without the token';
+  }
 };
 
 subtest 'GET does not write' => sub {

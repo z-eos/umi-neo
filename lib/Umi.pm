@@ -38,7 +38,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.16.1';
+our $VERSION = '0.16.2';
 
 has 'cfg' => sub { {} };
 
@@ -442,6 +442,10 @@ sub _startup_routes ($self) {
 			     debug => { error => [ 'The form has expired or did not come from this site. Reload the page and submit it again.' ] });
 		  return 0;
 		}
+		# checked, and not form data: actions tell "opened" from
+		# "submitted" by the number of parameters, or turn each one
+		# into an attribute (B47)
+		$c->req->params->remove('csrf_token');
 	      }
 	      $self->log->info("Successfull authentication occured, protected routes are available.");
 	      return 1;
