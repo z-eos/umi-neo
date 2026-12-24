@@ -287,8 +287,8 @@ A recursive C<delete> removes the entries found in I<$scope>, default
 C<sub>, deepest first. It goes on when an entry can not be deleted, but
 does not try the entries above that one. I<status> is error if any
 entry failed, I<code> is that of the first failure, and I<message>
-lists the entries deleted and, with the reason, those not deleted,
-followed by the full LDAP errors. When the search for the entries
+lists the entries not deleted, each with the reason and the LDAP error,
+and those deleted. When the search for the entries
 fails or is cut by a size limit, nothing is deleted.
 
 =cut
@@ -335,43 +335,88 @@ sub delete {
   my @dns = sort { $b =~ tr/,// <=> $a =~ tr/,// } map { $_->dn } $search->entries;
   return _result( ok => LDAP_SUCCESS, 'DN: ' . $dn . ' has nothing to delete' ) if ! @dns;
 
-  my ($code, @deleted, @failed, @gone, @not_deleted, @err);
+  my ($code, @deleted, @failed, @gone, @not_deleted);
   foreach my $e (@dns) {
     # not a leaf as long as an entry below it is there
     if ( grep { /,\Q$e\E\z/i } @failed ) {
-      push @not_deleted, [ $e, 'kept, an entry below it could not be deleted' ];
+      push @not_deleted, { dn => $e };
       next;
     }
     $msg = $self->ldap->delete($e);
     if ( $msg->code == LDAP_SUCCESS ) {
-      push @deleted, [ $e ];
+      push @deleted, { dn => $e };
     } elsif ( $msg->code == LDAP_NO_SUCH_OBJECT ) {
-      push @gone, [ $e ];
+      push @gone, { dn => $e };
     } else {
       push @failed, $e;
-      push @not_deleted, [ $e, ldap_error_desc($msg) ];
-      push @err, $self->err( $msg, 0, $e )->{html};
+      push @not_deleted, { dn => $e, err => $self->err( $msg, 0, $e ) };
       $code //= $msg->code;
     }
   }
 
-  # HEADER: N, then the entries, each with the reason if there is one
-  my $list = sub ($header, @e) {
-    return Umi::Html->fmt( '<p class="mb-0 mt-2"><b>%s: %s</b></p><ul class="mb-0">%s</ul>', $header, scalar @e,
-			   Umi::Html->new( join '', map {
-			     Umi::Html->fmt( defined $_->[1] ? '<li>%s: <i>%s</i></li>' : '<li>%s</li>', @$_ )
-			   } @e ) );
-  };
-  my $html = join '',
-    Umi::Html->fmt( $scope eq 'sub' ? 'DN: <b>%s</b>' : 'Entries below DN: <b>%s</b>', $dn ),
-    $list->( 'DELETED', @deleted ),
-    $list->( 'NOT DELETED', @not_deleted ),
-    @gone ? $list->( 'ALREADY GONE', @gone ) : (),
-    map { "<hr>$_" } @err;
-
   return _result( @failed ? 'error' : @gone ? 'warn' : 'ok',
 		  $code // ( @gone ? LDAP_NO_SUCH_OBJECT : LDAP_SUCCESS ),
-		  Umi::Html->new($html) );
+		  $self->_delete_report($dn, $scope, \@deleted, \@not_deleted, \@gone) );
+}
+
+# the message of a recursive delete: a foldable card per list, a row per
+# entry { dn => DN [, err => what err() returns] }, the part of the DN
+# common to all of them dimmed. DELETED is folded when something failed.
+sub _delete_report {
+  my ($self, $dn, $scope, $deleted, $not_deleted, $gone) = @_;
+  state $n = 0;
+  my $id = sprintf('umi-delete-%d-%d', $$, ++$n);	# collapse targets, unique on the page
+
+  my $fold = sub ($target, $open, $class, $label) {
+    return Umi::Html->fmt( '<button type="button" class="%s umi-fold" data-bs-toggle="collapse" data-bs-target="#%s" aria-expanded="%s" aria-controls="%s">%s<i class="fa-solid fa-chevron-up ms-2 small"></i></button>',
+			   $class, $target, $open ? 'true' : 'false', $target, $label );
+  };
+
+  my $i = 0;
+  my $row = sub ($e, $kept) {
+    my ($rel) = $e->{dn} =~ /^(.+),\Q$dn\E\z/i;
+    my $name = defined $rel
+      ? Umi::Html->fmt('<b>%s</b><span class="opacity-50">,%s</span>', $rel, $dn)
+      : Umi::Html->fmt('<b>%s</b>', $e->{dn});
+    my ($why, $details) = ('', '');
+    if ( my $err = $e->{err} ) {
+      my $target = "$id-err-" . ++$i;
+      $why = Umi::Html->fmt( '<span class="ms-auto ps-2 text-nowrap"><span class="badge text-bg-danger">%s</span>%s</span>', $err->{desc},
+			     $fold->($target, 1, 'btn btn-link btn-sm p-0 ms-2 text-nowrap', 'details') );
+      my $note = $self->{app}->{cfg}->{ldap}->{err}->{ $err->{code} };
+      my @dl = ( [ 'code',         "$err->{code}, $err->{name}" ],
+		 [ 'error text',   $err->{text} ],
+		 [ 'server error', $err->{srv} ],
+		 [ 'matched DN',   $err->{matchedDN} ],
+		 [ 'admin note',   length($note // '') ? Umi::Html->new($note) : '' ] );	# config: trusted markup
+      $details = Umi::Html->fmt( '<div id="%s" class="collapse show"><dl class="row g-0 small mt-2 mb-0 ps-3 border-start border-danger border-3">%s</dl></div>',
+				 $target,
+				 Umi::Html->new( join '', map {
+				   Umi::Html->fmt('<dt class="col-3 fw-normal text-body-secondary">%s</dt><dd class="col-9 mb-0">%s</dd>', @$_)
+				 } grep { length($_->[1] // '') } @dl ) );
+    } elsif ( $kept ) {
+      $why = Umi::Html->new('<span class="badge text-bg-secondary ms-auto" title="an entry below it could not be deleted">kept: entry below it</span>');
+    }
+    return Umi::Html->fmt( '<li class="list-group-item"><div class="d-flex flex-wrap align-items-center"><span class="font-monospace small text-break">%s</span>%s</div>%s</li>',
+			   $name, $why, $details );
+  };
+
+  my $card = sub ($color, $icon, $header, $list, $open) {
+    my $target = $id . '-' . lc($header) =~ s/ /-/gr;
+    my $label  = Umi::Html->fmt( '<span class="me-auto"><i class="fa-solid %s me-2"></i><b>%s</b> <span class="badge rounded-pill text-bg-%s ms-1">%s</span></span>',
+				 $icon, $header, $color, scalar @$list );
+    return Umi::Html->fmt( '<div class="card border-%s-subtle mb-2">%s<div id="%s" class="collapse%s"><ul class="list-group list-group-flush">%s</ul></div></div>',
+			   $color,
+			   $fold->($target, $open, "card-header btn d-flex align-items-center text-start rounded-0 bg-$color-subtle text-$color-emphasis", $label),
+			   $target, $open ? ' show' : '',
+			   Umi::Html->new( join '', map { $row->($_, $header eq 'NOT DELETED') } @$list ) );
+  };
+
+  return Umi::Html->fmt( '<div class="fs-6 umi-delete-report"><p class="mb-2">%s <b class="font-monospace">%s</b></p>%s%s%s</div>',
+			 $scope eq 'sub' ? 'Recursive delete of' : 'Delete of all entries below', $dn,
+			 @$not_deleted ? $card->('danger', 'fa-circle-xmark', 'NOT DELETED', $not_deleted, 1) : '',
+			 $card->('success', 'fa-circle-check', 'DELETED', $deleted, ! @$not_deleted),
+			 @$gone ? $card->('warning', 'fa-circle-question', 'ALREADY GONE', $gone, 1) : '' );
 }
 
 sub modify {

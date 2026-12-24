@@ -10,6 +10,7 @@ use Test::More;
 use lib 't/lib';
 use Test::Umi qw( fake_ldap );
 use Test::Umi::Dir qw( directory );
+use Mojo::DOM;
 use Umi::Ldap;
 
 my $S  = \%Test::Umi::FakeLDAP::S;
@@ -22,12 +23,21 @@ $t->post_ok('/login' => form => { username => 'jdoe', password => 'secret' })->s
 $t->get_ok('/tool/ldif-import')->status_is(200);
 my $tok = $t->tx->res->dom->at('meta[name="csrf-token"]')->{content};
 
-# the DNs, with their reasons, listed under a header of a delete report
+# the entries listed under a header of a delete report: "DN" or "DN: badge";
+# undef if there is no such list
 sub listed ($html, $header) {
-  my ($n, $ul) = "$html" =~ m{<b>\Q$header\E: (\d+)</b></p><ul[^>]*>(.*?)</ul>} or return undef;
-  my @li = $ul =~ m{<li>(.*?)</li>}g;
-  is scalar @li, $n, "$header: as many entries as it says";
-  return [ map { s/<[^>]+>//gr } @li ];
+  my ($card) = grep { $_->at('button b')->text eq $header } Mojo::DOM->new("$html")->find('.card')->each or return undef;
+  my $li = $card->find('li');
+  is $li->size, $card->at('button .badge')->text, "$header: as many entries as it says";
+  return $li->map(sub { join ': ', map { $_->all_text } $_->at('.font-monospace'), $_->find('.badge')->each })->to_array;
+}
+
+# the page has a delete report with $n entries under this header
+sub report ($t, $header, $n) {
+  my $r = $t->tx->res->dom->at('.umi-delete-report') or return fail 'delete report on the page';
+  ok ! $r->ancestors('pre')->size, 'not inside <pre>';
+  my $l = listed($r, $header);
+  is defined $l ? scalar @$l : undef, $n, "$header: " . ($n // 'no list');
 }
 
 sub writes () { [ map { "$_->[0] $_->[1]" } grep { $_->[0] =~ /^(?:add|modify|delete|moddn)$/ } @{fake_ldap->calls} ] }
@@ -51,26 +61,32 @@ subtest 'recursive delete' => sub {
 
   my $r = $del->($R, 1);
   is_deeply [ @$r{qw( status code )} ], [ 'ok', 0 ], 'all deleted';
-  like $r->{message}, qr/^DN: <b>\Q$R\E</, 'the DN asked to delete';
+  like $r->{message}, qr/Recursive delete of <b[^>]*>\Q$R\E</, 'the DN asked to delete';
   my $l6 = listed($r->{message}, 'DELETED');
   is scalar @$l6, 6, 'all six entries listed';
   is $l6->[-1], $R, '... the root account last';
-  is_deeply listed($r->{message}, 'NOT DELETED'), [], 'none under NOT DELETED';
-  unlike $r->{message}, qr/ALREADY GONE/, 'ALREADY GONE only when needed';
+  is listed($r->{message}, $_), undef, "no list $_" for 'NOT DELETED', 'ALREADY GONE';
   is writes()->[-1], "delete $R", 'the root account last';
 
   $r = failing(delete => qr/^uid=jdoe_ssh,/, 50, sub { $del->($R, 1) });
   is_deeply [ @$r{qw( status code )} ], [ 'error', 50 ], 'one entry fails: error, although it is not the last one';
   is scalar @{ listed($r->{message}, 'DELETED') }, 3, '... three deleted';
   is_deeply listed($r->{message}, 'NOT DELETED'),
-    [ "$SA: Insufficient access", map { "$_: kept, an entry below it could not be deleted" } $SB, $R ],
+    [ "$SA: Insufficient access", map { "$_: kept: entry below it" } $SB, $R ],
     '... the others listed with the reason';
-  like $r->{message}, qr/<dd[^>]*>\Q$SA\E</, '... its DN with the LDAP error';
+  my $dom = Mojo::DOM->new("$r->{message}");
+  is $dom->find('li .collapse')->size, 1, '... one LDAP error';
+  like $dom->at('li .collapse')->all_text, qr/50, LDAP_INSUFFICIENT_ACCESS/, '... with the code';
+  my %id = map { $_ => 1 } @{ $dom->find('[id]')->map(attr => 'id') };
+  is_deeply [ grep { ! $id{ s/^#//r } } @{ $dom->find('[data-bs-target]')->map(attr => 'data-bs-target') } ], [],
+    '... every button folds something that is there';
+  is_deeply [ map { $_->at('button')->{'aria-expanded'} } $dom->find('.card')->each ], [ 'true', 'false' ],
+    '... failures open, DELETED folded';
   ok !grep( { $_ eq "delete $R" || $_ eq "delete $SB" } @{writes()} ), '... entries above it not tried';
 
   $r = failing(delete => qr/^uid=/, 50, sub { $del->($R, 1, 'children') });
-  is scalar( () = $r->{message} =~ /call from/g ), 2, 'two entries fail: both errors';
-  like $r->{message}, qr/^Entries below DN: <b>\Q$R\E</, '... scope children is named';
+  is +Mojo::DOM->new("$r->{message}")->find('li .collapse')->size, 2, 'two entries fail: both errors';
+  like $r->{message}, qr/Delete of all entries below <b[^>]*>\Q$R\E</, '... scope children is named';
   is scalar @{ listed($r->{message}, 'NOT DELETED') }, 4, '... four not deleted';
 
   $r = failing(delete => qr/^uid=jdoe_ssh,/, 32, sub { $del->($R, 1) });
@@ -91,11 +107,11 @@ subtest 'Delete: the result is on the next page' => sub {
   my %f = ( delete_dn => $R, delete_recursive => 'on', csrf_token => $tok );
   $t->post_ok('/delete' => form => \%f)->status_is(302);
   $t->get_ok($t->tx->res->headers->location)->status_is(200)
-    ->content_like(qr/>DELETED: 6</)->content_like(qr/>NOT DELETED: 0</);
+    ->tap(\&report, 'DELETED', 6)->tap(\&report, 'NOT DELETED', undef);
   failing(delete => qr/^uid=jdoe_ssh,/, 50, sub { $t->post_ok('/delete' => form => \%f)->status_is(302) });
   $t->get_ok($t->tx->res->headers->location)->status_is(200)
-    ->content_like(qr/>DELETED: 3</)->content_like(qr/>NOT DELETED: 3</)->content_like(qr/<dd[^>]*>\Q$SA\E</);
-  $t->get_ok('/tool/ldif-import')->content_unlike(qr/DELETED:/, 'shown once');
+    ->tap(\&report, 'DELETED', 3)->tap(\&report, 'NOT DELETED', 3);
+  $t->get_ok('/tool/ldif-import')->element_exists_not('.umi-delete-report', 'shown once');
 };
 
 subtest 'Fire' => sub {
@@ -106,12 +122,11 @@ subtest 'Fire' => sub {
   $fire->();
   is scalar @{fake_ldap->calls('delete')}, 5, 'everything below deleted';
   $next->()->content_like(qr/successfully modified/)
-    ->content_like(qr/Entries below DN: <b>\Q$R\E</)->content_like(qr/>DELETED: 5</);
+    ->tap(\&report, 'DELETED', 5);
 
   failing(delete => qr/^uid=jdoe_ssh,/, 50, $fire);
   $next->()->content_like(qr/successfully modified/)
-    ->content_like(qr/>DELETED: 3</)->content_like(qr/>NOT DELETED: 2</)
-    ->content_like(qr/<dd[^>]*>\Q$SA\E</, 'the service account that stayed');
+    ->tap(\&report, 'DELETED', 3)->tap(\&report, 'NOT DELETED', 2);
 
   failing(modify => qr/^\Q$R\E$/, 50, $fire);
   is_deeply fake_ldap->calls('delete'), [], 'root account not blocked: nothing deleted';

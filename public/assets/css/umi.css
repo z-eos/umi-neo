@@ -84,6 +84,15 @@ html,body {
     font-size: .6em;
 }
 
+/* chevron of a Bootstrap collapse button: up when open, down when folded */
+.umi-fold .fa-chevron-up {
+    transition: transform .2s;
+}
+
+.umi-fold[aria-expanded="false"] .fa-chevron-up {
+    transform: rotate(180deg);
+}
+
 .umi-text-xxs {
     font-size: .3em;
 }
