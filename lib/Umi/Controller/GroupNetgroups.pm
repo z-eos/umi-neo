@@ -145,6 +145,7 @@ sub new_netgrp ($self) {
     ####################################################
 
     my $ngt = $self->ngt($p, \%debug);
+    return unless defined $ngt;	# no such entry, rendered
     # $self->h_log($ngt);
 
     # on form submit
@@ -168,6 +169,7 @@ sub new_netgrp ($self) {
 	$self->stash(debug => {$msg->{status} => [ $msg->{message}, $self->h_np($changes) ]});
 	undef $ngt;
 	$ngt = $self->ngt( {dn_to_modify_netgr => $p->{dn_to_modify_netgr}}, \%debug);
+	return unless defined $ngt;	# no such entry, rendered
 	# $self->h_log($ngt);
       }
 
@@ -204,6 +206,10 @@ sub ngt {
   my $search_arg = { base => $p->{dn_to_modify_netgr}, scope => 'base' };
   my $msg = $ldap->search( $search_arg );
   $self->h_log( $self->h_ldap_err($msg, $search_arg) ) if $msg->code;
+  if ( ! $msg->count ) {
+    $self->h_render_no_entry($msg, $p->{dn_to_modify_netgr});
+    return undef;
+  }
   my $entry = $msg->entry;
   $ret->{cn} = $entry->get_value('cn');
 

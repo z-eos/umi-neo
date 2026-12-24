@@ -123,6 +123,7 @@ sub delete ($self) {
     $search_arg = { base => $p->{delete_dn}, scope => 'base' };
     $msg = $ldap->search( $search_arg );
     $self->h_log( $self->h_ldap_err($msg, $search_arg) ) if $msg->code;
+    return $self->h_render_no_entry($msg, $p->{delete_dn}) unless $msg->count;
     $entry = $msg->entry;
     push @group, @{$entry->get_value('radiusGroupName', asref => 1)} if $entry->exists('radiusGroupName');
     push @group, @{$entry->get_value('radiusProfileDn', asref => 1)} if $entry->exists('radiusProfileDn');
@@ -250,6 +251,9 @@ sub fire ($self) {
   my $ldif_gz_b64 = b64_encode $ldif_gz;
 
   # $self->h_log($ldif_gz_b64);
+
+  return $done->( error => Umi::Html->fmt('No entry <mark>%s</mark>, nothing is changed', $p->{fire_dn}) )
+    unless defined $root_e;
 
   my $aaa = $root_e->get_value('objectClass',asref => 1);
   $self->h_log($aaa);
@@ -702,6 +706,7 @@ sub pwdgen ($self) {
 	  $search_arg = { base => $par->{pwd_chg_dn}, attrs => ['userPassword'] };
 	  $search = $ldap->search( $search_arg );
 	  $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+	  return $self->h_render_no_entry($search, $par->{pwd_chg_dn}) unless $search->count;
 	  $pwd_from_ldap = $search->entry->get_value('userPassword');
 	  $self->h_log($pwd_from_ldap);
 	  $match = $pwd_from_ldap eq $pwdgen->{ssha} ? 1 : 0;
@@ -950,15 +955,7 @@ sub modify ($self) {
   $search_arg->{attrs} = defined $attr_to_add ? [$attr_to_add] : [];
   # $self->h_log( $search_arg );
   my $s = $ldap->search( $search_arg );
-  if ( $s->code ) {
-    $self->h_log( $self->h_ldap_err($s, $search_arg) );
-    return $self->render(template => 'protected/home',
-			 debug => {
-				   status => 'error',
-				   message => $ldap->err($s, 0, $p->{dn_to_modify})->{html}
-				  });
-    # $self->h_log( $s->as_struct );
-  }
+  return $self->h_render_no_entry($s, $p->{dn_to_modify}) if $s->code || ! $s->count;
 
   my $e_orig = $self->h_modify_get_e_orig($s, $rdn, $p);
 
@@ -1462,7 +1459,8 @@ sub profile_new ($self) {
 		};
 
     # $attrs->{jpegPhoto} = $upload->{jpegPhoto}->slurp if $upload->{jpegPhoto}->size > 0;
-    $attrs->{jpegPhoto} = $self->h_img_resize( $upload->{jpegPhoto}->slurp ) if $upload->{jpegPhoto}->size > 0;
+    $attrs->{jpegPhoto} = $self->h_img_resize( $upload->{jpegPhoto}->slurp )
+      if exists $upload->{jpegPhoto} && $upload->{jpegPhoto}->size > 0;
     @{$attrs->{telephoneNumber}} = @{$phone_numbers->{num}} if exists $phone_numbers->{num} && @{$phone_numbers->{num}};
 
     if ( exists $p->{umiUserIm} && $p->{umiUserIm} ne '' ) {
@@ -1546,6 +1544,7 @@ sub profile_modify ($self) {
   # $self->h_log($search_arg);
   my $search = $ldap->search( $search_arg );
   $self->{app}->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
+  return $self->h_render_no_entry($search, "uid=$uid") unless $search->count;
   my ($from_ldap, $dn, $e);
   if ($search->count) {
     $e = $search->entry;
@@ -1649,7 +1648,8 @@ sub profile_modify ($self) {
 
   if ( ! $v->has_error ) {
     # $self->h_log($from_form);
-    $from_form->{jpegPhoto} = $upload->{jpegPhoto}->slurp if $upload->{jpegPhoto}->size > 0;
+    $from_form->{jpegPhoto} = $upload->{jpegPhoto}->slurp
+      if exists $upload->{jpegPhoto} && $upload->{jpegPhoto}->size > 0;
 
     my ($tmp_k, $tmp_v) = ('uid_to_modify', $from_form->{uid_to_modify});
 
@@ -2143,6 +2143,10 @@ sub onboarding ($self) {
 
   # On GET (not POST), render the form and stop here
   return $self->render(template => 'protected/profile/onboarding') unless $v->has_data;
+
+  # before anything is generated or written
+  return $self->h_render_no_entry($search, $p->{dn_to_onboard})
+    unless defined $root && ( $p->{dn_to_onboard} // '' ) ne '';
 
   $self->stash( is_submited => 1 );
 
@@ -3086,7 +3090,7 @@ sub docker_registry_namespace ($self) {
     unshift @memberUid_orig, $login_uid;
   }
 
-  my ($repositories_orig, %seen);
+  my ($repositories_orig, %seen) = ([]);	# none at all is fine
   $search_arg = {
     base   => $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_namespace},
     filter => "(ostiariusRepository=*)",
@@ -3245,6 +3249,7 @@ sub docker_registry_namespace ($self) {
     $search_arg = { base => $ns_dn, scope => 'base' };
     $search = $ldap->search( $search_arg );
     $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+    return $self->h_render_no_entry($search, $ns_dn) unless $search->count;
     my $ns_e = $search->entry;
     my $ns_cn_val = $ns_e->get_value('cn');
 
@@ -3407,6 +3412,7 @@ sub docker_registry_namespace ($self) {
       # E. Re-query LDAP to refresh stash with updated state
       $search_arg = { base => $ns_dn, scope => 'base' };
       $search = $ldap->search( $search_arg );
+      return $self->h_render_no_entry($search, $ns_dn) unless $search->count;
       $ns_e = $search->entry;
 
       $search_arg = {

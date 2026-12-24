@@ -86,6 +86,7 @@ foo-update.json
 
 sub create_or_update ($self) {
   my $ldap = $self->h_auth_basic;
+  return unless defined $ldap;	# 401 is rendered
   # my $auth = $self->req->headers->authorization || '';
   # # Expect "Basic <base64encoded>"
   # unless ( $auth && $auth =~ /^Basic\s+(.+)$/ ) {

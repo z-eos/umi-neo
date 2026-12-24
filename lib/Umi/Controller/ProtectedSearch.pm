@@ -180,7 +180,7 @@ sub search_common  ($self) {
       my $e_tmp = $ldap->search( { base => $e_info->{$_->dn}->{root_dn}, scope => 'base' } );
       my $e_tmp_entry = $e_tmp->entry;
       $e_info->{$_->dn}->{disabled} = 1
-	if $e_tmp_entry->exists('gidNumber') && $e_tmp_entry->get_value('gidNumber') eq $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
+	if defined $e_tmp_entry && $e_tmp_entry->exists('gidNumber') && $e_tmp_entry->get_value('gidNumber') eq $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
     }
   }
   # $self->h_log($e_meta->{svc}->{ovpn});
@@ -299,7 +299,7 @@ sub advanced ($self) {
     } else {
       my $e_tmp = $ldap->search( { base => $e_info->{$_->dn}->{root_dn}, scope => 'base' } );
       my $e_tmp_entry = $e_tmp->entry;
-      $e_info->{$_->dn}->{disabled} = 1 if $e_tmp_entry->exists('gidNumber')
+      $e_info->{$_->dn}->{disabled} = 1 if defined $e_tmp_entry && $e_tmp_entry->exists('gidNumber')
 	&& $e_tmp_entry->get_value('gidNumber') eq $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
     }
   }

@@ -471,23 +471,22 @@ sub compare {
 
 get current contextCSN of top most object $self->{app}->{cfg}->{ldap}->{base}->{dc}
 
-returns the number of seconds since the Epoch, UTC
+returns the number of seconds since the Epoch, UTC, or undef if it can
+not be read
 
 =cut
 
 sub get_contextCSN ($self) {
-  my ($res, $err);
+  my $res;
   my $search_arg = { base   => $self->{app}->{cfg}->{ldap}->{base}->{dc},
 		     scope  => 'base',
 		     attrs  => [ 'contextCSN' ], };
   my $mesg = $self->search( $search_arg );
-  my $contextCSN = $mesg->entry->get_value( 'contextCSN' );
+  my $contextCSN = $mesg->count ? $mesg->entry->get_value( 'contextCSN' ) : undef;
   # $self->{app}->h_log( $contextCSN );
   if ( $mesg->code ) {
-    #$err = $self->{app}->h_ldap_err($mesg, $search_arg);
-    $self->{app}->h_log( $err );
-  } else {
-    $contextCSN =~ /^(\d{14}(?:\.\d+)?Z)/ or die "Invalid CSN format";
+    $self->{app}->h_log( $self->{app}->h_ldap_err($mesg, $search_arg) );
+  } elsif ( ( $contextCSN // '' ) =~ /^(\d{14}(?:\.\d+)?Z)/ ) {
     my $ccsn = $1;
     my $gt = generalizedTime_to_time($ccsn);
     # $self->{app}->h_log( $gt );

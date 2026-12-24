@@ -21,6 +21,7 @@ use List::Util qw(tail);
 use Math::BigInt;
 use MIME::Base64 qw(decode_base64 encode_base64);
 use Net::CIDR::Set;
+use Net::LDAP::Constant qw( LDAP_NO_SUCH_OBJECT );
 use Net::LDAP::Util qw(ldap_explode_dn escape_dn_value escape_filter_value time_to_generalizedTime generalizedTime_to_time);
 use POSIX qw(strftime :sys_wait_h);
 use Text::Unidecode;
@@ -164,6 +165,26 @@ list would remove the members.
   $app->helper( h_render_err => sub {
 		  my ($self, @err) = @_;
 		  return $self->render( template => 'protected/home', debug => { error => [ @err ] } );
+		});
+
+=head2 h_render_no_entry
+
+  return $c->h_render_no_entry($search, $dn) unless $search->count;
+
+Render the home page with the reason why there is no entry I<$dn> in
+the result I<$search>: it does not exist or can not be read, or the
+LDAP error.
+
+=cut
+
+  $app->helper( h_render_no_entry => sub {
+		  my ($self, $search, $dn) = @_;
+		  $dn //= '';
+		  my $err = $search->code && $search->code != LDAP_NO_SUCH_OBJECT
+		    ? $self->ldap->err($search, 0, $dn)->{html}
+		    : Umi::Html->fmt('No entry <mark>%s</mark>: it was deleted, or you are not allowed to read it. Nothing is changed.', $dn);
+		  $self->h_log($err);
+		  return $self->h_render_err($err);
 		});
 
 =head2 h_pad_base64
