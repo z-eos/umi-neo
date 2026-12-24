@@ -285,6 +285,7 @@ sub get_value  ($self, $a, %o) {
   my $v = $self->{attrs}->{$k};
   return $o{asref} ? [ ref $v ? @$v : $v ] : ref $v ? $v->[0] : $v;
 }
+sub ldif       ($self, %o) { Net::LDAP::Entry->new($self->{dn}, %{$self->{attrs}})->ldif(%o) }
 
 1;
 

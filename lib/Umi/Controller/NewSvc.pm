@@ -31,8 +31,7 @@ sub newsvc ($self) {
   my %schema_all_attributes = map { $_->{name} => $_ } $ldap->schema->all_attributes;
 
   my ($domains, $err) = $ldap->all_hosts;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
 
   ########################
   # RADIUS related stuff #

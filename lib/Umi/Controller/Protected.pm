@@ -146,8 +146,8 @@ sub delete ($self) {
   $msg = $ldap->delete($p->{delete_dn},
 			  exists $p->{delete_recursive} && $p->{delete_recursive} eq 'on' ? 1 : 0);
   push @{$debug{$msg->{status}}}, $msg->{message};
-  $self->stash(debug => \%debug);
   $self->h_log(\%debug);
+  $self->h_flash_debug(\%debug);	# for the page after the redirect
 
   ### alas, this redirect by nature performs a GET request
   return $self
@@ -184,7 +184,15 @@ sub moddn ($self) {
 
 =head1 fire
 
-steps to do on employee firing
+steps to do on employee firing:
+
+  - back up the root account and everything below it, as LDIF, to its
+    umiUserBackup
+  - block the root account
+  - delete everything below it
+
+Each step is done only if the one before succeeded. The result is shown
+on the search page.
 
 =cut
 
@@ -196,12 +204,30 @@ sub fire ($self) {
 
   my $ldap = $self->ldap;
 
+  my %debug;
+  my $done = sub ($status, $message) {
+    push @{$debug{$status}}, $message;
+    $self->h_flash_debug(\%debug);	# for the page after the redirect
+    #################################################################
+    # alas, no POST, this redirect by nature performs a GET request #
+    #################################################################
+    return $self
+      ->redirect_to($self->url_for('search_common')
+		    ->query( search_base_case => $p->{search_base_case},
+			     search_filter => $p->{search_filter},
+			     ldap_subtree => $p->{ldap_subtree} )
+		   );
+  };
+
   my $search_arg = { base => $p->{fire_dn},
 		     scope => 'sub',
 		     attrs => [] };
   # $self->h_log($search_arg);
   my $search = $ldap->search( $search_arg );
-  $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+  if ( $search->code ) {	# no backup, or an incomplete one: stop
+    $self->h_log( $self->h_ldap_err($search, $search_arg) );
+    return $done->( error => $ldap->err($search, 0, $p->{fire_dn})->{html} );
+  }
 
   my ($ldif, $root_e);
   foreach ($search->entries) {
@@ -246,27 +272,14 @@ sub fire ($self) {
 
   push @$changes, replace => $replace;
 
-  # !!! TODO TO FINISH ERROR HANDLING !!!
   # $self->h_log($changes);
   my $msg = $ldap->modify($p->{fire_dn}, $changes);
   $self->h_log($msg);
-  if ( $msg->{status} eq 'ok' ) {
-    $self->session(debug => {$msg->{status} => [ $msg->{message} ]});
+  return $done->( $msg->{status}, $msg->{message} ) if $msg->{status} ne 'ok';
+  push @{$debug{ok}}, $msg->{message};
 
-    $msg = $ldap->delete($p->{fire_dn}, 1, 'children');
-    push @{$self->session->{debug}->{$msg->{status}}}, $msg->{message};
-
-    #################################################################
-    # alas, no POST, this redirect by nature performs a GET request #
-    #################################################################
-    return $self
-      ->redirect_to($self->url_for('search_common')
-		    ->query( search_base_case => $p->{search_base_case},
-			     search_filter => $p->{search_filter},
-			     ldap_subtree => $p->{ldap_subtree} )
-		   );
-  }
-
+  $msg = $ldap->delete($p->{fire_dn}, 1, 'children');
+  return $done->( $msg->{status}, $msg->{message} );
 }
 
 =head2 block
@@ -1720,6 +1733,7 @@ the project exists or can not be added, nothing else is created.
 sub project_new ($self) {
   my $ldap = $self->ldap;
   my ($employees, $err) = $ldap->all_users;
+  return $self->h_render_err(@$err) if defined $err;
   my $cf  = $self->{app}->{cfg}->{ldap};
   my $par = $self->req->params->to_hash;
   $self->stash(project_new_params => $par, employees => $employees);
@@ -1850,7 +1864,7 @@ sub project_modify ($self) {
 
   ### EMPLOYEES: team member select elements
   my ($employees, $err) = $ldap->all_users;
-  push @{$debug->{$err->{status}}}, $err->{message} if defined $err;
+  return $self->h_render_err(@$err) if defined $err;
   $self->stash( debug => $debug, employees => $employees, from_ldap => $from_ldap,
 		from_form => $from_form, proj => $self->stash->{proj}, project_team_roles => \@roles );
 
@@ -2281,13 +2295,11 @@ sub sargon ($self) {
 
   my ($sargonUser, $groups, $sargonHost, $err);
   ($sargonUser, $err) = $ldap->all_users;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
   ($groups, $err) = $ldap->all_groups;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
   ($sargonHost, $err) = $ldap->all_hosts;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
+  return $self->h_render_err(@$err) if defined $err;
 
   $p->{sargonMount} = [$p->{sargonMount}] if exists $p->{sargonMount} && ref($p->{sargonMount}) ne 'ARRAY';
   $p->{sargonMount} = [''] if ! exists $p->{sargonMount};
@@ -2359,15 +2371,13 @@ sub sudo ($self) {
 
   my ($msg, $sudoUser, $groups, $sudoHost, $err);
   ($sudoUser, $err) = $ldap->all_users;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
   unshift @$sudoUser, '', 'ALL';
   ($groups, $err) = $ldap->all_groups;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
   unshift @$groups, '', 'ALL';
   ($sudoHost, $err) = $ldap->all_hosts;
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
+  return $self->h_render_err(@$err) if defined $err;
   unshift @$sudoHost, '', 'ALL';
 
   $p->{sudoCommand} = [$p->{sudoCommand}] if exists $p->{sudoCommand} && ref($p->{sudoCommand}) ne 'ARRAY';
@@ -2684,8 +2694,7 @@ sub docker_registry_group ($self) {
     with => 'svc',
     svc  => { as => 'web@tools.norse.co', rest => '(objectClass=uidObject)' }
   });
-  push @{$debug{$err->{status}}}, $err->{message}->{html} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
 
   my @members_orig = sort map { $_->[1] } @$memberUid;
 
@@ -3067,8 +3076,7 @@ sub docker_registry_namespace ($self) {
 
   my ($search, $search_arg);
   my ($memberUid_orig, $err) = $ldap->all_users({with => 'svc', svc => {as => 'web@tools.norse.co', rest => '(objectClass=uidObject)'}});
-  push @{$debug{$err->{status}}}, $err->{message} if defined $err;
-  undef $err;
+  return $self->h_render_err(@$err) if defined $err;
 
   my @memberUid_orig = sort map { $_->[1] } @$memberUid_orig;
 

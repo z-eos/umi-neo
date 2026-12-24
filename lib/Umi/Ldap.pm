@@ -284,7 +284,12 @@ Change the directory. All four return the same hash:
   message   the text to show, markup (L<Umi::Html>) or plain
 
 A recursive C<delete> removes the entries found in I<$scope>, default
-C<sub>, deepest first, and returns the result of the last one.
+C<sub>, deepest first. It goes on when an entry can not be deleted, but
+does not try the entries above that one. I<status> is error if any
+entry failed, I<code> is that of the first failure, and I<message>
+gives the numbers deleted and not deleted, the entries kept and the
+LDAP error of each one that failed. When the search for the entries
+fails or is cut by a size limit, nothing is deleted.
 
 =cut
 
@@ -304,42 +309,60 @@ sub add {
 sub delete {
   my ($self, $dn, $recursively, $scope) = @_;
   return _result( error => LDAP_UNWILLING_TO_PERFORM, $self->refused(delete => $dn) ) if $READ_ONLY;
-  $recursively = 0 if ! defined $recursively;
-  $scope = 'sub' if ! defined $scope;
-  my ($entries, $msg, $return, $search);
 
   # !! to add it latter # my $g_mod = $self->del_from_groups($dn);
   # !! to add it latter # push @{$return->{error}}, $g_mod->{error} if defined $g_mod->{error};
 
-  if ($recursively) {
-    $search = $self->search({ base => $dn, filter => '(objectclass=*)', scope => $scope });
-    ## taken from perl-ldap/contrib/recursive-ldap-delete.pl
-    # delete the entries found in a sorted way:
-    # those with more "," (= more elements) in their DN, which are deeper in the DIT, first
-    # trick for the sorting: tr/,// returns number of , (see perlfaq4 for details)
-    @$entries = sort { $b->dn =~ tr/,// <=> $a->dn =~ tr/,// } $search->entries();
-    if ( ! @$entries ) {
-      return _result( ok => $search->code, 'DN: ' . $dn . ' has nothing to delete' ) if ! $search->code;
-      return _result( $search->code == LDAP_NO_SUCH_OBJECT ? 'warn' : 'error',
-		      $search->code, $self->err( $search, 0, $dn )->{html} );
-    }
-  } else {
-    $entries = [ $dn ];
+  my $msg;
+  if ( ! $recursively ) {
+    $msg = $self->ldap->delete($dn);
+    return _result( ok => $msg->code, 'DN: ' . $dn . ' has been successfully deleted' )
+      if $msg->code == LDAP_SUCCESS;
+    return _result( $msg->code == LDAP_NO_SUCH_OBJECT ? 'warn' : 'error',
+		    $msg->code, $self->err( $msg, 0, $dn )->{html} );
   }
 
-  foreach my $e (@$entries) {
+  $scope //= 'sub';
+  my $search = $self->search({ base => $dn, filter => '(objectclass=*)', scope => $scope, attrs => [ '1.1' ] });
+  # an incomplete answer (size limit) is an error too: delete nothing
+  return _result( $search->code == LDAP_NO_SUCH_OBJECT ? 'warn' : 'error',
+		  $search->code, $self->err( $search, 0, $dn )->{html} ) if $search->code;
+
+  ## taken from perl-ldap/contrib/recursive-ldap-delete.pl
+  # delete the entries found in a sorted way:
+  # those with more "," (= more elements) in their DN, which are deeper in the DIT, first
+  # trick for the sorting: tr/,// returns number of , (see perlfaq4 for details)
+  my @dns = sort { $b =~ tr/,// <=> $a =~ tr/,// } map { $_->dn } $search->entries;
+  return _result( ok => LDAP_SUCCESS, 'DN: ' . $dn . ' has nothing to delete' ) if ! @dns;
+
+  my ($deleted, $code, @failed, @gone, @kept, @err) = (0);
+  foreach my $e (@dns) {
+    # not a leaf as long as an entry below it is there
+    if ( grep { /,\Q$e\E\z/i } @failed ) {
+      push @kept, $e;
+      next;
+    }
     $msg = $self->ldap->delete($e);
-    # $self->{app}->h_log($self->err($msg));
     if ( $msg->code == LDAP_SUCCESS ) {
-      $return = _result( ok => $msg->code, 'DN: ' . $dn . ' has been successfully deleted' );
+      $deleted++;
     } elsif ( $msg->code == LDAP_NO_SUCH_OBJECT ) {
-      $return = _result( warn => $msg->code, $self->err( $msg, 0, $dn )->{html} );
+      push @gone, $e;
     } else {
-      $return = _result( error => $msg->code, $self->err( $msg, 0, $dn )->{html} );
+      push @failed, $e;
+      push @err, $self->err( $msg, 0, $e )->{html};
+      $code //= $msg->code;
     }
   }
 
-  return $return;
+  my $what = $scope eq 'sub' ? 'DN: %s' : 'entries below DN: %s';
+  my $html = Umi::Html->fmt("$what: %s deleted, %s not deleted", $dn, $deleted, @failed + @kept);
+  $html .= Umi::Html->fmt('<br>already gone: <mark>%s</mark>', $_) foreach @gone;
+  $html .= Umi::Html->fmt('<br>kept, an entry below it could not be deleted: <mark>%s</mark>', $_) foreach @kept;
+  $html .= join '', map { "<hr>$_" } @err;
+
+  return _result( @failed ? 'error' : @gone ? 'warn' : 'ok',
+		  $code // ( @gone ? LDAP_NO_SUCH_OBJECT : LDAP_SUCCESS ),
+		  Umi::Html->new($html) );
 }
 
 sub modify {
@@ -699,7 +722,7 @@ sub get_cert {
     # $self->{app}->h_log( $search_arg );
     if ( $msg->code && $msg->code != LDAP_NO_SUCH_OBJECT ) {
       $self->{app}->h_log( $self->{app}->h_ldap_err($msg, $search_arg) );
-      $err = $self->{app}->h_ldap_err($msg, $search_arg)->{html};
+      $err = $self->{app}->h_ldap_err($msg, $search_arg);
     } elsif ( $msg->count && $msg->count > 0 && ! $msg->entry->exists($attr) ) {
       $err = 'attribute ' . $attr . ' does not exist';
       $self->{app}->h_log( $err );
@@ -855,9 +878,10 @@ sub all_hosts {
 
 =head2 all_groups
 
-get all hosts used in ou=machines and ou=Netgroups
+  ($groups, $err) = $ldap->all_groups;
 
-return array/ref of group names arrayref and error (if any)
+The names of all groups under ldap.base.group. I<$err> as for
+L</all_hosts>.
 
 =cut
 
@@ -867,7 +891,7 @@ sub all_groups ($self) {
   $mesg = $self->search( $search_arg );
   if ( $mesg->code && $mesg->code != 32 ) {
     $self->{app}->h_log( $self->{app}->h_ldap_err($mesg, $search_arg) );
-    $err = $self->{app}->h_ldap_err($mesg, $search_arg);
+    $err = [ $self->{app}->h_ldap_err($mesg, $search_arg) ];
   } else {
     @$res = map { $_->get_value('cn') } $mesg->sorted('cn');
   }
@@ -883,7 +907,7 @@ get all active (not disabled) users list of categories
     ssh            ssh service accounts only
     web            web service accounts only
 
-return all, unique users arrayref and error (if any)
+return all, unique users arrayref and I<$err> as for L</all_hosts>
 
 =cut
 
@@ -936,7 +960,7 @@ sub all_users {
   $mesg = $self->search( $o->{$arg->{with}} );
   if ( $mesg->code && $mesg->code != 32 ) {
     $self->{app}->h_log( $self->{app}->h_ldap_err($mesg, $o->{$arg->{with}}) );
-    $err = $self->{app}->h_ldap_err($mesg, $o->{$arg->{with}});
+    $err = [ $self->{app}->h_ldap_err($mesg, $o->{$arg->{with}}) ];
   } else {
     # $self->{app}->h_log( $mesg->as_struct );
     my ($i, %seen, $res);
