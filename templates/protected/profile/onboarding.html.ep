@@ -78,24 +78,31 @@
 % {
 
   % my $key = stash->{k_gpg};
+  % my $root_pwd_changed = stash->{root_pwd_changed};
+  % my $all_done = $root_pwd_changed && ! @{ ( stash->{debug} // {} )->{error} // [] };
   <table class="table table-sm table-borderless table-responsive caption-top mt-3" id="services">
     <caption>
-      <div class="alert alert-success my-5" role="alert">
-	<h4 class="alert-heading"><i class="fa-solid fa-circle-exclamation"></i> Complete successfully!
+      <div class="alert alert-<%= $all_done ? 'success' : 'warning' %> my-5" role="alert">
+	<h4 class="alert-heading"><i class="fa-solid fa-circle-exclamation"></i> <%= $all_done ? 'Complete successfully!' : 'Completed with errors, see the messages on this page' %>
 	  <p class="my-4">please, backup all bellow credentials, this page is ephemeral, temporary and non-persistent, and will be lost on refresh</p>
 	  <br />
 	  <i class="fa-solid fa-circle-check"></i> Save onboarding results as text/plain file
 	  %== h_btns_cp_save_from_element( 'onboarding', 'onboarding-' . $onboarding_ts . '.txt', 'btn btn-info btn-sm', 'ps-2' );
       </div>
 
+      % if ( ! $root_pwd_changed ) {
+      <div class="alert alert-warning" role="alert">
+	<h4 class="alert-heading"><i class="fa-solid fa-fingerprint"></i> Your profile password is not changed, the old one is still valid</h4>
+      </div>
+      % } else {
       <div class="alert alert-light" role="alert">
-	<h4 class="alert-heading"><i class="fa-solid fa-fingerprint"></i> Your profile password is been changed!</h4>
+	<h4 class="alert-heading"><i class="fa-solid fa-fingerprint"></i> Your profile password has been changed!</h4>
 	<br />
-	%#<p class="">do backup your profile new password: <mark><%= stash->{root_pwd} %></mark></p>
 	<p class="">do backup your profile new password:</p>
 	%== h_btns_cp_save_from_element( 'root_pwd', 'root_pwd-' . $key->{send_key}->{pgpKeyCreateTime} . '.asc', 'btn btn-info btn-sm', 'mb-2' );
 	<pre id="root_pwd" class="user-select-all umi-text-tiny"><%= $key->{enc}->{root} %></pre>
       </div>
+      % }
     </caption>
     % my $class_th = 'px-3 text-uppercase umi-text-bg-teal';
 
@@ -162,6 +169,10 @@
 	    <td class=""><%= $entry->{fqdn} %></td>
 	    <td></td>
 	  </tr>
+	  % if ( $entry->{failed} ) {
+	  <tr><td></td><td colspan="2" class="text-warning">no account was created, see the messages on this page</td></tr>
+	  % next;
+	  % }
 	  <tr class="">
 	    <th class="text-end">login:</th>
 	    <td class=""><%= $entry->{svc_details}->{uid} %></td>
@@ -216,7 +227,7 @@
 
   </table>
 
-  % session(expires => 1);
+  % session(expires => 1) if $root_pwd_changed;
 
 </div>
 

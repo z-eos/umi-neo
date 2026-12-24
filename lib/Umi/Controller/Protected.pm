@@ -2107,6 +2107,10 @@ ui.onboarding.services, an SSH and a GPG key, and a new password of the
 root account. Can be repeated, for a lost password or key. The POST has
 no parameters; any sent are ignored.
 
+The keys are made first; if that fails, nothing is changed. The password
+of the root account is replaced last. The page shows what was done, with
+the passwords encrypted with the new GPG key, and is not to be cached.
+
 structure of svc_details
 
     $svc_details = {
@@ -2115,6 +2119,7 @@ structure of svc_details
 	added  => [        # present only if exists == 0 and new entries were added
 	  {
 	    fqdn        => $fqdn,          # fully qualified domain name (associatedDomain)
+	    failed      => 1,              # only if the account was not created; no svc_details then
 	    svc_details => {
 	      uid          => $uid,        # login name generated or supplied
 	      userPassword => $cleartext,  # cleartext password, if generated (or cert CN, if cert-based)
@@ -2148,8 +2153,6 @@ sub onboarding ($self) {
   return $self->h_render_no_entry($search, $dn) unless $search->count;
   my $root = $search->entry;
 
-  $self->stash( is_submited => 1 );
-
   my (%debug, $service);
   my $svcs = $self->{app}->{cfg}->{ui}->{onboarding}->{services};
   # $self->h_log($svcs);
@@ -2181,13 +2184,31 @@ sub onboarding ($self) {
 
   $self->stash( debug => \%debug );
 
-  ########################
-  # Generate SSH keypair #
-  ########################
-  my $k_ssh = $self->h_keygen_ssh;
-  # $self->stash(debug => $k_ssh->{debug});
-  # $self->h_log($k_ssh);
-  # $self->h_log(\%debug);
+  ###########################################################
+  # Keys and the new root password first: if any of it fails #
+  # nothing is written, no password is lost (B49)            #
+  ###########################################################
+  my $root_pwd = $self->h_pwdgen;
+  my $user     = $self->session->{user_obj};
+  my ($k_ssh, $k_gpg);
+  my $ok = eval {
+    $k_ssh = $self->h_keygen_ssh;
+    $k_gpg = $self->h_keygen_gpg({ name => { real  => join(' ', grep { defined } @$user{qw(givenname sn)}),
+					     email => $user->{mail} // 'mail is absent' },
+				   to_enc => { root => $root_pwd->{clear} } });
+    1;
+  };
+  my @key_err = ( $ok ? () : "$@",
+		  map { ref $_ eq 'ARRAY' ? @$_ : () } $k_ssh->{error}, $k_ssh->{debug}->{error}, $k_gpg->{debug}->{error} );
+  if ( ! $ok || ! $k_ssh->{private} || ! $k_ssh->{public} || ! $k_gpg->{private} || ! $k_gpg->{send_key}
+       || ! ( $k_gpg->{enc} // {} )->{root} ) {
+    $self->stash( debug => { error => [ 'The keys could not be made. Nothing is changed, your password is the same.', @key_err ] } );
+    return $self->render(template => 'protected/profile/onboarding');
+  }
+
+  $self->stash( is_submited => 1 );
+  # private keys and passwords: for this page view only
+  $self->res->headers->cache_control('no-store');
 
   my ($svc_details, $br, $s);
 
@@ -2204,8 +2225,12 @@ sub onboarding ($self) {
       if ( $service->{$svc}->{exists} == 0 ) {
 	$br = $self->h_branch_add_if_not_exists($p, $ldap, $root, \%debug, $dry_run);
 	$s = $self->h_service_add_if_not_exists($p, $ldap, $root, $br, \%debug, $dry_run);
-	push @{$svc_details->{$svc}->{added}}, { fqdn => $d, svc_details => $s->{svc_details} };
-	$to_enc{ 'svc_' . $svc . $d . $s->{svc_details}->{uid} } = $s->{svc_details}->{userPassword};
+	if ( defined $s->{msg} && $s->{msg}->{status} eq 'ok' ) {
+	  push @{$svc_details->{$svc}->{added}}, { fqdn => $d, svc_details => $s->{svc_details} };
+	  $to_enc{ 'svc_' . $svc . $d . $s->{svc_details}->{uid} } = $s->{svc_details}->{userPassword};
+	} else {
+	  push @{$svc_details->{$svc}->{added}}, { fqdn => $d, failed => 1 };
+	}
       } elsif ( $svc eq 'ssh-acc' ) {
 	$op_dn = sprintf('uid=%s,authorizedService=%s@%s,%s',
 			 escape_dn_value(lc(sprintf("%s.%s", $self->session->{user_obj}->{givenname}, $self->session->{user_obj}->{sn}))),
@@ -2222,33 +2247,14 @@ sub onboarding ($self) {
 
     $svc_details->{$svc}->{exists} = $service->{$svc}->{exists} == 1 ? 1 : 0;
   }
-  # $self->h_log('DEBUG: ONBOARDING: ssh keypair generated');
+  # passwords of the accounts created, for the page
+  my $enc = $self->h_gpg_encrypt($k_gpg->{fingerprint}, \%to_enc);
+  $k_gpg->{enc}->{$_} = $enc->{enc}->{$_} foreach keys %{$enc->{enc}};
+  push @{$debug{error}}, @{$enc->{error}} if @{$enc->{error}};
 
-  my $root_pwd = $self->h_pwdgen;
-  $to_enc{root} = $root_pwd->{clear};
-  # $self->h_log($root_pwd);
-  # $self->h_log(\%to_enc);
-  if ( $dry_run == 0 ) {
-    $mesg = $ldap->modify( $dn,
-			   [ replace => [ userPassword => $root_pwd->{ssha} ] ] );
-    push @{$debug{$mesg->{status}}}, $mesg->{message};
-  }
-  # $self->h_log('DEBUG: ONBOARDING: root obj password re-generated');
-
-  ##################################################
-  # Generate GPG keypair and uload GPG key to LDAP #
-  ##################################################
-  my $k_gpg = $self->h_keygen_gpg({ name => {
-					     real  => sprintf("%s %s",
-							      $self->session->{user_obj}->{givenname},
-							      $self->session->{user_obj}->{sn}) // "name is absent",
-					     email => $self->session->{user_obj}->{mail} // "mail is absent"
-					    },
-				    to_enc => \%to_enc
-				  });
-  # $self->stash(debug => $k_gpg->{debug});
-  # $self->h_log($k_gpg);
-
+  #############################
+  # Add the GPG key to LDAP   #
+  #############################
   if ( $dry_run == 0 && exists $k_gpg->{send_key} ) {
     $op_dn = sprintf("pgpCertID=%s,%s",
 		     $k_gpg->{send_key}->{pgpCertID},
@@ -2263,11 +2269,21 @@ sub onboarding ($self) {
   }
   # $self->h_log('DEBUG: ONBOARDING: gpg keypair generated');
 
+  ##########################################
+  # Root account password, the last change #
+  ##########################################
+  my $root_pwd_changed = 0;
+  if ( $dry_run == 0 ) {
+    $mesg = $ldap->modify( $dn, [ replace => [ userPassword => $root_pwd->{ssha} ] ] );
+    push @{$debug{$mesg->{status}}}, $mesg->{message};
+    $root_pwd_changed = $mesg->{status} eq 'ok' ? 1 : 0;
+  }
+
   delete $debug{ok};
   delete $service->{$_}->{acc} foreach (keys %$service);
 
   $self->stash( debug => \%debug,
-		root_pwd => $root_pwd->{clear},
+		root_pwd_changed => $root_pwd_changed,
 		svc_added => $svc_details,
 		k_gpg => $k_gpg,
 		k_ssh => $k_ssh );

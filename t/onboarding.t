@@ -1,10 +1,12 @@
 # -*- mode: cperl; eval: (follow-mode 1); -*-
 #
-# onboarding: only for the logged in user (S14)
+# onboarding: only for the logged in user (S14), keys before any change
+# (B49), the page shows what was done (B50) and is not cached (S20)
 
 use Mojo::Base -strict, -signatures;
 
 use Test::More;
+use File::Temp qw( tempdir );
 use File::Which qw( which );
 use lib 't/lib';
 use Test::Umi qw( fake_ldap );
@@ -59,6 +61,46 @@ subtest 'GET only shows the form' => sub {
   $t->get_ok('/onboarding?x=1')->status_is(200)->element_exists('form[action="/onboarding"]')
     ->content_unlike(qr/BEGIN PGP/);
   is_deeply writes(), [], 'nothing written';
+};
+
+subtest 'all done' => sub {
+  login();
+  onboard()->content_like(qr/Complete successfully/)->content_like(qr/password has been changed/)
+    ->header_is('Cache-Control' => 'no-store');
+  is scalar( () = $t->tx->res->body =~ /BEGIN PGP MESSAGE/g ), 5, 'passwords: root account and four services';
+  is writes()->[-1]->[1], $ME, 'password of the root account is changed last';
+  $t->get_ok('/profile')->status_is(302, 'the session is over');
+};
+
+subtest 'keys can not be made: nothing changed' => sub {
+  my $dir = tempdir(CLEANUP => 1);
+  foreach my $have ( [ 'ssh-keygen' ], [ 'gpg' ] ) {
+    login();
+    symlink which($_), "$dir/$_" foreach @$have;
+    {
+      local $ENV{PATH} = $dir;
+      onboard()->content_like(qr/Nothing is changed/, "only @$have there")->content_unlike(qr/BEGIN/);
+    }
+    unlink "$dir/$_" foreach @$have;
+    is_deeply writes(), [], '... nothing written';
+    $t->get_ok('/profile')->status_is(200, '... still logged in');
+  }
+};
+
+subtest 'root account password refused' => sub {
+  login();
+  $S->{mod_fail} = qr/^\Q$ME\E$/;
+  onboard()->content_unlike(qr/Complete successfully/)->content_unlike(qr/password has been changed/)
+    ->content_like(qr/Completed with errors/)->content_like(qr/not changed, the old one is still valid/);
+  is scalar( () = $t->tx->res->body =~ /BEGIN PGP MESSAGE/g ), 4, 'only the passwords in use are shown';
+  $t->get_ok('/profile')->status_is(200, 'still logged in');
+};
+
+subtest 'service account refused' => sub {
+  login();
+  $S->{add_fail} = qr/^uid=plain,authorizedService=gitlab/;
+  onboard()->content_like(qr/Completed with errors/)->content_like(qr/no account was created/);
+  is scalar( () = $t->tx->res->body =~ /BEGIN PGP MESSAGE/g ), 4, 'no password for it';
 };
 
 done_testing;

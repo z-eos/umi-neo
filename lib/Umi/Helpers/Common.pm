@@ -1140,6 +1140,34 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 		  return $res;
 		});
 
+=head2 h_gpg_encrypt
+
+  my $res = $c->h_gpg_encrypt($fingerprint, { $name => $text, ... });
+
+Encrypt each I<$text> with the key I<$fingerprint>, made by
+L</h_keygen_gpg> earlier in the same request. Returns
+
+  enc     { $name => $pgp_message }, only what was encrypted
+  error   [ $text, ... ], empty on success
+
+=cut
+
+  $app->helper( h_gpg_encrypt => sub {
+		  my ($self, $fingerprint, $to_enc) = @_;
+		  my $res = { enc => {}, error => [] };
+		  my @run = ( which('gpg') // 'gpg', '--no-tty', '--yes', '--quiet', '--status-fd=2',
+			      '--armor', '--encrypt', '--recipient', $fingerprint );
+		  foreach my $name (sort keys %$to_enc) {
+		    my ($stdout, $stderr);
+		    if ( run \@run, \$to_enc->{$name}, \$stdout, '2>', \$stderr ) {
+		      $res->{enc}->{$name} = $stdout;
+		    } else {
+		      push @{$res->{error}}, sprintf('gpg: %s not encrypted, exit code %s: %s', $name, $? >> 8, $stderr // '');
+		    }
+		  }
+		  return $res;
+		});
+
 =head2 h_keygen_gpg
 
   my $res = $c->h_keygen_gpg({ key_type => 'eddsa', bits => 4096, send_key => 0 });
@@ -1346,17 +1374,9 @@ END_INPUT
 		  # Encrypt $arg->{to_enc} if it is not an empty hash: {} #
 		  #########################################################
 		  if ( !$? && ref($arg->{to_enc}) eq 'HASH' && %{$arg->{to_enc}} ) {
-		    foreach (keys %{$arg->{to_enc}}) {
-		      $stdout = $stderr = undef;
-		      @run = (@gpg, '--armor', '--encrypt', '--recipient', $arg->{fingerprint});
-		      # $self->h_log(\@run);
-		      $exitcode = run \@run, \$arg->{to_enc}->{$_}, \$stdout, '2>', \$stderr;
-		      push @{$res->{debug}->{error}},  $? >> 8, $stderr unless $exitcode;
-		      $res->{enc}->{$_} = $stdout;
-		      # $self->h_log($stdout);
-		      # $self->h_log($stderr);
-		    }
-		    # $self->h_log($res->{enc});
+		    my $enc = $self->h_gpg_encrypt($arg->{fingerprint}, $arg->{to_enc});
+		    $res->{enc} = $enc->{enc};
+		    push @{$res->{debug}->{error}}, @{$enc->{error}} if @{$enc->{error}};
 		  }
 
 		  #############################
