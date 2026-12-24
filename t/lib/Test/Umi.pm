@@ -235,6 +235,8 @@ use Mojo::Base -strict, -signatures;
 sub all_objectclasses ($self) { @{ $self->{objectclasses} // [] } }
 sub objectclass       ($self, $n) { ( grep { lc $_->{name} eq lc $n } $self->all_objectclasses )[0] }
 sub all_attributes    ($self) { @{ $self->{attributes}    // [] } }
+sub attribute         ($self, $n) { ( grep { lc $_->{name} eq lc $n } $self->all_attributes )[0] }
+sub matchingrule_for_attribute ($self, $n, $type) { ( $self->attribute($n) // {} )->{$type} }
 sub all_syntaxes      ($self) { @{ $self->{syntaxes}      // [] } }
 
 package Test::Umi::FakeLDAP::Msg;

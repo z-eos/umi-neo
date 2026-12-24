@@ -35,9 +35,11 @@ sub new_grp ($self) {
   my $v = $self->validation;
   return $self->render(template => 'protected/group/new_grp') unless $v->has_data;
 
-  my $re_cn = qr/^[[:alnum:]]+$/;
+  # UNIX group name in POSIX portable characters, not like a number
+  my $re_cn = qr/^[A-Za-z_][A-Za-z0-9._-]{0,31}\z/;
   $v->required('cn')->like($re_cn);
-  $v->error( cn => ['ASCII alnum characters only'] ) if $v->error('cn');
+  $v->error( cn => ['Up to 32 characters: A-Z a-z 0-9 . - _, the first one a letter or _'] ) if $v->error('cn');
+  return $self->render(template => 'protected/group/new_grp') if $v->has_error;
 
   my $attrs = {
 	       objectClass => $self->{app}->{cfg}->{ldap}->{objectClass}->{group},

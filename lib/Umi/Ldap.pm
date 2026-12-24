@@ -240,6 +240,8 @@ sub search {
      scope     => $a->{scope}     // $cf->{defaults}->{scope}     // 'sub',
      sizelimit => $a->{sizelimit} // $cf->{defaults}->{sizelimit} // 0,
      timelimit => $a->{timelimit} // $cf->{defaults}->{timelimit} // 0,
+     # attributes not to decode, instead of those set in new()
+     ( defined $a->{raw} ? ( raw => $a->{raw} ) : () ),
     };
 
   # $self->{log}->debug(dumper($o));
@@ -1092,71 +1094,159 @@ sub ldif_read {
 
 =head2 undo_al
 
-generate LDIF to undo actions of accesslog object
+  $res = $ldap->undo_al($dn);
 
-on input expects DN of an object in cn=accesslog
+LDIF that undoes the write logged in I<$dn>, an entry of cn=accesslog
+(slapo-accesslog(5)), for ldif_read(). Returns C<{ ldif =E<gt> $ldif }>
+or C<{ err =E<gt> $message }>.
 
-returns LDIF to undo changes done in the object
+  add      the entry is deleted
+  delete   the entry is added with its old attributes
+  modrdn   the entry goes back to its old name and place
+  modify   values added are deleted, values deleted are added; an
+           attribute replaced, or deleted as a whole, gets its old
+           values back, whatever was written to it later
+
+Old values come from C<reqOld>: the overlay writes it for the entries
+matching C<olcAccessLogOld>. Without the old values needed there is no
+LDIF, and I<err> names the attributes. Attributes maintained by the
+server are left out.
 
 =cut
 
-sub undo_al {
-  my ($self, $dn_to_undo) = @_;
-  my %mod_type = ( add => 'delete', delete => 'add', modify => 'modify' );
-  my $res;
-  my $search_arg = {
-		    base   => $dn_to_undo,
-		    scope => 'base',
-		    attrs  => [qw{reqDN reqMod reqType}]
-		   };
-  $self->{app}->h_log($search_arg);
+sub undo_al ($self, $dn) {
+  return { err => 'Undo: no accesslog entry given' } if ( $dn // '' ) eq '';
+
+  # reqMod and reqOld can hold binary values, which decoding would break
+  my $search_arg = { base   => $dn, scope => 'base', raw => qr/^req(?:Mod|Old)$/i,
+		     attrs  => [qw( reqDN reqMod reqOld reqType reqResult
+				    reqNewRDN reqNewSuperior )] };
   my $mesg = $self->search( $search_arg );
-  if ( $mesg->code && $mesg->code != 32 ) {
-    $self->{app}->h_log( $self->{app}->h_ldap_err($mesg, $search_arg) );
-    $res->{err} = $self->{app}->h_ldap_err($mesg, $search_arg);
+  if ( $mesg->code && $mesg->code != LDAP_NO_SUCH_OBJECT ) {
+    my $err = $self->{app}->h_ldap_err($mesg, $search_arg);
+    $self->{app}->h_log($err);
+    return { err => $err };
+  }
+  my $al = $mesg->entry;
+  return { err => Umi::Html->fmt('Undo: <mark>%s</mark> is not in the access log', $dn) }
+    unless defined $al && $al->exists('reqDN');
+
+  my $type   = $al->get_value('reqType') // '';
+  my $req_dn = $al->get_value('reqDN');
+  return { err => Umi::Html->fmt('Undo: this %s of <mark>%s</mark> failed (code %s), nothing was changed',
+				 $type, $req_dn, $al->get_value('reqResult')) }
+    if $al->get_value('reqResult');
+
+  my $undo = Net::LDAP::Entry->new;
+  $undo->dn($req_dn);
+
+  if ( $type eq 'add' ) {
+    $undo->changetype('delete');
+
+  } elsif ( $type eq 'delete' ) {
+    my $old = $self->_al_old($al);
+    return { err => Umi::Html->fmt('Undo: the access log has no old values of <mark>%s</mark>, it can not be restored', $req_dn) }
+      unless exists $old->{objectclass};
+    $undo->changetype('add');
+    $undo->add( $_->{attr} => $_->{val} )
+      foreach grep { ! $self->_al_by_server($_->{attr}) } map { $old->{$_} } sort keys %$old;
+
+  } elsif ( $type =~ /^modr?dn$/ ) {
+    my ($rdn, $parent) = $req_dn =~ /^((?:[^,\\]|\\.)+),(.*)$/s;
+    my $superior = $al->get_value('reqNewSuperior');
+    $undo->dn( join(',', $al->get_value('reqNewRDN'), $superior // $parent) );
+    $undo->changetype('modrdn');
+    $undo->add( newrdn => $rdn, deleteoldrdn => 1 );
+    $undo->add( newsuperior => $parent ) if defined $superior;
+
+  } elsif ( $type eq 'modify' ) {
+    my ($changes, $missing) = $self->_al_undo_modify($al);
+    return { err => Umi::Html->fmt('Undo: the access log has no old values of %s, <mark>%s</mark> can not be restored',
+				   join(', ', @$missing), $req_dn) }
+      if @$missing;
+    return { err => Umi::Html->fmt('Undo: nothing to undo, only attributes maintained by the server were changed in <mark>%s</mark>', $req_dn) }
+      unless @$changes;
+    $undo->changetype('modify');
+    foreach (@$changes) {
+      my ($op, $attr, $val) = @$_;
+      $undo->$op( $attr => $val );
+    }
+
   } else {
-    $self->{app}->h_log($mesg->as_struct);
-    my $al = $mesg->entry;
-    my @ldif = ( 'dn: ' . $al->get_value('reqDN'), 'changetype: ' . $mod_type{$al->get_value('reqType')} );
-    my %chg;
-
-    foreach (@{$al->get_value('reqMod', asref => 1)}) {
-      if ( my ($attr,$op,$val) = $_ =~ m/^(\S+):([=+-])\s+(.+)$/ ) {
-	push @{$chg{$op}{$attr}}, $val
-	  if $attr !~ /^creat|modif|entry|structural/;
-      }
-    }
-    # $self->{app}->h_log(\%chg);
-
-    if ( $chg{'-'} ) {
-      foreach my $i (keys %{ $chg{'-'} }) {
-	push @ldif,
-	  "add: $i",
-	  map { "$i: $_" } @{ $chg{'-'}{$i} };
-	push @ldif, '-';
-      }
-    }
-    if ( $chg{'+'} ) {
-      foreach my $i (keys %{ $chg{'+'} }) {
-	push @ldif,
-	  "delete: $i",
-	  map { "$i: $_" } @{ $chg{'+'}{$i} };
-	push @ldif, '-';
-      }
-    }
-    if ( $chg{'='} ) {
-      foreach my $i (keys %{ $chg{'='} }) {
-	push @ldif,
-	  "delete: $i",
-	  map { "$i: $_" } @{ $chg{'='}{$i} };
-	push @ldif, '-';
-      }
-    }
-    $res->{ldif} = join("\n", @ldif);
-    $self->{app}->h_log($res);
+    return { err => Umi::Html->fmt('Undo: <mark>%s</mark> can not be undone', $type) };
   }
 
-  return $res;
+  return { ldif => $undo->ldif( change => 1, wrap => 78 ) =~ s{^\n+}{}r };
+}
+
+# old values in accesslog entry $al: lc attribute => { attr, val => [] }
+sub _al_old ($self, $al) {
+  my %old;
+  foreach ( @{ $al->get_value('reqOld', asref => 1) // [] } ) {
+    my ($attr, $val) = /^([^:]+): ?(.*)$/s or next;
+    $old{lc $attr}->{attr} = $attr;
+    push @{$old{lc $attr}->{val}}, $val;
+  }
+  return \%old;
+}
+
+# the definition of an attribute, options like ;binary aside, or undef
+sub _al_schema ($self, $attr) {
+  $self->{al_schema} //= $self->schema;
+  return $self->{al_schema} ? $self->{al_schema}->attribute( $attr =~ s/;.*//r ) : undef;
+}
+
+# maintained by the server, can not be written
+sub _al_by_server ($self, $attr) {
+  return 1 if $attr =~ /^(?:structuralObjectClass|entry(?:UUID|CSN|DN)|creatorsName|createTimestamp|modifiersName|modifyTimestamp)$/i;
+  my $def = $self->_al_schema($attr) or return 0;
+  return $def->{'no-user-modification'} ? 1 : 0;
+}
+
+# one value can be deleted only with an equality rule (jpegPhoto has none)
+sub _al_has_equality ($self, $attr) {
+  return 0 if $attr =~ /;binary/i;
+  return 1 unless $self->_al_schema($attr);
+  return defined $self->{al_schema}->matchingrule_for_attribute($attr =~ s/;.*//r, 'equality') ? 1 : 0;
+}
+
+# undo of the reqMod values in $al, "ATTR:OP[ VALUE]", OP is one of + - = #:
+# ([ [ add|delete|replace, attr, [values] ], ... ], [ attrs without old values ])
+sub _al_undo_modify ($self, $al) {
+  my $old = $self->_al_old($al);
+  # entryCSN changes with every write: with it in reqOld, an attribute
+  # not in reqOld did not exist
+  my $logold = exists $old->{entrycsn};
+
+  my (@order, %ops);
+  foreach ( @{ $al->get_value('reqMod', asref => 1) // [] } ) {
+    my ($attr, $op, $val) = /^([^:]+):([-+=#])(?: (.*))?$/s or next;	# ":" separates changes
+    next if $self->_al_by_server($attr);
+    push @order, $attr unless $ops{lc $attr};
+    push @{$ops{lc $attr}}, [ $op, $val ];
+  }
+
+  my (@changes, @missing);
+  foreach my $attr (reverse @order) {
+    my @o = @{$ops{lc $attr}};
+    if ( $self->_al_has_equality($attr) && ! grep { $_->[0] !~ /[-+]/ || ! defined $_->[1] } @o ) {
+      # consecutive values of one kind make one change
+      my @c;
+      foreach (reverse @o) {
+	my $op = $_->[0] eq '+' ? 'delete' : 'add';
+	push @c, [ $op, $attr, [] ] unless @c && $c[-1]->[0] eq $op;
+	unshift @{$c[-1]->[2]}, $_->[1];
+      }
+      push @changes, @c;
+    } elsif ( exists $old->{lc $attr} ) {
+      push @changes, [ replace => $attr, $old->{lc $attr}->{val} ];
+    } elsif ( $logold && ! grep { $_->[0] eq '-' } @o ) {
+      push @changes, [ replace => $attr, [] ];
+    } else {
+      push @missing, $attr;
+    }
+  }
+  return (\@changes, \@missing);
 }
 
 

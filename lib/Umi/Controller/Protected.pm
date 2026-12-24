@@ -558,18 +558,19 @@ sub ldif_export_searchresult ($self) {
 
 =head1 undo_al
 
-undo changes in the accesslog object chosen
+Undo the change in the accesslog entry I<dn_to_undo>: opens the LDIF
+import form with the LDIF from L<Umi::Ldap/undo_al>, to review and
+import. If there is none, the form is empty and the reason is shown.
 
 =cut
 
 sub undo_al ($self) {
-  my $p = $self->req->params->to_hash;
+  my $dn  = $self->req->params->to_hash->{dn_to_undo};
+  my $res = $self->ldap->undo_al($dn);
 
-  my $ldap = $self->ldap;
-  $self->h_log($ldap->undo_al($p->{dn_to_undo}));
-
-  $self->req->params->merge( ldif => $ldap->undo_al($p->{dn_to_undo})->{ldif} );
-  $self->stash(dn_to_undo => $p->{dn_to_undo});
+  $self->req->params->merge( ldif => $res->{ldif} ) if defined $res->{ldif};
+  $self->stash( debug => { error => [ $res->{err} ] } ) if defined $res->{err};
+  $self->stash( dn_to_undo => $dn // '' );
   return $self->render( template => 'protected/tool/ldif-import', );
 }
 
