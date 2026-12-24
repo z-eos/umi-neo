@@ -4,9 +4,10 @@
 # and nothing written (B55); the settings of the form are used, within
 # limits, and kept (B56, B57); presets (B58, B29); several passwords;
 # own passwords by role (S22), no caching (S23), both password fields of
-# a new service (B59)
+# a new service (B59); a salt of its own in each hash (S8)
 
 use Mojo::Base -strict, -signatures;
+use utf8;
 
 use Test::More;
 use Crypt::HSXKPasswd;
@@ -152,6 +153,44 @@ subtest 'new service, password fields' => sub {
   $new->(password1 => 'Own-1', password2 => 'Own-1')->text_is('#debug-ok .user-select-all' => 'Own-1', 'both: used')
     ->header_is('Cache-Control' => 'no-store');
   $new->(password1 => '', password2 => '')->text_like('#debug-ok .user-select-all' => qr/^\pL+(?:-\pL+){4}$/, 'none: generated');
+};
+
+subtest 'hash and verify' => sub {
+  my $a = $t->app;
+  my ($h1, $h2) = map { $a->h_pwd_hash('пароль') } 1, 2;
+  like $h1, qr/^\{SSHA\}[A-Za-z0-9+\/]{48}$/, 'SHA-1 and 16 bytes of salt';
+  isnt $h1, $h2, 'the same password, another hash';
+
+  # stored value => password; made with slappasswd(8), openssl(1), or by Umi before
+  my @ok = ( [ $h1, 'пароль' ], [ $h2, 'пароль' ],
+	     [ '{SSHA}+nfNvLTYVX4Yber6lvsVOkLC9Bt0ZXN0LXNhbHQ=', 'same', 'Umi before 0.17.2' ],
+	     [ '{SHA}W6ph5Mm5Pz8GgiULbPgzG37mj9g=', 'password', 'no salt' ],
+	     [ '{SHA256}XohImNooBHFR0OVvjcYpJ3NgPQ1qq73WKhHvch0VQtg=', 'password', 'SHA-256' ],
+	     [ 'aa:bb:cc', 'aa:bb:cc', 'clear text' ] );
+  foreach (@ok) {
+    is scalar( ( $a->h_pwd_check(@$_) )[0] ), 1, $_->[2] // $_->[0];
+    is scalar( ( $a->h_pwd_check($_->[0], 'wrong') )[0] ), 0, '... wrong password';
+  }
+  is_deeply [ $a->h_pwd_check($_, 'same') ], [ undef, 'the password is blocked' ], $_ foreach '{!}{SSHA}x', '!{SSHA}x', '!', '{!}';
+  like( ( $a->h_pwd_check('{CRYPT}x', 'x') )[1], qr/\{CRYPT\} can not be verified/, 'unknown scheme' );
+
+  my $B = "uid=boss,$P";
+  my $verify = sub ($stored, $plain) {
+    $S->{dir}->{$B}->{userPassword} = $stored;
+    submit('/tool/pwdgen', pwd_vrf => $plain, pwd_chg_dn => $B);
+  };
+  $verify->($h1, 'пароль')->text_like('#debug-ok li' => qr/matches/);
+  $verify->($h1, 'x')->text_like('#debug-warn li' => qr/does not match/);
+  $verify->([ $h1, '{CRYPT}x' ], 'пароль')->text_like('#debug-ok li' => qr/matches/, 'one of two values');
+  $verify->("{!}$h1", 'пароль')->text_like('#debug-warn li' => qr/is not verified: the password is blocked/);
+  $verify->($h1, '')->content_like(qr/Type the password to verify/);
+  delete $S->{dir}->{$B}->{userPassword};
+  submit('/tool/pwdgen', pwd_vrf => 'x', pwd_chg_dn => $B)->text_like('#debug-warn li' => qr/has no password/);
+
+  $S->{calls} = [];
+  submit('/tool/pwdgen', %change);
+  my $clear = $t->tx->res->dom->at('#debug-ok .user-select-all')->text;
+  is scalar( ( $a->h_pwd_check(writes()->[0]->[2]->{changes}->[1]->[1], $clear) )[0] ), 1, 'the password shown is the one stored';
 };
 
 subtest 'USERDEFINED by role' => sub {

@@ -677,7 +677,10 @@ sub pwdgen ($self) {
 
   my $v = $self->validation;
 
-  if ( ! exists $par->{pwd_vrf} ) {
+  if ( exists $par->{pwd_vrf} ) {
+    return $self->render( template => 'protected/tool/pwdgen', debug => { error => [ 'Type the password to verify.' ] } )
+      unless length $par->{pwd_vrf};
+  } else {
     if ( $par->{pwd_alg} ne 'alg-userdefined' ) {
       $v->error( xk_num_words => ['can not be empty']) if ! exists $par->{xk_num_words} || ( exists $par->{xk_num_words} && length($par->{xk_num_words}) < 1 );
 
@@ -732,16 +735,19 @@ sub pwdgen ($self) {
 	$ldap = $self->ldap;
 	if (exists $par->{pwd_vrf}) {
 	  ### password verification against LDAP
-	  $search_arg = { base => $par->{pwd_chg_dn}, attrs => ['userPassword'] };
+	  $search_arg = { base => $par->{pwd_chg_dn}, scope => 'base', attrs => ['userPassword'] };
 	  $search = $ldap->search( $search_arg );
 	  $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
 	  return $self->h_render_no_entry($search, $par->{pwd_chg_dn}) unless $search->count;
-	  $pwd_from_ldap = $search->entry->get_value('userPassword');
-	  $self->h_log($pwd_from_ldap);
-	  $match = $pwd_from_ldap eq $pwdgen->{ssha} ? 1 : 0;
+	  # one of several values is enough, as for slapd
+	  my $why = 'the account has no password, or you have no right to read it';
+	  foreach $pwd_from_ldap ( @{ $search->entry->get_value('userPassword', asref => 1) // [] } ) {
+	    ( my $m, $why ) = $self->h_pwd_check($pwd_from_ldap, $pwdgen->{clear});
+	    $match = $m if defined $m && ! $match;
+	  }
 	  $self->stash({debug => { $match ? 'ok' : 'warn' => [ Umi::Html->fmt('provided password <span class="badge text-bg-secondary user-select-all">%s</span> %s',
 								       $pwdgen->{clear},
-								       $match ? 'match' : 'does not match') ]
+								       $match ? 'matches' : defined $match ? 'does not match' : "is not verified: $why") ]
 				 }});
 	} else {
 	  ### userPassword attribute modification
