@@ -698,11 +698,11 @@ sub pwdgen ($self) {
 
     # $self->h_log($par);
     $pwdgen = $self->h_pwdgen($par);
-    my $qr = $self->h_qrcode({toqr => $pwdgen->{clear}, mod => 3, html => 1});
     # $self->h_log($pwdgen);
     if ( exists $pwdgen->{error} ) {
       $self->stash({debug => { error => [ $pwdgen->{error} ]}});
     } else {
+      my $qr = $self->h_qrcode({toqr => $pwdgen->{clear}, mod => 3, html => 1});
       my ($ldap, $search, $search_arg, $pwd_from_ldap, $match, $mesg);
       if (exists $par->{pwd_chg_dn}) {
 	$ldap = $self->ldap;
@@ -2189,6 +2189,10 @@ sub onboarding ($self) {
   # nothing is written, no password is lost (B49)            #
   ###########################################################
   my $root_pwd = $self->h_pwdgen;
+  if ( $root_pwd->{error} ) {
+    $self->stash( debug => { error => [ 'The new password could not be made. Nothing is changed, your password is the same.', $root_pwd->{error} ] } );
+    return $self->render(template => 'protected/profile/onboarding');
+  }
   my $user     = $self->session->{user_obj};
   my ($k_ssh, $k_gpg);
   my $ok = eval {

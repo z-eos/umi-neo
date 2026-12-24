@@ -1742,7 +1742,8 @@ Generates or validates passwords using C<Crypt::HSXKPasswd> and produces C<{SSHA
 
 =back
 
-=item B<Returns>: HashRef - C<{ clear =E<gt> $plain, ssha =E<gt> '{SSHA}...', error =E<gt> $err, stats =E<gt> \%stats, status =E<gt> $status }>
+=item B<Returns>: HashRef - C<{ clear =E<gt> $plain, ssha =E<gt> '{SSHA}...', stats =E<gt> \%stats, status =E<gt> $status }>,
+or, if no password could be generated, only C<{ error =E<gt> $err }>. Check C<error> before writing anything.
 
 =back
 
@@ -1922,10 +1923,21 @@ Generates or validates passwords using C<Crypt::HSXKPasswd> and produces C<{SSHA
 		      catch { $error = $_; };
 
 		      if ( ! defined $error ) {
-			$p->{pwd}->{clear}    = $xk->password( $p->{pnum} );
-			$error = 'Password generation failure.' if ! defined $p->{pwd}->{clear};
-			%{$p->{pwd}->{stats}} = $xk->stats();
-			$p->{pwd}->{status}   = $xk->status();
+			# password() dies on a random number below 0.0001 (Perl
+			# prints it as 9.0e-05), about once in 1000: try again (B55)
+			my $xk_err;
+			foreach ( 1 .. 5 ) {
+			  try   { $p->{pwd}->{clear} = $xk->password( $p->{pnum} ); }
+			  catch { $xk_err = $_; };
+			  last if length( $p->{pwd}->{clear} // '' );
+			}
+			if ( length( $p->{pwd}->{clear} // '' ) ) {
+			  %{$p->{pwd}->{stats}} = $xk->stats();
+			  $p->{pwd}->{status}   = $xk->status();
+			} else {
+			  $error = 'Password generation failure.';
+			  $self->h_log($xk_err // $error);
+			}
 		      } else {
 			$self->h_log($error);
 		      }
@@ -1938,6 +1950,9 @@ Generates or validates passwords using C<Crypt::HSXKPasswd> and produces C<{SSHA
 		  #   #########################
 		  #   $p->{return}->{clear} = $p->{pwd};
 		  # }
+
+		  # no password: no hash either, it would be that of an empty one
+		  return { error => $error } if $error;
 
 		  # http://www.openldap.org/faq/data/cache/347.html
 		  #
@@ -1958,7 +1973,6 @@ Generates or validates passwords using C<Crypt::HSXKPasswd> and produces C<{SSHA
 		     ssha  => '{SSHA}' . $self->h_pad_base64(encode_base64( $sha->digest . $cf->{sha}->{salt}, ''))
 		    };
 
-		  $p->{return}->{error}  = $error  if $error;
 		  $p->{return}->{stats}  = $p->{pwd}->{stats}  if exists $p->{pwd} && exists $p->{pwd}->{stats};
 		  $p->{return}->{status} = $p->{pwd}->{status} if exists $p->{pwd} && exists $p->{pwd}->{status};
 
@@ -3061,6 +3075,10 @@ as for an existing entry.
 		      $pwd = exists $p->{password2}
 			? $self->h_pwdgen({ pwd_alg => 'alg-userdefined', pwd_userdefined => $p->{password2}, xk_num_words => 5 })
 			: $self->h_pwdgen({ xk_num_words => 5 });
+		      if ( $pwd->{error} ) {
+			push @{$debug->{error}}, Umi::Html->fmt('<mark>%s</mark> is not created: %s', $svc_dn, $pwd->{error});
+			return { svc_dn => $svc_dn };
+		      }
 		      $svc_attrs->{userPassword} = $pwd->{ssha};
 		      $svc_details{userPassword} = $pwd->{clear};
 		      # $self->h_log($pwd);
