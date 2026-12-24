@@ -34,8 +34,6 @@ my @forms = (
   [ '/profile/modify',  uid_to_modify => 'gone', %person ],
   [ '/profile/newsvc',  dn_to_new_svc => $N ],
   [ '/profile/newsvc',  dn_to_new_svc => $N, authorizedService => 'mail', associatedDomain => 'example.org' ],
-  [ '/onboarding',      dn_to_onboard => $N ],
-  [ '/onboarding',      dn_to_onboard => '' ],
   [ '/netgroup/new',    dn_to_modify_netgr => "cn=gone,ou=access,ou=Netgroups,dc=example,dc=org" ],
   [ '/docker/registry/namespace/new', dn_to_modify_docker_registry_namespace => $N ],
   [ '/tool/pwdgen',     pwd_vrf => 'x', pwd_chg_dn => $N ],
@@ -51,6 +49,13 @@ subtest 'no such entry' => sub {
   submit('/fire', fire_dn => $N, description => 'x')->status_is(302);
   is_deeply writes(), [], '/fire: nothing written';
   $t->get_ok($t->tx->res->headers->location)->content_like(qr/\Q$N\E/, '... message on the next page');
+};
+
+subtest 'onboarding, own root account missing' => sub {
+  local $S->{dir} = { %{ $S->{dir} } };
+  delete $S->{dir}->{"uid=jdoe,$P"};
+  submit('/onboarding')->status_is(200)->content_like(qr/No entry <mark>/);
+  is_deeply writes(), [], '... nothing written';
 };
 
 subtest 'the entry can not be read: LDAP error' => sub {

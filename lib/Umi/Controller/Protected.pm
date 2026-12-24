@@ -2095,6 +2095,13 @@ sub groups ($self) {
 
 =head1 onboarding
 
+  GET /onboarding   POST /onboarding
+
+Onboard the logged in user: create the missing service accounts of
+ui.onboarding.services, an SSH and a GPG key, and a new password of the
+root account. Can be repeated, for a lost password or key. The POST has
+no parameters; any sent are ignored.
+
 structure of svc_details
 
     $svc_details = {
@@ -2118,35 +2125,23 @@ structure of svc_details
 =cut
 
 sub onboarding ($self) {
-  my $p = $self->req->params->to_hash;
-  $self->h_log($p);
-  # $self->stash( dn_to_onboard => $p->{dn_to_onboard} );
-
   ##########################################################
   # DRY RUN: dry_run to be set here by hands for debugging #
   ##########################################################
   my $dry_run = 0;
 
-  $self->stash(	dry_run => $dry_run, dn_to_onboard => $self->session->{user_obj}->{dn} );
+  # the logged in user, never an account named in the form (S14)
+  my $dn = $self->session->{user_obj}->{dn};
 
-  my ($ldap, $search, $search_arg, $root);
-  if ( $p ) {
-    $ldap = $self->ldap;
-    $search_arg = { base => $p->{dn_to_onboard}, scope => 'base', };
-    $search = $ldap->search( $search_arg );
-    # $self->h_log($search_arg);
-    $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code && $search->code != LDAP_NO_SUCH_OBJECT;
-    $root = $search->entry;
-  }
+  $self->stash( dry_run => $dry_run );
+  return $self->render(template => 'protected/profile/onboarding') if $self->req->method ne 'POST';
 
-  my $v = $self->validation;
-
-  # On GET (not POST), render the form and stop here
-  return $self->render(template => 'protected/profile/onboarding') unless $v->has_data;
-
+  my $ldap = $self->ldap;
+  my $search_arg = { base => $dn, scope => 'base' };
+  my $search = $ldap->search( $search_arg );
   # before anything is generated or written
-  return $self->h_render_no_entry($search, $p->{dn_to_onboard})
-    unless defined $root && ( $p->{dn_to_onboard} // '' ) ne '';
+  return $self->h_render_no_entry($search, $dn) unless $search->count;
+  my $root = $search->entry;
 
   $self->stash( is_submited => 1 );
 
@@ -2162,22 +2157,17 @@ sub onboarding ($self) {
       $search_arg = { base => sprintf('authorizedService=%s@%s,%s',
 				      $svcs->{$svc}->{svc},
 				      $d,
-				      $self->session->{user_obj}->{dn}),
+				      $dn),
 		      scope => 'one' };
       # $self->h_log($search_arg);
       $search = $ldap->search( $search_arg );
       $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code && $search->code != LDAP_NO_SUCH_OBJECT;
       if ($search->code && $search->code == LDAP_NO_SUCH_OBJECT) {
 	$service->{$svc}->{exists} = 0;
-	push @{$debug{ok}}, Umi::Html->fmt("You don't have account for service <mark>%s</mark>, will be created", $svc)
-	  if ! $v->has_data;
       } else {
 	foreach my $e ($search->entries) {
 	  $service->{$svc}->{exists} = 1;
 	  push @{$service->{$svc}->{acc}}, $e;
-	  push @{$debug{warn}}, Umi::Html->fmt("Service <mark>%s</mark> account, login: <mark>%s</mark>, exists (created on %s)",
-					$svc, $e->get_value('uid'), $e->get_value('createTimestamp'))
-	    if ! $v->has_data;
 	}
       }
     }
@@ -2200,11 +2190,12 @@ sub onboarding ($self) {
   foreach my $svc (keys %$service) {
     # next if $service->{$svc}->{exists} == 1;
 
-    $p->{authorizedService} = $svcs->{$svc}->{svc};
-    $p->{sshKeyText} = $k_ssh->{public} if $svc eq 'ssh-acc';
-
     foreach my $d (@{$svcs->{$svc}->{fqdn}}) {
-      $p->{associatedDomain} = $d;
+      # all there is to a new account; nothing comes from the form
+      my $p = { dn_to_onboard     => $dn,
+		authorizedService => $svcs->{$svc}->{svc},
+		associatedDomain  => $d,
+		( $svc eq 'ssh-acc' ? ( sshKeyText => $k_ssh->{public} ) : () ) };
       if ( $service->{$svc}->{exists} == 0 ) {
 	$br = $self->h_branch_add_if_not_exists($p, $ldap, $root, \%debug, $dry_run);
 	$s = $self->h_service_add_if_not_exists($p, $ldap, $root, $br, \%debug, $dry_run);
@@ -2215,7 +2206,7 @@ sub onboarding ($self) {
 			 escape_dn_value(lc(sprintf("%s.%s", $self->session->{user_obj}->{givenname}, $self->session->{user_obj}->{sn}))),
 			 $svc,
 			 $d,
-			 $self->session->{user_obj}->{dn});
+			 $dn);
 	$op_attrs = [ add => [ sshPublicKey => $k_ssh->{public} ] ];
 	#$self->h_log($add_dn);
 	#$self->h_log($add_attrs);
@@ -2233,7 +2224,7 @@ sub onboarding ($self) {
   # $self->h_log($root_pwd);
   # $self->h_log(\%to_enc);
   if ( $dry_run == 0 ) {
-    $mesg = $ldap->modify( $self->session->{user_obj}->{dn},
+    $mesg = $ldap->modify( $dn,
 			   [ replace => [ userPassword => $root_pwd->{ssha} ] ] );
     push @{$debug{$mesg->{status}}}, $mesg->{message};
   }
