@@ -17,6 +17,8 @@ use Scalar::Util qw( blessed );
 
 use Net::CIDR::Set;
 
+use Umi::Redact qw( redact );
+
 # ?? # use Mojolicious::Plugin::Syslog;
 use Data::Printer {
   caller_info => 1,
@@ -40,7 +42,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.17.2';
+our $VERSION = '0.18.0';
 
 has 'cfg' => sub { {} };
 
@@ -60,6 +62,8 @@ sub startup ($self) {
   $self->_startup_config;
   $self->secrets($self->cfg->{secrets});
   $self->log->level($self->cfg->{debug}->{log_level} // 'debug');
+  $self->log->warn('Umi: debug.log_secrets is on, passwords are written to the debug output')
+    if $self->cfg->{debug}->{log_secrets} && ( $self->cfg->{debug}->{level} // 0 ) > 0;
 
   $self->plugin('Umi::Helpers');
   $self->plugin('Umi::Helpers::Common');
@@ -194,11 +198,14 @@ sub startup ($self) {
 
 sub _startup_session ($self) {
   ## ?? # Mojolicious::Plugin::ServerSession
+  # debug output, if debug.level is above 0. Secrets are masked, see
+  # Umi::Redact, unless debug.log_secrets is 1
   $self->helper(
 		h_log => sub {
 		  my ($self, $val, $name) = @_;
 		  if ($self->app->cfg->{debug}->{level} > 0) {
 		    $name = defined $name ? sprintf("\n%s = ", $name) : '';
+		    $val = redact($val) unless $self->app->cfg->{debug}->{log_secrets};
 		    my ($package, $filename, $line) = caller(1);
 		    # a copy of STDERR: Mojo::Log encodes what it writes there
 		    open(my $err, '>&', \*STDERR) or return;
