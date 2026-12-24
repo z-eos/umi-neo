@@ -1497,6 +1497,11 @@ sub profile_new ($self) {
 
 modification of profile
 
+telephoneNumber and umiUserIm are comma separated lists in the form, and
+all their values are saved as they are in it. Phone numbers are checked
+(L<Umi::Helpers::Common/h_telephonenumber>) unless the field was not
+touched.
+
 =cut
 
 sub profile_modify ($self) {
@@ -1563,16 +1568,28 @@ sub profile_modify ($self) {
   # $self->h_log($from_form);
   $self->stash(from_ldap => $from_ldap);
 
-  $from_form->{telephoneNumber} = $self->h_telephonenumber($from_form->{telephoneNumber})->{num}
-    if exists $from_form->{telephoneNumber} && $from_form->{telephoneNumber} ne '';
+  # phone numbers not touched in the form are neither checked nor
+  # rewritten. On an error the list of numbers is incomplete or empty,
+  # and must not be saved: the missing ones would be removed.
+  my $phone_err;
+  if ( exists $from_form->{telephoneNumber} ) {
+    my $was = $from_ldap->{telephoneNumber} // [];
+    if ( $from_form->{telephoneNumber} eq join(', ', @$was) ) {
+      $from_form->{telephoneNumber} = $was;
+    } else {
+      my $phones = $self->h_telephonenumber($from_form->{telephoneNumber});
+      $phone_err = $phones->{err};
+      $from_form->{telephoneNumber} = $phones->{num};
+    }
+  }
 
   if ( exists $from_form->{umiUserIm} && $from_form->{umiUserIm} ne '' ) {
     my @im = split /\s*,\s*/, $from_form->{umiUserIm};
-    @im = map { s/[\s]+//gr } @im;
+    @im = grep { $_ ne '' } map { s/[\s]+//gr } @im;
     my %t;
     $t{$_} = 1 foreach (@im);
     @im = keys %t;
-    $from_form->{umiUserIm} = \@im if @im;
+    $from_form->{umiUserIm} = \@im;
   }
 
   $self->stash(from_form => $from_form);
@@ -1627,6 +1644,7 @@ sub profile_modify ($self) {
   $v->error( givenName => ['UTF-8 and - characters only'] ) if $v->error('givenName');
   $v->error( sn        => ['UTF-8 and - characters only'] ) if $v->error('sn');
   $v->error( title     => ['UTF-8 and - characters only'] ) if $v->error('title');
+  $v->error( telephoneNumber => [$phone_err] ) if defined $phone_err;
 
   if ( ! $v->has_error ) {
     # $self->h_log($from_form);
@@ -1647,24 +1665,8 @@ sub profile_modify ($self) {
     $f{umiUserDateOfTermination} = $self->h_ts_to_generalizedTime($f{umiUserDateOfTermination})
       if exists $f{umiUserDateOfTermination} && $f{umiUserDateOfTermination} ne '';
 
-    ############################################################
-    # telephoneNumber and umiUserIm attributes values are      #
-    # treated as array refs, so diif should be done separately #
-    ############################################################
-    my ($l_tel, $f_tel, $diff_tel, $l_im, $f_im, $diff_im);
-    if ( exists $l{telephoneNumber} && exists $f{telephoneNumber} ) {
-      $l_tel = delete $l{telephoneNumber};
-      $f_tel = delete $f{telephoneNumber};
-      $diff_tel = $self->h_array_diff($l_tel, $f_tel);
-      #$self->h_log($diff_tel);
-    }
-    if ( exists $l{umiUserIm} && exists $f{umiUserIm} ) {
-      $l_im = delete $l{umiUserIm};
-      $f_im = delete $f{umiUserIm};
-      $diff_im = $self->h_array_diff($l_im, $f_im);
-      #$self->h_log($diff_im);
-    }
-
+    # telephoneNumber and umiUserIm are array refs on both sides: a
+    # change replaces all values, an empty list removes the attribute
     my $diff = $self->h_hash_diff( \%l, \%f);
     # $self->h_log($diff);
     # $self->h_log([keys(%l)]);
@@ -1681,14 +1683,10 @@ sub profile_modify ($self) {
     if ( %{$diff->{added}} ) {
       push @$add, $_ => $diff->{added}->{$_} foreach (keys(%{$diff->{added}}));
     }
-    push @$add, telephoneNumber => $diff_tel->{added} if defined $diff_tel && exists $diff_tel->{added} && @{$diff_tel->{added}};
-    push @$add, umiUserIm => $diff_im->{added} if defined $diff_im && exists $diff_im->{added} && @{$diff_im->{added}};
 
     if ( %{$diff->{removed}} ) {
       push @$delete, $_ => [] foreach (keys(%{$diff->{removed}}));
     }
-    push @$delete, telephoneNumber => $diff_tel->{removed} if defined $diff_tel && exists $diff_tel->{removed} && @{$diff_tel->{added}};
-    push @$delete, umiUserIm => $diff_im->{removed} if defined $diff_im && exists $diff_im->{removed} && @{$diff_im->{added}};
 
     if ( %{$diff->{changed}} ) {
       push @$replace, $_ => $diff->{changed}->{$_}->{new} foreach (keys(%{$diff->{changed}}));

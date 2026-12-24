@@ -103,13 +103,10 @@ sub newsvc ($self) {
       $v->error( umiOvpnCfgIfconfigPush => [ 'wrong ip address/es' ] )
 	if exists $p->{umiOvpnCfgIfconfigPush} && (! $self->h_is_ip($l) || ! $self->h_is_ip($r) );
     } elsif ( $_ eq 'umiOvpnCfgIroute' ) {
-      if ( $_ =~ /^\S+\s+\S+$/ ) {
-	$v->error( umiOvpnCfgIroute => [ 'wrong network address and/or netmask' ] )
-	  if exists $p->{umiOvpnCfgIroute} && ! $self->h_is_ip_pair($_);
-      } else {
-	$v->error( umiOvpnCfgIroute => [ 'wrong network address' ] )
-	  if exists $p->{umiOvpnCfgIroute} && ! $self->h_is_ip($_);
-      }
+      # OpenVPN option --iroute network [netmask]
+      my $iroute = $p->{umiOvpnCfgIroute};
+      $v->error( umiOvpnCfgIroute => [ 'wrong network address and/or netmask' ] )
+	if defined $iroute && ! $self->h_is_ip($iroute) && ! $self->h_is_ip_pair($iroute);
     } else {
       # # $self->h_log($_);
       # $v->required($_);
