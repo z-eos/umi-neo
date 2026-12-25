@@ -22,7 +22,7 @@
   <div class="form-check mb-3">
     <input class="form-check-input" type="radio" name="replace_keys" id="replace_keys1" value="on">
     <label class="form-check-label text-danger" for="replace_keys1">
-      Delete my existing keys and replace them with the newly generated one.
+      Replace the keys Umi made for me before with the new one.
     </label>
   </div>
 

@@ -1206,6 +1206,55 @@ MAIL, a key of a namesake is the same too.
 		  return $1 =~ /^(?:from="0\.0\.0\.0"[ \t]+)?\z/ ? 1 : 'options';
 		});
 
+=head2 h_gpg_key_replace
+
+  $c->h_gpg_key_replace( $ldap, $k->{send_key}, \%debug );
+
+Store a new GPG key, I<send_key> of L</h_keygen_gpg>, under
+C<ldap.base.pgp> and delete the older ones of the same user:
+
+  1. the new key is added; if that fails, nothing is deleted
+  2. keys with the same pgpUserID, except for DATE, are deleted, see
+     L</h_key_made_by_umi>; any other key stays
+  3. if the user has no mail, step 2 is left out and the keys are named:
+     those of a namesake look the same
+
+Messages are added to I<%debug>.
+
+=cut
+
+  $app->helper( h_gpg_key_replace => sub {
+		  my ( $self, $ldap, $key, $debug ) = @_;
+		  my $base = $app->{cfg}->{ldap}->{base}->{pgp};
+		  my $dn   = sprintf('pgpCertID=%s,%s', $key->{pgpCertID}, $base);
+		  my $mesg = $ldap->add( $dn, { %$key } );
+		  push @{$debug->{$mesg->{status}}}, $mesg->{message};
+		  return if $mesg->{status} ne 'ok';
+
+		  # name, comment and mail are those of the new key, only the date differs
+		  my $uid = $key->{pgpUserID};
+		  return unless $uid =~ /^(.* on )\d{14}(\).*)\z/s;
+		  my $search_arg = { base   => $base,
+				     filter => sprintf('(pgpUserID=%s*%s)', map { escape_filter_value($_) } $1, $2),
+				     attrs  => [ 'pgpUserID' ] };
+		  my $search = $ldap->search( $search_arg );
+		  if ( $search->code ) {
+		    $self->h_log( $app->h_ldap_err($search, $search_arg) );
+		    push @{$debug->{error}}, $ldap->err($search, 0, $base)->{html};
+		  }
+		  # the filter is not exact (case, "*"), h_key_made_by_umi is
+		  my @old = grep { lc $_->dn ne lc $dn && $self->h_key_made_by_umi( gpg => $_->get_value('pgpUserID'), $uid ) } $search->entries;
+		  if ( @old && $uid !~ />\z/ ) {
+		    push @{$debug->{warn}}, Umi::Html->fmt('You have no mail, so your older GPG keys can not be told from those of a namesake and are not deleted: %s',
+							   join(', ', map { $_->dn } @old));
+		    return;
+		  }
+		  foreach (@old) {
+		    $mesg = $ldap->delete( $_->dn, 0 );
+		    push @{$debug->{$mesg->{status}}}, $mesg->{message};
+		  }
+		});
+
 =head2 h_keygen_gpg
 
   my $res = $c->h_keygen_gpg({ key_type => 'eddsa', bits => 4096, send_key => 0 });

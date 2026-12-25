@@ -822,52 +822,42 @@ sub keygen_ssh ($self) {
 		      );
 }
 
+=head1 keygen_gpg
+
+  GET /tool/keygen/gpg   POST /tool/keygen/gpg
+
+Make a GPG key for the logged in user and show it. Parameters:
+
+  key_type       eddsa or RSA
+  replace_keys   "on": store the new key in LDAP and delete those of the
+                 user Umi made before, as onboarding does, see
+                 L<Umi::Helpers::Common/h_gpg_key_replace>
+                 otherwise the key is only shown
+
+=cut
+
 sub keygen_gpg ($self) {
-  my (%debug, $ldap, $search_arg, $search, $msg, $k, $op_dn, $op_attrs);
   my $p = $self->req->params->to_hash;
   $self->h_log($p);
   my $v = $self->validation;
   return $self->render(template => 'protected/tool/keygen/gpg') unless $v->has_data;
 
-  $p->{name} = {
-		real => sprintf("%s %s", $self->session->{user_obj}->{givenname}, $self->session->{user_obj}->{sn}),
-		email => exists $self->session->{user_obj}->{mail} ? $self->session->{user_obj}->{mail} : 'no email'
-	       };
+  # name and mail are never taken from the form
+  my $user = $self->session->{user_obj};
+  $p->{name} = { real  => join(' ', grep { length( $_ // '' ) } @$user{qw(givenname sn)}),
+		 email => $user->{mail} };
 
-  $k = $self->h_keygen_gpg($p);
-  %debug = %{$k->{debug}} if exists $k->{debug};
-  #$self->h_log($k);
-
-  if ( $p->{replace_keys} eq 'on') {
-    # $self->h_log($self->session('user_obj')->{mail});
-    # $self->h_log('!!! FINISH keygen_gpg controller !!!');
-
-    $ldap = $self->ldap;
-    $search_arg = {
-		   base => $self->{app}->{cfg}->{ldap}->{base}->{pgp},
-		   filter => sprintf("(|(pgpUserID=*%s*)(pgpUserID=*%s*))", escape_filter_value($p->{name}->{real}), escape_filter_value($p->{name}->{email}))
-		  };
-    $search = $ldap->search( $search_arg );
-    $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
-    # $self->h_log( $self->h_ldap_err($search) );
-    if ( $search->count ) {
-      foreach ($search->entries) {
-	$msg = $ldap->delete($_->dn, 0);
-	$self->h_log( $msg );
-	push @{$debug{$msg->{status}}}, $msg->{message};
-      }
-      # $self->h_log( 'DELETE DN:' . $_->dn ) foreach ($search->entries);
-    }
-
-    $op_dn = sprintf("pgpCertID=%s,%s",
-		     $k->{send_key}->{pgpCertID},
-		     $self->{app}->{cfg}->{ldap}->{base}->{pgp});
-    %{$op_attrs} = map { $_ => $k->{send_key}->{$_} } keys %{$k->{send_key}};
-    # $self->h_log($op_dn);
-    # $self->h_log($op_attrs);
-    $msg = $ldap->add( $op_dn, $op_attrs );
-    push @{$debug{$msg->{status}}}, $msg->{message};
+  my $k = eval { $self->h_keygen_gpg($p) };	# dies if gpg(1) fails
+  my $err = $@;
+  my %debug = %{ ( $k // {} )->{debug} // {} };
+  if ( $debug{error} || ! ( $k // {} )->{private} || ! $k->{send_key} ) {
+    $self->h_log($err) if $err;
+    push @{$debug{error}}, 'The key could not be made. Nothing is changed.', $err || ();
+    return $self->render(template => 'protected/tool/keygen/gpg', debug => \%debug);
   }
+
+  $self->h_gpg_key_replace( $self->ldap, $k->{send_key}, \%debug )
+    if ( $p->{replace_keys} // '' ) eq 'on';
 
   $self->stash(debug => \%debug);
 
@@ -2174,7 +2164,8 @@ those made before. They are known by their comment. The flow:
 "by umi for" is tool.ssh.comment, "by umi" is tool.gpg.comment: keys made
 before a change of these are not recognized. Keys of the key generators
 in Tools have the same comments and are replaced too. See
-L<Umi::Helpers::Common/h_key_made_by_umi>.
+L<Umi::Helpers::Common/h_key_made_by_umi> and, for step 3,
+L<Umi::Helpers::Common/h_gpg_key_replace>.
 
 structure of svc_details
 
@@ -2341,43 +2332,7 @@ sub onboarding ($self) {
   # GPG key to LDAP: the new one first, then the ones made #
   # by Umi before are deleted (flow of the keys, step 3)   #
   ##########################################################
-  if ( $dry_run == 0 && exists $k_gpg->{send_key} ) {
-    $op_dn = sprintf("pgpCertID=%s,%s",
-		     $k_gpg->{send_key}->{pgpCertID},
-		     $self->{app}->{cfg}->{ldap}->{base}->{pgp});
-    # $self->h_log($k_gpg);
-    # %{$op_attrs} = map { $_ => $k_gpg->{send_key}->{$_} } keys %{$k_gpg->{send_key}};
-    $op_attrs = { %{ $k_gpg->{send_key} } };
-    #$self->h_log($add_dn);
-    #$self->h_log($add_attrs);
-    $mesg = $ldap->add( $op_dn, $op_attrs );
-    push @{$debug{$mesg->{status}}}, $mesg->{message};
-
-    # name, comment and mail are those of the new key, only the date differs
-    my $uid = $k_gpg->{send_key}->{pgpUserID};
-    if ( $mesg->{status} eq 'ok' && $uid =~ /^(.* on )\d{14}(\).*)\z/s ) {
-      $search_arg = { base   => $self->{app}->{cfg}->{ldap}->{base}->{pgp},
-		      filter => sprintf('(pgpUserID=%s*%s)', map { escape_filter_value($_) } $1, $2),
-		      attrs  => [ 'pgpUserID' ] };
-      $search = $ldap->search( $search_arg );
-      if ( $search->code ) {
-	$self->h_log( $self->{app}->h_ldap_err($search, $search_arg) );
-	push @{$debug{error}}, $ldap->err($search, 0, $search_arg->{base})->{html};
-      }
-      # the filter is not exact (case, "*"), h_key_made_by_umi is
-      my @old = grep { lc $_->dn ne lc $op_dn && $self->h_key_made_by_umi( gpg => $_->get_value('pgpUserID'), $uid ) } $search->entries;
-      if ( @old && ! length( $user->{mail} // '' ) ) {
-	# a key of a namesake without mail looks the same
-	push @{$debug{warn}}, Umi::Html->fmt('You have no mail, so your older GPG keys can not be told from those of a namesake and are not deleted: %s',
-					     join(', ', map { $_->dn } @old));
-      } else {
-	foreach (@old) {
-	  $mesg = $ldap->delete( $_->dn, 0 );
-	  push @{$debug{$mesg->{status}}}, $mesg->{message};
-	}
-      }
-    }
-  }
+  $self->h_gpg_key_replace( $ldap, $k_gpg->{send_key}, \%debug ) if $dry_run == 0;
   # $self->h_log('DEBUG: ONBOARDING: gpg keypair generated');
 
   ##########################################
