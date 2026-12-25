@@ -11,6 +11,7 @@ use lib 't/lib';
 use Test::Umi qw( fake_ldap );
 use Test::Umi::Dir qw( directory );
 use Mojo::DOM;
+use Mojo::File;
 use Mojo::Util qw( html_unescape );
 use Umi::Ldap;
 
@@ -167,6 +168,34 @@ subtest 'LDIF import: malformed, refused (B24)' => sub {
   like card({ message => ( $run->("dn: cn=n,$P\nobjectClass: device\ncn:: 0K/QvQ==\n") )[0]->{ok}->[0] })->{rows}->{cn}, qr/Ян/, 'base64 is shown as text';
   ($d, $n) = $run->("# nothing\n");
   like "@{$d->{error}}", qr/no records/, 'no records';
+};
+
+subtest 'LDIF import: no files or URLs of the server (S28)' => sub {
+  my $f = Mojo::File::tempfile->spew('cn=secret');
+  no warnings 'redefine';
+  eval { require LWP::UserAgent };
+  my $got = 0;
+  no warnings 'once';
+  local *LWP::UserAgent::get = sub { $got++; die "fetched\n" };
+  my $rec = "dn: cn=n,$P\nobjectClass: device\ncn: n\n";
+  foreach ( [ "${rec}description:< file://$f\n",                      'file' ],
+	    [ "${rec}description:<$f\n",                              'no file:' ],
+	    [ "${rec}description:< http://127.0.0.1:1/x\n",           'URL' ],
+	    [ "${rec}descr\n iption:\n\n < file://$f\n",              'wrapped' ],
+	    [ "${rec}description;binary:< file://$f\n",               'option' ],
+	    [ "dn: cn=n,$P\nchangetype: modify\nreplace: description\ndescription:< file://$f\n", 'modify' ],
+	    [ "dn: cn=n,$P\ncontrol: 1.2.3 true:< file://$f\nchangetype: delete\n", 'control' ],
+	    [ "$rec\n${rec}description:< file://$f\n",                'second record' ] ) {
+    my ($ldif, $what) = @$_;
+    $S->{calls} = [];
+    my $d = $l->ldif_read($ldif)->{debug};
+    is_deeply [ keys %$d ], ['error'], "$what: refused";
+    unlike "@{$d->{error}}", qr/secret/, '... not read';
+    is_deeply [ grep { $_->[0] =~ /^(?:add|modify|delete)$/ } @{ $S->{calls} } ], [], '... nothing written';
+  }
+  is $got, 0, 'no URL is fetched';
+  like $l->ldif_read("${rec}description:< file://$f\n")->{debug}->{error}->[0], qr/a value from a file or URL/, 'the reason';
+  ok $l->ldif_read("${rec}description: a:< b\n")->{debug}->{ok}, '":<" inside a value is fine';
 };
 
 subtest 'on the page: many are folded' => sub {

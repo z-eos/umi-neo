@@ -1195,6 +1195,10 @@ read first: if a record is malformed, nothing is written. Then the
 records are written in their order, up to the first one refused by the
 server, for later records may depend on it. Nothing is rolled back.
 
+A value to be read from a file or a URL (C<attr:E<lt> file:///PATH>,
+RFC 2849) is refused as malformed: it would be read on the server, with
+the rights of Umi.
+
 Returns C<{ debug =E<gt> { status =E<gt> [ messages ] } }>: a card for
 each record written, see L</add, modify, delete, moddn>, one for the
 record refused, and a list of the records not tried.
@@ -1210,7 +1214,7 @@ sub ldif_read {
     or return { debug => { error => [ "Cannot read the LDIF: $!" ] } };
 
   my ($res, @entries, @malformed);
-  my $l = Net::LDAP::LDIF->new( $file, 'r', onerror => undef );
+  my $l = Umi::Ldap::LDIF->new( $file, 'r', onerror => undef );
   while ( ! $l->eof ) {
     my $entry = $l->read_entry;
     if ( $l->error ) {
@@ -1236,6 +1240,15 @@ sub ldif_read {
   }
 
   return $res;
+}
+
+# the parser without values from files and URLs of the server; it reads
+# them while parsing, so they can not be refused later (S28)
+package Umi::Ldap::LDIF {
+  our @ISA = ('Net::LDAP::LDIF');
+  sub _read_url_attribute ($self, $url, @lines) {
+    return $self->_error( 'a value from a file or URL (":<") is not allowed', @lines );
+  }
 }
 
 # what a record of an LDIF does, for _write_result(): ( MODIFIED => $rows )
