@@ -12,7 +12,7 @@
     % } else {
       <span class="text-warning fw-bold"><i class="fa-solid fa-faucet-drip text-warning fw-bold"></i> [DRY RUN MODE]</span>
     % }
-  Onboarding for <small><em class="text-muted font-monospace"><%= session->{user_obj}->{givenname} . ' ' . session->{user_obj}->{sn} %> on <%= strftime("%F %T", localtime) %></em></small>
+  Onboarding for <small><em class="text-muted font-monospace"><%= join ' ', grep { defined } @{ session->{user_obj} }{qw(givenname sn)} %> on <%= strftime("%F %T", localtime) %></em></small>
 </h3>
 <hr class="pb-3">
 
@@ -158,17 +158,16 @@
 	  <i class="<%= app->{cfg}->{ui}->{onboarding}->{services}->{$s}->{icon} %> me-3"></i><%= $s %>
 	</th>
       </tr>
-      % if ( exists $d->{$s}->{exists} && $d->{$s}->{exists} == 1 ) {
-	<tr><td colspan="3" class="pb-3">You already have account for this service, for password change go to your <a href="/profile">profile</a> <i class="fa-solid fa-arrow-right-long"></i> services <i class="fa-solid fa-arrow-right-long"></i> <i class="<%= app->{cfg}->{ui}->{icon}->{attr}->{userPassword} %> text-danger"></i></td></tr>
-	<tr><td></td></td>
-      % } else
-      % {
-	% foreach my $entry (@{$d->{$s}->{added}}) {
+	% foreach my $entry (@{$d->{$s}}) {
 	  <tr class="">
 	    <th class="text-end">FQDN:</th>
 	    <td class=""><%= $entry->{fqdn} %></td>
 	    <td></td>
 	  </tr>
+	  % if ( $entry->{exists} ) {
+	  <tr><td></td><td colspan="2" class="pb-3">You already have account for this service, for password change go to your <a href="/profile">profile</a> <i class="fa-solid fa-arrow-right-long"></i> services <i class="fa-solid fa-arrow-right-long"></i> <i class="<%= app->{cfg}->{ui}->{icon}->{attr}->{userPassword} %> text-danger"></i></td></tr>
+	  % next;
+	  % }
 	  % if ( $entry->{failed} ) {
 	  <tr><td></td><td colspan="2" class="text-warning">no account was created, see the messages on this page</td></tr>
 	  % next;
@@ -191,7 +190,6 @@
 	  </tr>
 	  <tr><td></td></td>
 	% }
-      % }
     % }
 
     % $key = stash->{k_ssh};
