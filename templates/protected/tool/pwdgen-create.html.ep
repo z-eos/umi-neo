@@ -202,6 +202,16 @@
       </div>
     % }
 
+    % if ( ! defined $par->{pwd_chg_dn} ) {
+      <div class="row input-group mb-2 calg on-appleid on-default on-ntlm on-securityq on-web16 on-web32 on-wifi on-xkcd">
+	<span class='input-group-text fw-bold text-uppercase col-3' for='pwd_num'><span class="w-100 text-end">Number of passwords</span></span>
+	<div class='col-1'>
+	  % my $pnum = app->{cfg}->{tool}->{pwdgen}->{pnum} // 1;
+	  %= select_field pwd_num => [ map { [ $_ => $_, ( $_ eq $pnum ? ( selected => 'selected' ) : () ) ] } 1 .. 10 ], id => 'pwd_num', class => 'custom-select form-control text-center'
+	</div>
+      </div>
+    % }
+
     <div id="xkcd" class="calg on-appleid on-default on-ntlm on-securityq on-web16 on-web32 on-wifi on-xkcd">
 
       %# ---------------------------------------------------------------
@@ -409,154 +419,12 @@
  // ------------------------------------------------------------------------
  // 1. Preset Definitions
  // ------------------------------------------------------------------------
- // xkPresets.defined_presets: list of preset keys
- // xkPresets.preset_descriptions: human-readable descriptions
- // xkPresets.presets: detailed settings for each preset
- var xkPresets = {
-   "defined_presets": [
-     "APPLEID", "NTLM", "SECURITYQ", "WEB16", "WEB32", "WIFI", "XKCD", "USERDEFINED"
-   ],
-   "preset_descriptions": {
-     "APPLEID":    "A preset respecting the many prerequisites Apple places on Apple ID passwords. ...",
-     "NTLM":       "A preset for 14 character Windows NTLMv1 password. WARNING - only use ...",
-     "SECURITYQ":  "A preset for creating fake answers to security questions.",
-     "WEB16":      "A preset for websites that insist passwords not be longer than 16 characters. ...",
-     "WEB32":      "A preset for websites that allow passwords up to 32 characters long.",
-     "WIFI":       "A preset for generating 63 character long WPA2 keys ...",
-     "XKCD":       "A preset for generating passwords similar to the original XKCD cartoon ...",
-     "USERDEFINED": "input from user asis"
-   },
-   "presets": {
-     /* Each preset object maps configuration keys to values:
-      *   allow_accents, case_transform, num_words, padding_*, separator_*, word_length_*
-      */
-     "APPLEID": {
-       "allow_accents": 0,
-       "case_transform": "RANDOM",
-       "num_words": 3,
-       "padding_alphabet": [
-	 "-", ":", ".", "!", "?", "@", "&"
-       ],
-       "padding_character": "RANDOM",
-       "padding_characters_after": 1,
-       "padding_characters_before": 1,
-       "padding_digits_after": 2,
-       "padding_digits_before": 2,
-       "padding_type": "FIXED",
-       "separator_alphabet": [
-	 "-", ":", ".", "@", ",", " "
-       ],
-       "separator_character": "RANDOM",
-       "word_length_max": 7,
-       "word_length_min": 4
-     },
-     "NTLM": {
-       "allow_accents": 0,
-       "case_transform": "INVERT",
-       "num_words": 2,
-       "padding_alphabet": [
-	 "!", "@", "$", "%", "^", "&", "*", "+", "=", ":", "|", "~", "?"
-       ],
-       "padding_character": "RANDOM",
-       "padding_characters_after": 1,
-       "padding_characters_before": 0,
-       "padding_digits_after": 0,
-       "padding_digits_before": 1,
-       "padding_type": "FIXED",
-       "separator_alphabet": [
-	 "-", "+", "=", ".", "*", "_", "|", "~", ","
-       ],
-       "separator_character": "RANDOM",
-       "word_length_max": 5,
-       "word_length_min": 5
-     },
-     "SECURITYQ": {
-       "allow_accents": 0,
-       "case_transform": "NONE",
-       "num_words": 6,
-       "padding_alphabet": [ ".", "!", "?" ],
-       "padding_character": "RANDOM",
-       "padding_characters_after": 1,
-       "padding_characters_before": 0,
-       "padding_digits_after": 0,
-       "padding_digits_before": 0,
-       "padding_type": "FIXED",
-       "separator_character": " ",
-       "word_length_max": 8,
-       "word_length_min": 4
-     },
-     "WEB16": {
-       "allow_accents": 0,
-       "case_transform": "RANDOM",
-       "num_words": 3,
-       "padding_digits_after": 2,
-       "padding_digits_before": 0,
-       "padding_type": "NONE",
-       "separator_character": "RANDOM",
-       "symbol_alphabet": [
-	 "!", "@", "$", "%", "^", "&", "*", "-", "_", "+", "=", ":", "|", "~", "?", "/", ".", ";"
-       ],
-       "word_length_max": 4,
-       "word_length_min": 4
-     },
-     "WEB32": {
-       "allow_accents": 0,
-       "case_transform": "ALTERNATE",
-       "num_words": 4,
-       "padding_alphabet": [
-	 "!", "@", "$", "%", "^", "&", "*", "+", "=", ":", "|", "~", "?"
-       ],
-       "padding_character": "RANDOM",
-       "padding_characters_after": 1,
-       "padding_characters_before": 1,
-       "padding_digits_after": 2,
-       "padding_digits_before": 2,
-       "padding_type": "FIXED",
-       "separator_alphabet": [
-	 "-", "+", "=", ".", "*", "_", "|", "~", ","
-       ],
-       "separator_character": "RANDOM",
-       "word_length_max": 5,
-       "word_length_min": 4
-     },
-     "WIFI": {
-       "allow_accents": 0,
-       "case_transform": "RANDOM",
-       "num_words": 6,
-       "pad_to_length": 63,
-       "padding_alphabet": [
-	 "!", "@", "$", "%", "^", "&", "*", "+", "=", ":", "|", "~", "?"
-       ],
-       "padding_character": "RANDOM",
-       "padding_digits_after": 4,
-       "padding_digits_before": 4,
-       "padding_type": "ADAPTIVE",
-       "separator_alphabet": [
-	 "-", "+", "=", ".", "*", "_", "|", "~", ","
-       ],
-       "separator_character": "RANDOM",
-       "word_length_max": 8,
-       "word_length_min": 4
-     },
-     "XKCD": {
-       "allow_accents": 0,
-       "case_transform": "RANDOM",
-       "num_words": 5,
-       "padding_digits_after": 0,
-       "padding_digits_before": 0,
-       "padding_type": "NONE",
-       "separator_character": "-",
-       "word_length_max": 8,
-       "word_length_min": 4
-     },
-     "USERDEFINED": {
+ // name => { config, description }, from the generator (h_pwdgen_presets)
+ var xkPresets = <%== Mojo::JSON::to_json(h_pwdgen_presets) %>;
+ xkPresets.USERDEFINED = { config: {}, description: 'input from user asis' };
 
-     }
-   }
- };
-
- // Data posted from server to override presets (if any)
- var onPost = "";
+ // the form was submitted: its fields hold what was sent, keep them
+ var submitted = <%= defined param('pwd_alg') ? 'true' : 'false' %>;
 
  // ------------------------------------------------------------------------
  // 2. Utility: updateClassWithPrefix
@@ -584,22 +452,14 @@
  // 3. Preset Loader: loadPreset
  // ------------------------------------------------------------------------
  /**
-  * Loads preset values into form controls and updates helper text.
-  * If onPost is set, uses that data instead of xkPresets.
+  * Loads preset values into form controls.
   *
   * @param {Object} presets    xkPresets object
   * @param {string} presetName Key of the preset (e.g. 'APPLEID')
   */
  function loadPreset(presets, presetNameOrig) {
-   console.log('onPost: →' + onPost + '←');
-   console.log('presetName: →' + presetName + '←');
    var presetName = presetNameOrig.slice(4); // remove prefix `ALG-`
-   var preset = onPost === '' ? presets.presets[presetName] : onPost;
-   onPost = '';
-
-   // Update description block
-   var descr = presets.preset_descriptions[presetName];
-   if (descr) $('#pwd_algHelpBlock').html(descr);
+   var preset = ( presets[presetName] || {} ).config;
 
    // reset the optional fields, so a preset only sees its own values:
    $('#xk_pad_to_length, #xk_padding_characters_before, #xk_padding_characters_after, ' +
@@ -633,8 +493,7 @@
        // Padding character logic
      } else if (key === 'padding_character') {
        $('#xk_' + key).val('pch-' + value.toLowerCase()).change();
-       var alph = preset.padding_alphabet || presets.presets['DEFAULT'].symbol_alphabet;
-       $('#xk_padding_alphabet').val(alph.join(''));
+       if (preset.padding_alphabet) $('#xk_padding_alphabet').val(preset.padding_alphabet.join(''));
 
        // Default: direct value assignment
      } else {
@@ -652,7 +511,12 @@
    var $container = $(this).closest('.target-container');
    var value = $(this).val().toLowerCase();
 
-   if (xkPresets) {
+   var preset = xkPresets[value.toUpperCase().slice(4)];
+   $('#pwd_algHelpBlock').text(preset ? preset.description : '');
+
+   if (submitted) {
+     submitted = false;
+   } else {
      loadPreset(xkPresets, value.toUpperCase());
      // Trigger char-separator update
      $('#xk_separator_character_char').change();

@@ -76,6 +76,8 @@ sub reset ($class) {
 	tree     => {},     # base => [ [ dn, attrs ], ... ]: answered on scope one/sub
 	dir      => undef,  # dn => attrs: a directory searched for real (Test::Umi::Dir)
 	add_fail => undef,  # qr// on DN: that add fails
+	mod_fail => undef,  # qr// on DN: that modify fails
+	no_such  => undef,  # qr// on search base: noSuchObject unless in dir
 	base     => {       # dn => attrs: answered on scope => base
 		      'dc=example,dc=org' => { dc => 'example', contextCSN => '20261217120000.000000Z#000000#000#000000' },
 		     },
@@ -149,7 +151,11 @@ sub add    ($self, $dn, %o) {
   $Test::Umi::FakeLDAP::S{dir}->{$dn} = { @{ $o{attrs} // [] } } if $Test::Umi::FakeLDAP::S{dir};
   Test::Umi::FakeLDAP::Msg->new(0);
 }
-sub modify ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ modify => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
+sub modify ($self, $dn, %o) {
+  push @{$Test::Umi::FakeLDAP::S{calls}}, [ modify => $dn, \%o ];
+  my $f = $Test::Umi::FakeLDAP::S{mod_fail};
+  return Test::Umi::FakeLDAP::Msg->new( $f && $dn =~ $f ? ( 50, 'insufficient access (fake)' ) : 0 );
+}
 sub delete ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ delete => $dn ];      Test::Umi::FakeLDAP::Msg->new(0) }
 sub moddn  ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ moddn  => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
 
@@ -197,6 +203,8 @@ sub search ($self, %o) {
   push @{$S->{calls}}, [ search => $o{base}, $o{filter}, $o{scope} ];
   return Test::Umi::FakeLDAP::Msg->new($S->{fail_code} // 1, 'search error (fake)')
     if $S->{fail} && $o{base} =~ $S->{fail};
+  return Test::Umi::FakeLDAP::Msg->new(32, 'no such object (fake)')
+    if $S->{no_such} && $o{base} =~ $S->{no_such} && ! exists $S->{dir}->{$o{base}};
   # a test-defined directory, searched for real (scope, filter, attrs)
   # when the base is one of its entries or above one
   if ( my @e = _dir_search($S->{dir}, %o) ) {
@@ -235,6 +243,8 @@ use Mojo::Base -strict, -signatures;
 sub all_objectclasses ($self) { @{ $self->{objectclasses} // [] } }
 sub objectclass       ($self, $n) { ( grep { lc $_->{name} eq lc $n } $self->all_objectclasses )[0] }
 sub all_attributes    ($self) { @{ $self->{attributes}    // [] } }
+sub attribute         ($self, $n) { ( grep { lc $_->{name} eq lc $n } $self->all_attributes )[0] }
+sub matchingrule_for_attribute ($self, $n, $type) { ( $self->attribute($n) // {} )->{$type} }
 sub all_syntaxes      ($self) { @{ $self->{syntaxes}      // [] } }
 
 package Test::Umi::FakeLDAP::Msg;
@@ -337,7 +347,9 @@ and the management bind DN from the test config. It answers only what
 the login path asks: C<(uid=X)>, C<(memberUid=X)>, and C<compare>.
 Everything else returns an empty result. C<add>, C<modify>, C<delete>
 and C<moddn> succeed and are only recorded in C<calls>; an C<add> of a
-DN matching C<add_fail> (a regexp) fails with code 50. In directory
+DN matching C<add_fail> (a regexp) fails with code 50. So does a modify
+with C<mod_fail>. A search base matching C<no_such> and not in C<dir>
+is answered with code 32. In directory
 mode an added entry goes into C<dir>.
 
 =head1 STATE

@@ -123,6 +123,7 @@ sub delete ($self) {
     $search_arg = { base => $p->{delete_dn}, scope => 'base' };
     $msg = $ldap->search( $search_arg );
     $self->h_log( $self->h_ldap_err($msg, $search_arg) ) if $msg->code;
+    return $self->h_render_no_entry($msg, $p->{delete_dn}) unless $msg->count;
     $entry = $msg->entry;
     push @group, @{$entry->get_value('radiusGroupName', asref => 1)} if $entry->exists('radiusGroupName');
     push @group, @{$entry->get_value('radiusProfileDn', asref => 1)} if $entry->exists('radiusProfileDn');
@@ -251,6 +252,9 @@ sub fire ($self) {
 
   # $self->h_log($ldif_gz_b64);
 
+  return $done->( error => Umi::Html->fmt('No entry <mark>%s</mark>, nothing is changed', $p->{fire_dn}) )
+    unless defined $root_e;
+
   my $aaa = $root_e->get_value('objectClass',asref => 1);
   $self->h_log($aaa);
   my $is_objectClass = grep { $_ eq 'umiUser' } @$aaa;
@@ -268,7 +272,7 @@ sub fire ($self) {
   }
 
   push @$replace, gidNumber => $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
-  push @$replace, userPassword => '!' . $root_e->get_value('userPassword') if $root_e->exists('userPassword');
+  push @$replace, userPassword => $self->h_pwd_block( $root_e->get_value('userPassword') ) if $root_e->exists('userPassword');
 
   push @$changes, replace => $replace;
 
@@ -287,8 +291,15 @@ sub fire ($self) {
 block all user accounts (via password change and ssh-key modification)
 to make it impossible to use any of them
 
+The password is blocked by L<Umi::Helpers::Common/h_pwd_block>. An
+account without a password is left without one. Blocking an account once
+more corrects a password blocked with a leading C<!>, as Umi did before.
+
 unblock is possible only via password change, ssh-key modification and
 removal from the special group for blocked users
+
+An account that is missing or can not be read is reported, and nothing
+is changed.
 
 =cut
 
@@ -305,8 +316,13 @@ sub block ($self) {
   # $self->h_log($search_arg);
   my $search = $ldap->search( $search_arg );
   $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+  return $self->h_render_no_entry($search, $p->{block_dn}) unless $search->count;
 
   my (%debug, $msg);
+  # not all entries were read: those found are blocked, the rest is not
+  push @{$debug{error}}, Umi::Html->fmt('Not all accounts of <mark>%s</mark> are blocked: %s',
+					$p->{block_dn}, $ldap->err($search, 0, $p->{block_dn})->{html})
+    if $search->code;
   foreach my $e ( $search->entries ) {
     next if $e->dn =~ /^authorizedService=/;
 
@@ -314,14 +330,15 @@ sub block ($self) {
       $msg = $ldap->modify( $e->dn,
 			    [
 			     replace => [ gidNumber => $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber},
-					  userPassword => '!' . $e->get_value('userPassword') ]
+					  ( $e->exists('userPassword')
+					    ? ( userPassword => $self->h_pwd_block( $e->get_value('userPassword') ) ) : () ) ]
 			    ] );
       push @{$debug{$msg->{status}}}, $msg->{message};
     } else {
 
-      if ( $e->exists('userPassword') && substr($e->get_value('userPassword'), 0, 1) ne '!') {
+      if ( $e->exists('userPassword') && $e->get_value('userPassword') !~ /^\{!\}/ ) {
 	$msg = $ldap->modify( $e->dn, [ replace =>
-					[ userPassword =>	sprintf("!%s", $e->get_value('userPassword')), ],
+					[ userPassword => $self->h_pwd_block( $e->get_value('userPassword') ), ],
 				      ], );
 
 	push @{$debug{$msg->{status}}}, $msg->{message};
@@ -356,10 +373,7 @@ sub block ($self) {
     }
   }
 
-  ### alas, this redirect by nature performs a GET request and the only way
-  ### to pass debug is chi (not stash, not flash)
-  #$self->chi('fs')->set( debug => \%debug );
-  $self->flash( debug => \%debug );
+  $self->h_flash_debug(\%debug);	# for the page after the redirect
   return $self
     ->redirect_to($self->url_for('search_common')
 		  ->query( search_base_case => $p->{search_base_case},
@@ -558,18 +572,19 @@ sub ldif_export_searchresult ($self) {
 
 =head1 undo_al
 
-undo changes in the accesslog object chosen
+Undo the change in the accesslog entry I<dn_to_undo>: opens the LDIF
+import form with the LDIF from L<Umi::Ldap/undo_al>, to review and
+import. If there is none, the form is empty and the reason is shown.
 
 =cut
 
 sub undo_al ($self) {
-  my $p = $self->req->params->to_hash;
+  my $dn  = $self->req->params->to_hash->{dn_to_undo};
+  my $res = $self->ldap->undo_al($dn);
 
-  my $ldap = $self->ldap;
-  $self->h_log($ldap->undo_al($p->{dn_to_undo}));
-
-  $self->req->params->merge( ldif => $ldap->undo_al($p->{dn_to_undo})->{ldif} );
-  $self->stash(dn_to_undo => $p->{dn_to_undo});
+  $self->req->params->merge( ldif => $res->{ldif} ) if defined $res->{ldif};
+  $self->stash( debug => { error => [ $res->{err} ] } ) if defined $res->{err};
+  $self->stash( dn_to_undo => $dn // '' );
   return $self->render( template => 'protected/tool/ldif-import', );
 }
 
@@ -625,6 +640,17 @@ sub version ($self) {
 			debug => $debug );
 }
 
+=head2 pwdgen
+
+  GET /tool/pwdgen   POST /tool/pwdgen
+
+Generate passwords, change the password of an account (pwd_chg_dn), or
+compare one with the stored hash (pwd_vrf). A password of one's own
+choice (alg-userdefined) is for the roles admin and coadmin only. A page
+with a password is not to be cached.
+
+=cut
+
 sub pwdgen ($self) {
   my $cf = $self->{app}->{cfg}->{tool}->{pwdgen}->{xk};
   my $par = $self->req->params->to_hash;
@@ -642,9 +668,19 @@ sub pwdgen ($self) {
 
   return $self->render( template => 'protected/tool/pwdgen' ) unless exists $par->{pwd_vrf} || exists $par->{pwd_alg};
 
+  # the form does not offer it either
+  return $self->render( template => 'protected/tool/pwdgen', status => 403,
+			debug => { error => [ 'USERDEFINED is for the roles admin and coadmin only. Nothing is changed.' ] } )
+    if ( $par->{pwd_alg} // '' ) eq 'alg-userdefined' && ! $self->is_role('admin,coadmin', {cmp => 'or'});
+
+  $self->res->headers->cache_control('no-store');
+
   my $v = $self->validation;
 
-  if ( ! exists $par->{pwd_vrf} ) {
+  if ( exists $par->{pwd_vrf} ) {
+    return $self->render( template => 'protected/tool/pwdgen', debug => { error => [ 'Type the password to verify.' ] } )
+      unless length $par->{pwd_vrf};
+  } else {
     if ( $par->{pwd_alg} ne 'alg-userdefined' ) {
       $v->error( xk_num_words => ['can not be empty']) if ! exists $par->{xk_num_words} || ( exists $par->{xk_num_words} && length($par->{xk_num_words}) < 1 );
 
@@ -687,26 +723,31 @@ sub pwdgen ($self) {
   if ( ! $v->has_error ) {
 
     # $self->h_log($par);
+    delete $par->{pwd_num} if exists $par->{pwd_chg_dn};	# an account has one password
     $pwdgen = $self->h_pwdgen($par);
-    my $qr = $self->h_qrcode({toqr => $pwdgen->{clear}, mod => 3, html => 1});
     # $self->h_log($pwdgen);
     if ( exists $pwdgen->{error} ) {
       $self->stash({debug => { error => [ $pwdgen->{error} ]}});
     } else {
+      my $qr = $self->h_qrcode({toqr => $pwdgen->{clear}, mod => 3, html => 1});
       my ($ldap, $search, $search_arg, $pwd_from_ldap, $match, $mesg);
       if (exists $par->{pwd_chg_dn}) {
 	$ldap = $self->ldap;
 	if (exists $par->{pwd_vrf}) {
 	  ### password verification against LDAP
-	  $search_arg = { base => $par->{pwd_chg_dn}, attrs => ['userPassword'] };
+	  $search_arg = { base => $par->{pwd_chg_dn}, scope => 'base', attrs => ['userPassword'] };
 	  $search = $ldap->search( $search_arg );
 	  $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
-	  $pwd_from_ldap = $search->entry->get_value('userPassword');
-	  $self->h_log($pwd_from_ldap);
-	  $match = $pwd_from_ldap eq $pwdgen->{ssha} ? 1 : 0;
+	  return $self->h_render_no_entry($search, $par->{pwd_chg_dn}) unless $search->count;
+	  # one of several values is enough, as for slapd
+	  my $why = 'the account has no password, or you have no right to read it';
+	  foreach $pwd_from_ldap ( @{ $search->entry->get_value('userPassword', asref => 1) // [] } ) {
+	    ( my $m, $why ) = $self->h_pwd_check($pwd_from_ldap, $pwdgen->{clear});
+	    $match = $m if defined $m && ! $match;
+	  }
 	  $self->stash({debug => { $match ? 'ok' : 'warn' => [ Umi::Html->fmt('provided password <span class="badge text-bg-secondary user-select-all">%s</span> %s',
 								       $pwdgen->{clear},
-								       $match ? 'match' : 'does not match') ]
+								       $match ? 'matches' : defined $match ? 'does not match' : "is not verified: $why") ]
 				 }});
 	} else {
 	  ### userPassword attribute modification
@@ -721,10 +762,16 @@ sub pwdgen ($self) {
 			}});
 	}
       } else {
+	my $badge = '<span class="badge text-bg-secondary user-select-all">%s</span>';
+	# several: each one on its own line, selected by a click on its
+	# own, with a QR code to open
 	$self->stash({debug =>
-		      { ok  => [ Umi::Html->fmt('<span class="badge text-bg-secondary user-select-all">%s</span>',
-					 $pwdgen->{clear}),
-				 $qr->{html} ]
+		      { ok  => @{$pwdgen->{all}} == 1
+			? [ Umi::Html->fmt($badge, $pwdgen->{clear}), $qr->{html} ]
+			: [ map { Umi::Html->fmt('<div class="umi-pwd mb-2">' . $badge
+						 . '<details class="d-inline-block ms-3 align-top"><summary class="umi-text-tiny">QR</summary>%s</details></div>',
+						 $_, $self->h_qrcode({toqr => $_, mod => 3, html => 1})->{html}) }
+			    @{$pwdgen->{all}} ]
 		      }});
       }
     }
@@ -949,15 +996,7 @@ sub modify ($self) {
   $search_arg->{attrs} = defined $attr_to_add ? [$attr_to_add] : [];
   # $self->h_log( $search_arg );
   my $s = $ldap->search( $search_arg );
-  if ( $s->code ) {
-    $self->h_log( $self->h_ldap_err($s, $search_arg) );
-    return $self->render(template => 'protected/home',
-			 debug => {
-				   status => 'error',
-				   message => $ldap->err($s, 0, $p->{dn_to_modify})->{html}
-				  });
-    # $self->h_log( $s->as_struct );
-  }
+  return $self->h_render_no_entry($s, $p->{dn_to_modify}) if $s->code || ! $s->count;
 
   my $e_orig = $self->h_modify_get_e_orig($s, $rdn, $p);
 
@@ -1461,7 +1500,8 @@ sub profile_new ($self) {
 		};
 
     # $attrs->{jpegPhoto} = $upload->{jpegPhoto}->slurp if $upload->{jpegPhoto}->size > 0;
-    $attrs->{jpegPhoto} = $self->h_img_resize( $upload->{jpegPhoto}->slurp ) if $upload->{jpegPhoto}->size > 0;
+    $attrs->{jpegPhoto} = $self->h_img_resize( $upload->{jpegPhoto}->slurp )
+      if exists $upload->{jpegPhoto} && $upload->{jpegPhoto}->size > 0;
     @{$attrs->{telephoneNumber}} = @{$phone_numbers->{num}} if exists $phone_numbers->{num} && @{$phone_numbers->{num}};
 
     if ( exists $p->{umiUserIm} && $p->{umiUserIm} ne '' ) {
@@ -1545,6 +1585,7 @@ sub profile_modify ($self) {
   # $self->h_log($search_arg);
   my $search = $ldap->search( $search_arg );
   $self->{app}->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
+  return $self->h_render_no_entry($search, "uid=$uid") unless $search->count;
   my ($from_ldap, $dn, $e);
   if ($search->count) {
     $e = $search->entry;
@@ -1648,7 +1689,8 @@ sub profile_modify ($self) {
 
   if ( ! $v->has_error ) {
     # $self->h_log($from_form);
-    $from_form->{jpegPhoto} = $upload->{jpegPhoto}->slurp if $upload->{jpegPhoto}->size > 0;
+    $from_form->{jpegPhoto} = $upload->{jpegPhoto}->slurp
+      if exists $upload->{jpegPhoto} && $upload->{jpegPhoto}->size > 0;
 
     my ($tmp_k, $tmp_v) = ('uid_to_modify', $from_form->{uid_to_modify});
 
@@ -2094,56 +2136,84 @@ sub groups ($self) {
 
 =head1 onboarding
 
+  GET /onboarding   POST /onboarding
+
+Onboard the logged in user: create the missing service accounts of
+ui.onboarding.services, an SSH and a GPG key, and a new password of the
+root account. Can be repeated, for a lost password or key. The POST has
+no parameters; any sent are ignored.
+
+Each FQDN of a service is checked on its own: an account is created if
+the service branch is missing or empty, none if the search fails. The new
+SSH public key goes to all ssh-acc accounts found, except the blocked
+ones.
+
+The keys are made first; if that fails, nothing is changed. The password
+of the root account is replaced last. The page shows what was done, with
+the passwords encrypted with the new GPG key, and is not to be cached.
+
+A user has one SSH and one GPG key made by Umi: each onboarding replaces
+those made before. They are known by their comment. The flow:
+
+  1. both key pairs are made; the private keys are only on the page
+
+  2. SSH, for each ssh-acc account found, in one modify:
+       "by umi for NAME (MAIL) on DATE"  deleted, the new key is added
+       same, with options before it      left, named on the page
+       same, with from="0.0.0.0"         deleted (disabled by "block")
+       any other comment                 left
+     a blocked account is not touched; a new account gets the new key
+
+  3. GPG, under ldap.base.pgp:
+       the new key is added; if that fails, none is deleted
+       "NAME (by umi on DATE) <MAIL>"    deleted, if NAME and MAIL are
+                                         the same as in the new key
+       same, user without mail           left, the page tells so
+       any other pgpUserID               left
+
+"by umi for" is tool.ssh.comment, "by umi" is tool.gpg.comment: keys made
+before a change of these are not recognized. Keys of the key generators
+in Tools have the same comments and are replaced too. See
+L<Umi::Helpers::Common/h_key_made_by_umi>.
+
 structure of svc_details
 
     $svc_details = {
-      $service_name => {
-	exists => 0 | 1,   # whether the service entry already existed (1) or was newly created (0)
-	added  => [        # present only if exists == 0 and new entries were added
-	  {
-	    fqdn        => $fqdn,          # fully qualified domain name (associatedDomain)
-	    svc_details => {
-	      uid          => $uid,        # login name generated or supplied
-	      userPassword => $cleartext,  # cleartext password, if generated (or cert CN, if cert-based)
-	      # more fields may appear in future if svc_details is expanded
-	    },
+      $service_name => [               # one for each FQDN
+	{
+	  fqdn        => $fqdn,          # associatedDomain
+	  exists      => 1,              # only if there was an account already
+	  failed      => 1,              # only if no account was created
+	  svc_details => {               # only if an account was created
+	    uid          => $uid,        # login name generated
+	    userPassword => $cleartext,  # cleartext password (or cert CN, if cert-based)
 	  },
-	  ...
-	],
-      },
+	},
+	...
+      ],
       ...
     };
 
 =cut
 
 sub onboarding ($self) {
-  my $p = $self->req->params->to_hash;
-  $self->h_log($p);
-  # $self->stash( dn_to_onboard => $p->{dn_to_onboard} );
-
   ##########################################################
   # DRY RUN: dry_run to be set here by hands for debugging #
   ##########################################################
   my $dry_run = 0;
 
-  $self->stash(	dry_run => $dry_run, dn_to_onboard => $self->session->{user_obj}->{dn} );
+  # the logged in user, never an account named in the form (S14)
+  my $dn = $self->session->{user_obj}->{dn};
 
-  my ($ldap, $search, $search_arg, $root);
-  if ( $p ) {
-    $ldap = $self->ldap;
-    $search_arg = { base => $p->{dn_to_onboard}, scope => 'base', };
-    $search = $ldap->search( $search_arg );
-    # $self->h_log($search_arg);
-    $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code && $search->code != LDAP_NO_SUCH_OBJECT;
-    $root = $search->entry;
-  }
+  $self->stash( dry_run => $dry_run );
+  return $self->render(template => 'protected/profile/onboarding') if $self->req->method ne 'POST';
 
-  my $v = $self->validation;
-
-  # On GET (not POST), render the form and stop here
-  return $self->render(template => 'protected/profile/onboarding') unless $v->has_data;
-
-  $self->stash( is_submited => 1 );
+  my $ldap = $self->ldap;
+  my $search_arg = { base => $dn, scope => 'base' };
+  my $search = $ldap->search( $search_arg );
+  # before anything is generated or written
+  return $self->h_render_no_entry($search, $dn) unless $search->count;
+  my $root = $search->entry;
 
   my (%debug, $service);
   my $svcs = $self->{app}->{cfg}->{ui}->{onboarding}->{services};
@@ -2157,23 +2227,16 @@ sub onboarding ($self) {
       $search_arg = { base => sprintf('authorizedService=%s@%s,%s',
 				      $svcs->{$svc}->{svc},
 				      $d,
-				      $self->session->{user_obj}->{dn}),
+				      $dn),
 		      scope => 'one' };
       # $self->h_log($search_arg);
       $search = $ldap->search( $search_arg );
-      $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code && $search->code != LDAP_NO_SUCH_OBJECT;
-      if ($search->code && $search->code == LDAP_NO_SUCH_OBJECT) {
-	$service->{$svc}->{exists} = 0;
-	push @{$debug{ok}}, Umi::Html->fmt("You don't have account for service <mark>%s</mark>, will be created", $svc)
-	  if ! $v->has_data;
+      if ( $search->code && $search->code != LDAP_NO_SUCH_OBJECT ) {
+	$self->h_log( $self->{app}->h_ldap_err($search, $search_arg) );
+	$service->{$svc}->{$d}->{error} = $ldap->err($search, 0, $search_arg->{base})->{html};
       } else {
-	foreach my $e ($search->entries) {
-	  $service->{$svc}->{exists} = 1;
-	  push @{$service->{$svc}->{acc}}, $e;
-	  push @{$debug{warn}}, Umi::Html->fmt("Service <mark>%s</mark> account, login: <mark>%s</mark>, exists (created on %s)",
-					$svc, $e->get_value('uid'), $e->get_value('createTimestamp'))
-	    if ! $v->has_data;
-	}
+	# no branch or an empty one: no account
+	$service->{$svc}->{$d}->{acc} = [ $search->entries ];
       }
     }
   }
@@ -2181,73 +2244,103 @@ sub onboarding ($self) {
 
   $self->stash( debug => \%debug );
 
-  ########################
-  # Generate SSH keypair #
-  ########################
-  my $k_ssh = $self->h_keygen_ssh;
-  # $self->stash(debug => $k_ssh->{debug});
-  # $self->h_log($k_ssh);
-  # $self->h_log(\%debug);
+  ###########################################################
+  # Keys and the new root password first: if any of it fails #
+  # nothing is written, no password is lost (B49)            #
+  ###########################################################
+  my $root_pwd = $self->h_pwdgen;
+  if ( $root_pwd->{error} ) {
+    $self->stash( debug => { error => [ 'The new password could not be made. Nothing is changed, your password is the same.', $root_pwd->{error} ] } );
+    return $self->render(template => 'protected/profile/onboarding');
+  }
+  my $user     = $self->session->{user_obj};
+  my ($k_ssh, $k_gpg);
+  my $ok = eval {
+    $k_ssh = $self->h_keygen_ssh;
+    $k_gpg = $self->h_keygen_gpg({ name => { real  => join(' ', grep { defined } @$user{qw(givenname sn)}),
+					     email => $user->{mail} },
+				   to_enc => { root => $root_pwd->{clear} } });
+    1;
+  };
+  my @key_err = ( $ok ? () : "$@",
+		  map { ref $_ eq 'ARRAY' ? @$_ : () } $k_ssh->{error}, $k_ssh->{debug}->{error}, $k_gpg->{debug}->{error} );
+  if ( ! $ok || ! $k_ssh->{private} || ! $k_ssh->{public} || ! $k_gpg->{private} || ! $k_gpg->{send_key}
+       || ! ( $k_gpg->{enc} // {} )->{root} ) {
+    $self->stash( debug => { error => [ 'The keys could not be made. Nothing is changed, your password is the same.', @key_err ] } );
+    return $self->render(template => 'protected/profile/onboarding');
+  }
+
+  $self->stash( is_submited => 1 );
+  # private keys and passwords: for this page view only
+  $self->res->headers->cache_control('no-store');
 
   my ($svc_details, $br, $s);
 
   my (%to_enc, $op_dn, $mesg, $op_attrs);
   foreach my $svc (keys %$service) {
-    # next if $service->{$svc}->{exists} == 1;
-
-    $p->{authorizedService} = $svcs->{$svc}->{svc};
-    $p->{sshKeyText} = $k_ssh->{public} if $svc eq 'ssh-acc';
-
     foreach my $d (@{$svcs->{$svc}->{fqdn}}) {
-      $p->{associatedDomain} = $d;
-      if ( $service->{$svc}->{exists} == 0 ) {
-	$br = $self->h_branch_add_if_not_exists($p, $ldap, $root, \%debug, $dry_run);
-	$s = $self->h_service_add_if_not_exists($p, $ldap, $root, $br, \%debug, $dry_run);
-	push @{$svc_details->{$svc}->{added}}, { fqdn => $d, svc_details => $s->{svc_details} };
+      my $found = $service->{$svc}->{$d};
+
+      if ( $found->{error} ) {
+	push @{$debug{error}}, $found->{error};
+	push @{$svc_details->{$svc}}, { fqdn => $d, failed => 1 };
+	next;
+      }
+
+      if ( @{$found->{acc}} ) {
+	push @{$svc_details->{$svc}}, { fqdn => $d, exists => 1 };
+	next if $svc ne 'ssh-acc';
+	foreach my $e ( @{$found->{acc}} ) {
+	  # a new key would let a blocked account in again
+	  if ( ( $e->get_value('gidNumber') // '' ) eq $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber}
+	       || ( $e->get_value('userPassword') // '' ) =~ /^(?:!|\{!\})/ ) {
+	    push @{$debug{warn}}, Umi::Html->fmt('<mark>%s</mark> is blocked, the new SSH key is not added', $e->dn);
+	    next;
+	  }
+	  # flow of the keys, step 2 (see POD): the keys Umi made before are
+	  # replaced, in one modify, so the account is never without a key
+	  my @old;
+	  foreach my $key ( @{ $e->get_value('sshPublicKey', asref => 1) // [] } ) {
+	    my $by_umi = $self->h_key_made_by_umi( ssh => $key ) or next;
+	    if ( $by_umi eq 'options' ) {
+	      # set by hand, a restriction may be: not to be lost silently
+	      push @{$debug{warn}}, Umi::Html->fmt('<mark>%s</mark>: a key made by Umi has options before it and is left as it is: <code>%s</code>', $e->dn, $key);
+	    } else {
+	      push @old, $key;
+	    }
+	  }
+	  next if $dry_run;
+	  $mesg = $ldap->modify( $e->dn, [ ( @old ? ( delete => [ sshPublicKey => \@old ] ) : () ),
+					   add => [ sshPublicKey => $k_ssh->{public} ] ] );
+	  push @{$debug{$mesg->{status}}}, $mesg->{message};
+	}
+	next;
+      }
+
+      # all there is to a new account; nothing comes from the form
+      my $p = { dn_to_onboard     => $dn,
+		authorizedService => $svcs->{$svc}->{svc},
+		associatedDomain  => $d,
+		( $svc eq 'ssh-acc' ? ( sshKeyText => $k_ssh->{public} ) : () ) };
+      $br = $self->h_branch_add_if_not_exists($p, $ldap, $root, \%debug, $dry_run);
+      $s = $self->h_service_add_if_not_exists($p, $ldap, $root, $br, \%debug, $dry_run);
+      if ( defined $s->{msg} && $s->{msg}->{status} eq 'ok' ) {
+	push @{$svc_details->{$svc}}, { fqdn => $d, svc_details => $s->{svc_details} };
 	$to_enc{ 'svc_' . $svc . $d . $s->{svc_details}->{uid} } = $s->{svc_details}->{userPassword};
-      } elsif ( $svc eq 'ssh-acc' ) {
-	$op_dn = sprintf('uid=%s,authorizedService=%s@%s,%s',
-			 escape_dn_value(lc(sprintf("%s.%s", $self->session->{user_obj}->{givenname}, $self->session->{user_obj}->{sn}))),
-			 $svc,
-			 $d,
-			 $self->session->{user_obj}->{dn});
-	$op_attrs = [ add => [ sshPublicKey => $k_ssh->{public} ] ];
-	#$self->h_log($add_dn);
-	#$self->h_log($add_attrs);
-	$mesg = $ldap->modify( $op_dn, $op_attrs );
-	push @{$debug{$mesg->{status}}}, $mesg->{message};
+      } else {
+	push @{$svc_details->{$svc}}, { fqdn => $d, failed => 1 };
       }
     }
-
-    $svc_details->{$svc}->{exists} = $service->{$svc}->{exists} == 1 ? 1 : 0;
   }
-  # $self->h_log('DEBUG: ONBOARDING: ssh keypair generated');
+  # passwords of the accounts created, for the page
+  my $enc = $self->h_gpg_encrypt($k_gpg->{fingerprint}, \%to_enc);
+  $k_gpg->{enc}->{$_} = $enc->{enc}->{$_} foreach keys %{$enc->{enc}};
+  push @{$debug{error}}, @{$enc->{error}} if @{$enc->{error}};
 
-  my $root_pwd = $self->h_pwdgen;
-  $to_enc{root} = $root_pwd->{clear};
-  # $self->h_log($root_pwd);
-  # $self->h_log(\%to_enc);
-  if ( $dry_run == 0 ) {
-    $mesg = $ldap->modify( $self->session->{user_obj}->{dn},
-			   [ replace => [ userPassword => $root_pwd->{ssha} ] ] );
-    push @{$debug{$mesg->{status}}}, $mesg->{message};
-  }
-  # $self->h_log('DEBUG: ONBOARDING: root obj password re-generated');
-
-  ##################################################
-  # Generate GPG keypair and uload GPG key to LDAP #
-  ##################################################
-  my $k_gpg = $self->h_keygen_gpg({ name => {
-					     real  => sprintf("%s %s",
-							      $self->session->{user_obj}->{givenname},
-							      $self->session->{user_obj}->{sn}) // "name is absent",
-					     email => $self->session->{user_obj}->{mail} // "mail is absent"
-					    },
-				    to_enc => \%to_enc
-				  });
-  # $self->stash(debug => $k_gpg->{debug});
-  # $self->h_log($k_gpg);
-
+  ##########################################################
+  # GPG key to LDAP: the new one first, then the ones made #
+  # by Umi before are deleted (flow of the keys, step 3)   #
+  ##########################################################
   if ( $dry_run == 0 && exists $k_gpg->{send_key} ) {
     $op_dn = sprintf("pgpCertID=%s,%s",
 		     $k_gpg->{send_key}->{pgpCertID},
@@ -2259,14 +2352,48 @@ sub onboarding ($self) {
     #$self->h_log($add_attrs);
     $mesg = $ldap->add( $op_dn, $op_attrs );
     push @{$debug{$mesg->{status}}}, $mesg->{message};
+
+    # name, comment and mail are those of the new key, only the date differs
+    my $uid = $k_gpg->{send_key}->{pgpUserID};
+    if ( $mesg->{status} eq 'ok' && $uid =~ /^(.* on )\d{14}(\).*)\z/s ) {
+      $search_arg = { base   => $self->{app}->{cfg}->{ldap}->{base}->{pgp},
+		      filter => sprintf('(pgpUserID=%s*%s)', map { escape_filter_value($_) } $1, $2),
+		      attrs  => [ 'pgpUserID' ] };
+      $search = $ldap->search( $search_arg );
+      if ( $search->code ) {
+	$self->h_log( $self->{app}->h_ldap_err($search, $search_arg) );
+	push @{$debug{error}}, $ldap->err($search, 0, $search_arg->{base})->{html};
+      }
+      # the filter is not exact (case, "*"), h_key_made_by_umi is
+      my @old = grep { lc $_->dn ne lc $op_dn && $self->h_key_made_by_umi( gpg => $_->get_value('pgpUserID'), $uid ) } $search->entries;
+      if ( @old && ! length( $user->{mail} // '' ) ) {
+	# a key of a namesake without mail looks the same
+	push @{$debug{warn}}, Umi::Html->fmt('You have no mail, so your older GPG keys can not be told from those of a namesake and are not deleted: %s',
+					     join(', ', map { $_->dn } @old));
+      } else {
+	foreach (@old) {
+	  $mesg = $ldap->delete( $_->dn, 0 );
+	  push @{$debug{$mesg->{status}}}, $mesg->{message};
+	}
+      }
+    }
   }
   # $self->h_log('DEBUG: ONBOARDING: gpg keypair generated');
 
+  ##########################################
+  # Root account password, the last change #
+  ##########################################
+  my $root_pwd_changed = 0;
+  if ( $dry_run == 0 ) {
+    $mesg = $ldap->modify( $dn, [ replace => [ userPassword => $root_pwd->{ssha} ] ] );
+    push @{$debug{$mesg->{status}}}, $mesg->{message};
+    $root_pwd_changed = $mesg->{status} eq 'ok' ? 1 : 0;
+  }
+
   delete $debug{ok};
-  delete $service->{$_}->{acc} foreach (keys %$service);
 
   $self->stash( debug => \%debug,
-		root_pwd => $root_pwd->{clear},
+		root_pwd_changed => $root_pwd_changed,
 		svc_added => $svc_details,
 		k_gpg => $k_gpg,
 		k_ssh => $k_ssh );
@@ -3085,7 +3212,7 @@ sub docker_registry_namespace ($self) {
     unshift @memberUid_orig, $login_uid;
   }
 
-  my ($repositories_orig, %seen);
+  my ($repositories_orig, %seen) = ([]);	# none at all is fine
   $search_arg = {
     base   => $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_namespace},
     filter => "(ostiariusRepository=*)",
@@ -3244,6 +3371,7 @@ sub docker_registry_namespace ($self) {
     $search_arg = { base => $ns_dn, scope => 'base' };
     $search = $ldap->search( $search_arg );
     $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+    return $self->h_render_no_entry($search, $ns_dn) unless $search->count;
     my $ns_e = $search->entry;
     my $ns_cn_val = $ns_e->get_value('cn');
 
@@ -3406,6 +3534,7 @@ sub docker_registry_namespace ($self) {
       # E. Re-query LDAP to refresh stash with updated state
       $search_arg = { base => $ns_dn, scope => 'base' };
       $search = $ldap->search( $search_arg );
+      return $self->h_render_no_entry($search, $ns_dn) unless $search->count;
       $ns_e = $search->entry;
 
       $search_arg = {

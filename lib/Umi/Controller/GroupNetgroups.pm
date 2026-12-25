@@ -35,9 +35,11 @@ sub new_grp ($self) {
   my $v = $self->validation;
   return $self->render(template => 'protected/group/new_grp') unless $v->has_data;
 
-  my $re_cn = qr/^[[:alnum:]]+$/;
+  # UNIX group name in POSIX portable characters, not like a number
+  my $re_cn = qr/^[A-Za-z_][A-Za-z0-9._-]{0,31}\z/;
   $v->required('cn')->like($re_cn);
-  $v->error( cn => ['ASCII alnum characters only'] ) if $v->error('cn');
+  $v->error( cn => ['Up to 32 characters: A-Z a-z 0-9 . - _, the first one a letter or _'] ) if $v->error('cn');
+  return $self->render(template => 'protected/group/new_grp') if $v->has_error;
 
   my $attrs = {
 	       objectClass => $self->{app}->{cfg}->{ldap}->{objectClass}->{group},
@@ -143,6 +145,7 @@ sub new_netgrp ($self) {
     ####################################################
 
     my $ngt = $self->ngt($p, \%debug);
+    return unless defined $ngt;	# no such entry, rendered
     # $self->h_log($ngt);
 
     # on form submit
@@ -166,6 +169,7 @@ sub new_netgrp ($self) {
 	$self->stash(debug => {$msg->{status} => [ $msg->{message}, $self->h_np($changes) ]});
 	undef $ngt;
 	$ngt = $self->ngt( {dn_to_modify_netgr => $p->{dn_to_modify_netgr}}, \%debug);
+	return unless defined $ngt;	# no such entry, rendered
 	# $self->h_log($ngt);
       }
 
@@ -202,6 +206,10 @@ sub ngt {
   my $search_arg = { base => $p->{dn_to_modify_netgr}, scope => 'base' };
   my $msg = $ldap->search( $search_arg );
   $self->h_log( $self->h_ldap_err($msg, $search_arg) ) if $msg->code;
+  if ( ! $msg->count ) {
+    $self->h_render_no_entry($msg, $p->{dn_to_modify_netgr});
+    return undef;
+  }
   my $entry = $msg->entry;
   $ret->{cn} = $entry->get_value('cn');
 
