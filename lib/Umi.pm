@@ -42,7 +42,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.18.2';
+our $VERSION = '0.19.3';
 
 has 'cfg' => sub { {} };
 
@@ -299,6 +299,15 @@ sub _startup_session ($self) {
 		    return Umi::Html->new($h) unless ref $h;
 		  }
 		  return ref $item ? dumper($item) : $item // '';
+		});
+
+  # the same, a card of Umi::Ldap folded: for a page with many of them
+  $self->helper(
+		h_msg_folded => sub ($c, $item) {
+		  my $m = $c->h_msg($item);
+		  return $m unless ref $m && $m =~ /\bumi-write-report\b/;
+		  return Umi::Html->new( $m =~ s/ class="collapse show"/ class="collapse"/gr
+					 =~ s/ aria-expanded="true"/ aria-expanded="false"/gr );
 		});
 
   # Helper to set user session after successful authentication

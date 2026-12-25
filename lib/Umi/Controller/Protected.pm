@@ -23,7 +23,7 @@ use Net::LDAP::Constant qw(
 			    LDAP_INSUFFICIENT_ACCESS
 			    LDAP_CONTROL_SORTRESULT
 			 );
-use Net::LDAP::Util qw(generalizedTime_to_time escape_dn_value escape_filter_value);
+use Net::LDAP::Util qw(generalizedTime_to_time escape_dn_value escape_filter_value canonical_dn);
 
 
 sub homepage ($self) {
@@ -130,15 +130,7 @@ sub delete ($self) {
     if ( @group ) {
       foreach (@group) {
 	my $mesg = $ldap->modify( $_, [ delete => [ member => $p->{delete_dn}, ], ], );
-	if ( $mesg->{status} eq 'error' ) {
-	  push @{$debug{error}},
-	    Umi::Html->fmt('Error deleting <mark>%s</mark> from group:%s</br>%s',
-		    $p->{delete_dn}, $_, $mesg->{message});
-	} else {
-	  push @{$debug{ok}},
-	    Umi::Html->fmt('<mark>%s</mark> successfully deleted from %s',
-		    $p->{delete_dn}, $mesg->{message});
-	}
+	push @{$debug{$mesg->{status}}}, $mesg->{message};
       }
     }
   }
@@ -172,7 +164,7 @@ sub moddn ($self) {
 
   my $ldap = $self->ldap;
   my $msg = $ldap->moddn($par);
-  $self->session( debug => { $msg->{status} => [ $msg->{message} ] } );
+  $self->h_flash_debug({ $msg->{status} => [ $msg->{message} ] });	# for the page after the redirect
 
   ### alas, this redirect by nature performs a GET request
   return $self
@@ -193,7 +185,7 @@ steps to do on employee firing:
   - delete everything below it
 
 Each step is done only if the one before succeeded. The result is shown
-on the search page.
+on the search page. The own root account can not be fired.
 
 =cut
 
@@ -202,6 +194,7 @@ sub fire ($self) {
   $self->h_log($p);
 
   return $self->render(template => 'protected/home') unless $p->{fire_dn};
+  return $self->_own_account if $self->_is_own_account($p->{fire_dn});
 
   my $ldap = $self->ldap;
 
@@ -262,7 +255,6 @@ sub fire ($self) {
   my ($changes, $add, $replace);
   if ( $root_e->exists('umiUserBackup') ) {
       push @$replace, umiUserBackup => $ldif_gz_b64;
-      push @$changes, replace => $replace;
   } elsif ( $is_objectClass ) {
       push @$add, umiUserBackup => $ldif_gz_b64;
       push @$changes, add => $add;
@@ -271,10 +263,9 @@ sub fire ($self) {
       push @$changes, add => $add;
   }
 
-  push @$replace, gidNumber => $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
-  push @$replace, userPassword => $self->h_pwd_block( $root_e->get_value('userPassword') ) if $root_e->exists('userPassword');
+  push @$replace, @{ $self->_block_changes($root_e, 1) // [] };
 
-  push @$changes, replace => $replace;
+  push @$changes, replace => $replace if $replace;
 
   # $self->h_log($changes);
   my $msg = $ldap->modify($p->{fire_dn}, $changes);
@@ -288,27 +279,71 @@ sub fire ($self) {
 
 =head2 block
 
-block all user accounts (via password change and ssh-key modification)
-to make it impossible to use any of them
+  POST /block
 
-The password is blocked by L<Umi::Helpers::Common/h_pwd_block>. An
-account without a password is left without one. Blocking an account once
-more corrects a password blocked with a leading C<!>, as Umi did before.
+Block the entry block_dn and all entries below it, each one by what it
+has. Parameters: block_dn and those of the search to go back to.
 
-unblock is possible only via password change, ssh-key modification and
-removal from the special group for blocked users
+  userPassword       {!} before each value, h_pwd_block
+  sshPublicKey       #{!} before each key, h_key_block
+  grayPublicKey      the same
+  umiOvpnAddStatus   disabled
+  gidNumber          the group ldap.defaults.group.blocked, only for
+                     block_dn itself and only if it has a gidNumber
 
-An account that is missing or can not be read is reported, and nothing
-is changed.
+A group is not an account and is not changed. An entry already blocked is
+not written again; marks made by older versions are replaced.
+
+A certificate can not be blocked here: the OpenVPN and RADIUS servers
+have to check umiOvpnAddStatus and userPassword, or a CRL.
+
+The own root account, or an entry above it, is refused. An entry that is
+missing or can not be read is reported, and nothing is changed.
+
+There is no unblock: set a new password, take the marks from the keys,
+set umiOvpnAddStatus and gidNumber.
 
 =cut
 
+# what to replace in the entry $e to block it: [ attr => value(s), ... ],
+# empty if it is blocked already, undef if it has nothing to block
+sub _block_changes ($self, $e, $chosen) {
+  return undef if grep { lc $_ eq 'posixgroup' } @{ $e->get_value('objectClass', asref => 1) // [] };
+
+  my $gid = $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
+  my %to = ( userPassword     => sub ($v) { $self->h_pwd_block($v) },
+	     sshPublicKey     => sub ($v) { $self->h_key_block($v) },
+	     grayPublicKey    => sub ($v) { $self->h_key_block($v) },
+	     umiOvpnAddStatus => sub ($v) { $v eq '0' ? $v : 'disabled' },	# 0: disabled, deprecated
+	     ( $chosen ? ( gidNumber => sub ($v) { $gid } ) : () ) );
+  my ($found, @replace);
+  foreach my $attr (sort keys %to) {
+    my $old = $e->get_value($attr, asref => 1) or next;
+    $found = 1;
+    my %seen;
+    my @new = grep { ! $seen{$_}++ } map { $to{$attr}->($_) } @$old;
+    push @replace, $attr => \@new if join("\0", @new) ne join("\0", @$old);
+  }
+  return $found ? \@replace : undef;
+}
+
+# is $dn the root account of the logged in user, or above it
+sub _is_own_account ($self, $dn) {
+  my ($own, $it) = map { canonical_dn($_, casefold => 'lower') // '' } $self->session->{user_obj}->{dn}, $dn;
+  return $it ne '' && ( $own eq $it || $own =~ /,\Q$it\E\z/ );
+}
+
+sub _own_account ($self) {
+  return $self->render(template => 'not_allowed', status => 403,
+		       debug => { error => [ 'This is your own account or an entry above it. Nothing is changed.' ] });
+}
 
 sub block ($self) {
   my $p = $self->req->params->to_hash;
   $self->h_log($p);
 
   return $self->render(template => 'protected/home') unless $p->{block_dn};
+  return $self->_own_account if $self->_is_own_account($p->{block_dn});
 
   my $ldap = $self->ldap;
 
@@ -323,55 +358,17 @@ sub block ($self) {
   push @{$debug{error}}, Umi::Html->fmt('Not all accounts of <mark>%s</mark> are blocked: %s',
 					$p->{block_dn}, $ldap->err($search, 0, $p->{block_dn})->{html})
     if $search->code;
+  my $found;
   foreach my $e ( $search->entries ) {
-    next if $e->dn =~ /^authorizedService=/;
-
-    if ( $e->dn eq $p->{block_dn} ) {
-      $msg = $ldap->modify( $e->dn,
-			    [
-			     replace => [ gidNumber => $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber},
-					  ( $e->exists('userPassword')
-					    ? ( userPassword => $self->h_pwd_block( $e->get_value('userPassword') ) ) : () ) ]
-			    ] );
-      push @{$debug{$msg->{status}}}, $msg->{message};
-    } else {
-
-      if ( $e->exists('userPassword') && $e->get_value('userPassword') !~ /^\{!\}/ ) {
-	$msg = $ldap->modify( $e->dn, [ replace =>
-					[ userPassword => $self->h_pwd_block( $e->get_value('userPassword') ), ],
-				      ], );
-
-	push @{$debug{$msg->{status}}}, $msg->{message};
-      }
-
-      if ( $e->exists('sshPublicKey') ) {
-	my @keys = map
-	  {
-	    substr($_, 0, 4) eq 'ssh-' ? sprintf('from="0.0.0.0" %s', $_) : $_
-	  }
-	  @{$e->get_value('sshPublicKey', asref => 1)};
-
-	$msg = $ldap->modify( $e->dn, [ replace => [ sshPublicKey => \@keys, ],], );
-	push @{$debug{$msg->{status}}}, $msg->{message};
-      }
-
-      if ( $e->exists('grayPublicKey') ) {
-	my @keys = map
-	  {
-	    substr($_, 0, 4) eq 'ssh-' ? sprintf('from="0.0.0.0" %s', $_) : $_
-	  }
-	  @{$e->get_value('grayPublicKey', asref => 1)};
-
-	$msg = $ldap->modify( $e->dn, [ replace => [ grayPublicKey => \@keys, ],], );
-	push @{$debug{$msg->{status}}}, $msg->{message};
-      }
-
-      if ( $e->exists('umiOvpnAddStatus') ) {
-	$msg = $ldap->modify( $e->dn, [ replace => [ umiOvpnAddStatus => 'disabled', ], ], );
-	push @{$debug{$msg->{status}}}, $msg->{message};
-      }
-    }
+    my $replace = $self->_block_changes($e, $e->dn eq $p->{block_dn}) or next;
+    $found = 1;
+    next unless @$replace;	# blocked already
+    $msg = $ldap->modify( $e->dn, [ replace => $replace ] );
+    push @{$debug{$msg->{status}}}, $msg->{message};
   }
+  push @{$debug{warn}}, Umi::Html->fmt('Nothing to block in <mark>%s</mark>: it has no password, key or OpenVPN status.', $p->{block_dn})
+    unless $found;
+  push @{$debug{ok}}, Umi::Html->fmt('<mark>%s</mark> is blocked already.', $p->{block_dn}) if $found && ! %debug;
 
   $self->h_flash_debug(\%debug);	# for the page after the redirect
   return $self
@@ -673,6 +670,17 @@ sub pwdgen ($self) {
 			debug => { error => [ 'USERDEFINED is for the roles admin and coadmin only. Nothing is changed.' ] } )
     if ( $par->{pwd_alg} // '' ) eq 'alg-userdefined' && ! $self->is_role('admin,coadmin', {cmp => 'or'});
 
+  # a new password would unblock the account (S25)
+  if ( exists $par->{pwd_chg_dn} && ! exists $par->{pwd_vrf} && ! $self->is_role('admin,coadmin', {cmp => 'or'}) ) {
+    my $search_arg = { base => $par->{pwd_chg_dn}, scope => 'base', attrs => [qw(gidNumber userPassword)] };
+    my $search = $self->ldap->search( $search_arg );
+    $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+    return $self->h_render_no_entry($search, $par->{pwd_chg_dn}) unless $search->count;
+    return $self->render( template => 'protected/tool/pwdgen', status => 403,
+			  debug => { error => [ 'This account is blocked. Only the roles admin and coadmin can set its password. Nothing is changed.' ] } )
+      if $self->h_entry_blocked($search->entry);
+  }
+
   $self->res->headers->cache_control('no-store');
 
   my $v = $self->validation;
@@ -822,52 +830,42 @@ sub keygen_ssh ($self) {
 		      );
 }
 
+=head1 keygen_gpg
+
+  GET /tool/keygen/gpg   POST /tool/keygen/gpg
+
+Make a GPG key for the logged in user and show it. Parameters:
+
+  key_type       eddsa or RSA
+  replace_keys   "on": store the new key in LDAP and delete those of the
+                 user Umi made before, as onboarding does, see
+                 L<Umi::Helpers::Common/h_gpg_key_replace>
+                 otherwise the key is only shown
+
+=cut
+
 sub keygen_gpg ($self) {
-  my (%debug, $ldap, $search_arg, $search, $msg, $k, $op_dn, $op_attrs);
   my $p = $self->req->params->to_hash;
   $self->h_log($p);
   my $v = $self->validation;
   return $self->render(template => 'protected/tool/keygen/gpg') unless $v->has_data;
 
-  $p->{name} = {
-		real => sprintf("%s %s", $self->session->{user_obj}->{givenname}, $self->session->{user_obj}->{sn}),
-		email => exists $self->session->{user_obj}->{mail} ? $self->session->{user_obj}->{mail} : 'no email'
-	       };
+  # name and mail are never taken from the form
+  my $user = $self->session->{user_obj};
+  $p->{name} = { real  => join(' ', grep { length( $_ // '' ) } @$user{qw(givenname sn)}),
+		 email => $user->{mail} };
 
-  $k = $self->h_keygen_gpg($p);
-  %debug = %{$k->{debug}} if exists $k->{debug};
-  #$self->h_log($k);
-
-  if ( $p->{replace_keys} eq 'on') {
-    # $self->h_log($self->session('user_obj')->{mail});
-    # $self->h_log('!!! FINISH keygen_gpg controller !!!');
-
-    $ldap = $self->ldap;
-    $search_arg = {
-		   base => $self->{app}->{cfg}->{ldap}->{base}->{pgp},
-		   filter => sprintf("(|(pgpUserID=*%s*)(pgpUserID=*%s*))", escape_filter_value($p->{name}->{real}), escape_filter_value($p->{name}->{email}))
-		  };
-    $search = $ldap->search( $search_arg );
-    $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
-    # $self->h_log( $self->h_ldap_err($search) );
-    if ( $search->count ) {
-      foreach ($search->entries) {
-	$msg = $ldap->delete($_->dn, 0);
-	$self->h_log( $msg );
-	push @{$debug{$msg->{status}}}, $msg->{message};
-      }
-      # $self->h_log( 'DELETE DN:' . $_->dn ) foreach ($search->entries);
-    }
-
-    $op_dn = sprintf("pgpCertID=%s,%s",
-		     $k->{send_key}->{pgpCertID},
-		     $self->{app}->{cfg}->{ldap}->{base}->{pgp});
-    %{$op_attrs} = map { $_ => $k->{send_key}->{$_} } keys %{$k->{send_key}};
-    # $self->h_log($op_dn);
-    # $self->h_log($op_attrs);
-    $msg = $ldap->add( $op_dn, $op_attrs );
-    push @{$debug{$msg->{status}}}, $msg->{message};
+  my $k = eval { $self->h_keygen_gpg($p) };	# dies if gpg(1) fails
+  my $err = $@;
+  my %debug = %{ ( $k // {} )->{debug} // {} };
+  if ( $debug{error} || ! ( $k // {} )->{private} || ! $k->{send_key} ) {
+    $self->h_log($err) if $err;
+    push @{$debug{error}}, 'The key could not be made. Nothing is changed.', $err || ();
+    return $self->render(template => 'protected/tool/keygen/gpg', debug => \%debug);
   }
+
+  $self->h_gpg_key_replace( $self->ldap, $k->{send_key}, \%debug )
+    if ( $p->{replace_keys} // '' ) eq 'on';
 
   $self->stash(debug => \%debug);
 
@@ -912,7 +910,7 @@ sub keyimport_gpg ($self) {
 		      $self->{app}->{cfg}->{ldap}->{base}->{pgp});
     @{$add_arg} = map { $_ => $key->{gpg}->{send_key}->{$_} } keys %{$key->{gpg}->{send_key}};
     my $a = $ldap->add( $add_dn, $key->{gpg}->{send_key} );
-    $self->h_log( $a->{message} ) if $a->{status} eq 'error';
+    $self->h_log( $a->{text} ) if $a->{status} eq 'error';
     $self->stash(debug => {$a->{status} => [ $a->{message} ]});
   }
 
@@ -1075,7 +1073,7 @@ sub modify ($self) {
     if ($changes) {
       # $self->h_log($changes);
       my $msg = $ldap->modify($s->entry->dn, $changes);
-      push @{$debug{$msg->{status}}}, $msg->{message}, $self->h_np($changes);
+      push @{$debug{$msg->{status}}}, $msg->{message};
 
       if ( exists $p->{'userCertificate;binary'} ) {
 	# ($service) = $p->{authorizedService} =~ /([^@]+)/;
@@ -2103,13 +2101,13 @@ sub groups ($self) {
     foreach (@{$diff->{added}}) {
       $msg = $ldap->modify( sprintf('cn=%s,%s', escape_dn_value($_), $self->{app}->{cfg}->{ldap}->{base}->{group}),
 			    [ add => [ memberUid => $self->h_get_rdn_val($p->{dn_to_group}) ]] );
-      $self->h_log( $msg->{message} ) if $msg->{status} eq 'error';
+      $self->h_log( $msg->{text} ) if $msg->{status} eq 'error';
       push @{$debug->{$msg->{status}}}, $msg->{message};
     }
     foreach (@{$diff->{removed}}) {
       $msg = $ldap->modify( sprintf('cn=%s,%s', escape_dn_value($_), $self->{app}->{cfg}->{ldap}->{base}->{group}),
 			    [ delete => [ memberUid => $self->h_get_rdn_val($p->{dn_to_group}) ]] );
-      $self->h_log( $msg->{message} ) if $msg->{status} eq 'error';
+      $self->h_log( $msg->{text} ) if $msg->{status} eq 'error';
       push @{$debug->{$msg->{status}}}, $msg->{message};
     }
   #}
@@ -2160,7 +2158,7 @@ those made before. They are known by their comment. The flow:
   2. SSH, for each ssh-acc account found, in one modify:
        "by umi for NAME (MAIL) on DATE"  deleted, the new key is added
        same, with options before it      left, named on the page
-       same, with from="0.0.0.0"         deleted (disabled by "block")
+       same, with the mark of "block"    deleted
        any other comment                 left
      a blocked account is not touched; a new account gets the new key
 
@@ -2174,7 +2172,8 @@ those made before. They are known by their comment. The flow:
 "by umi for" is tool.ssh.comment, "by umi" is tool.gpg.comment: keys made
 before a change of these are not recognized. Keys of the key generators
 in Tools have the same comments and are replaced too. See
-L<Umi::Helpers::Common/h_key_made_by_umi>.
+L<Umi::Helpers::Common/h_key_made_by_umi> and, for step 3,
+L<Umi::Helpers::Common/h_gpg_key_replace>.
 
 structure of svc_details
 
@@ -2292,8 +2291,7 @@ sub onboarding ($self) {
 	next if $svc ne 'ssh-acc';
 	foreach my $e ( @{$found->{acc}} ) {
 	  # a new key would let a blocked account in again
-	  if ( ( $e->get_value('gidNumber') // '' ) eq $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber}
-	       || ( $e->get_value('userPassword') // '' ) =~ /^(?:!|\{!\})/ ) {
+	  if ( $self->h_entry_blocked($e) ) {
 	    push @{$debug{warn}}, Umi::Html->fmt('<mark>%s</mark> is blocked, the new SSH key is not added', $e->dn);
 	    next;
 	  }
@@ -2341,43 +2339,7 @@ sub onboarding ($self) {
   # GPG key to LDAP: the new one first, then the ones made #
   # by Umi before are deleted (flow of the keys, step 3)   #
   ##########################################################
-  if ( $dry_run == 0 && exists $k_gpg->{send_key} ) {
-    $op_dn = sprintf("pgpCertID=%s,%s",
-		     $k_gpg->{send_key}->{pgpCertID},
-		     $self->{app}->{cfg}->{ldap}->{base}->{pgp});
-    # $self->h_log($k_gpg);
-    # %{$op_attrs} = map { $_ => $k_gpg->{send_key}->{$_} } keys %{$k_gpg->{send_key}};
-    $op_attrs = { %{ $k_gpg->{send_key} } };
-    #$self->h_log($add_dn);
-    #$self->h_log($add_attrs);
-    $mesg = $ldap->add( $op_dn, $op_attrs );
-    push @{$debug{$mesg->{status}}}, $mesg->{message};
-
-    # name, comment and mail are those of the new key, only the date differs
-    my $uid = $k_gpg->{send_key}->{pgpUserID};
-    if ( $mesg->{status} eq 'ok' && $uid =~ /^(.* on )\d{14}(\).*)\z/s ) {
-      $search_arg = { base   => $self->{app}->{cfg}->{ldap}->{base}->{pgp},
-		      filter => sprintf('(pgpUserID=%s*%s)', map { escape_filter_value($_) } $1, $2),
-		      attrs  => [ 'pgpUserID' ] };
-      $search = $ldap->search( $search_arg );
-      if ( $search->code ) {
-	$self->h_log( $self->{app}->h_ldap_err($search, $search_arg) );
-	push @{$debug{error}}, $ldap->err($search, 0, $search_arg->{base})->{html};
-      }
-      # the filter is not exact (case, "*"), h_key_made_by_umi is
-      my @old = grep { lc $_->dn ne lc $op_dn && $self->h_key_made_by_umi( gpg => $_->get_value('pgpUserID'), $uid ) } $search->entries;
-      if ( @old && ! length( $user->{mail} // '' ) ) {
-	# a key of a namesake without mail looks the same
-	push @{$debug{warn}}, Umi::Html->fmt('You have no mail, so your older GPG keys can not be told from those of a namesake and are not deleted: %s',
-					     join(', ', map { $_->dn } @old));
-      } else {
-	foreach (@old) {
-	  $mesg = $ldap->delete( $_->dn, 0 );
-	  push @{$debug{$mesg->{status}}}, $mesg->{message};
-	}
-      }
-    }
-  }
+  $self->h_gpg_key_replace( $ldap, $k_gpg->{send_key}, \%debug ) if $dry_run == 0;
   # $self->h_log('DEBUG: ONBOARDING: gpg keypair generated');
 
   ##########################################
@@ -2956,7 +2918,7 @@ sub docker_registry_group ($self) {
 
       if (@changes) {
 	my $msg = $ldap->modify($gr_dn, \@changes);
-	push @{$debug{$msg->{status}}}, $msg->{message}, $self->h_np(\@changes) if ref $msg;
+	push @{$debug{$msg->{status}}}, $msg->{message} if ref $msg;
 
 	# Refresh entry after modification
 	$search = $ldap->search( $search_arg );
@@ -3487,7 +3449,7 @@ sub docker_registry_namespace ($self) {
 			ostiariusPermissions => $gdata->{ostiariusPermissions},
 		       };
 	  my $msg = $ldap->add($add_dn, $attrs);
-	  push @{$debug{$msg->{status}}}, "Added group $gcn: " . ($msg->{message} // 'OK') if ref $msg;
+	  push @{$debug{$msg->{status}}}, $msg->{message} if ref $msg;
 	  $self->h_log('DEBUG: here we add: ' . $add_dn);
 	}
       }

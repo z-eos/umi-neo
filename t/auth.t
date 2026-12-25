@@ -2,7 +2,7 @@
 #
 # login, protected-route guard, Basic auth, healthcheck
 
-use Mojo::Base -strict;
+use Mojo::Base -strict, -signatures;
 
 use Mojo::Util qw( b64_encode );
 use Test::More;
@@ -41,6 +41,21 @@ subtest 'own entry not readable after bind' => sub {
   $S->{hidden}->{jdoe} = 1;
   login($t, 'jdoe', 'secret');
   denied($t, 'hidden entry');
+};
+
+subtest 'one role per user (B23)' => sub {
+  my $t = Test::Umi->new;
+  my $log = '';
+  $t->app->log->level('warn');
+  $t->app->log->unsubscribe('message')->on(message => sub ($l, $level, @m) { $log .= "$level @m\n" });
+  login($t, 'twin', 'secret')->status_is(302)->header_is(Location => '/public', 'two roles: refused');
+  $t->get_ok('/public')->content_like(qr/more than one role, ask an administrator/, '... told why');
+  $t->get_ok('/')->status_is(302, '... protected root still closed');
+  like $log, qr/warn .*user twin refused, more than one role: coadmin, hr/, '... user and roles in the log';
+
+  foreach ( [ co => 'one role' ], [ plain => 'no role' ] ) {
+    login(Test::Umi->new, $_->[0], 'secret')->header_is(Location => '/', "$_->[1]: logged in")->get_ok('/')->status_is(200);
+  }
 };
 
 subtest 'session credentials rejected later' => sub {

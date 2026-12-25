@@ -19,7 +19,7 @@ my $SB = "authorizedService=ssh-acc\@example.org,$R";	# service branch
 my $SA = "uid=jdoe_ssh,$SB";				# service account
 
 my $t = Test::Umi->new(ldap => sub ($S) { $S->{dir} = directory($S) });
-$t->post_ok('/login' => form => { username => 'jdoe', password => 'secret' })->status_is(302);
+$t->post_ok('/login' => form => { username => 'boss', password => 'secret' })->status_is(302);
 $t->get_ok('/tool/ldif-import')->status_is(200);
 my $tok = $t->tx->res->dom->at('meta[name="csrf-token"]')->{content};
 
@@ -121,11 +121,11 @@ subtest 'Fire' => sub {
 
   $fire->();
   is scalar @{fake_ldap->calls('delete')}, 5, 'everything below deleted';
-  $next->()->content_like(qr/successfully modified/)
+  $next->()->content_like(qr/<b>MODIFIED<\/b>/)
     ->tap(\&report, 'DELETED', 5);
 
   failing(delete => qr/^uid=jdoe_ssh,/, 50, $fire);
-  $next->()->content_like(qr/successfully modified/)
+  $next->()->content_like(qr/<b>MODIFIED<\/b>/)
     ->tap(\&report, 'DELETED', 3)->tap(\&report, 'NOT DELETED', 2);
 
   failing(modify => qr/^\Q$R\E$/, 50, $fire);
@@ -196,7 +196,7 @@ subtest 'a new netgroup, then the hosts can not be loaded' => sub {
   local *Umi::Ldap::all_hosts = sub { $n++ ? ( undef, [ 'hosts failed (fake)' ] ) : $orig->(@_) };
   $t->post_ok('/netgroup/new' => form => { cn => 'n1', 'memberUid[0]' => 'jdoe', 'hosts[0]' => 'host1.example.org',
 					   csrf_token => $tok })
-    ->status_is(200)->content_like(qr/cn=n1,\S+ has been successfully added/, 'the result')
+    ->status_is(200)->content_like(qr/<b>ADDED<\/b> <span[^>]*>cn=n1,/, 'the result')
     ->content_like(qr/hosts failed \(fake\)/, '... and the error')
     ->element_exists('option[value="host1.example.org"]', '... and the hosts loaded before');
 };

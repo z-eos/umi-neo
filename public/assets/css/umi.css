@@ -84,6 +84,15 @@ html,body {
     font-size: .6em;
 }
 
+/* cards that tell the result of a write to LDAP; .umi-fold is a .btn,
+   which has a font size of its own */
+.umi-write-report,
+.umi-delete-report,
+.umi-write-report .card-header,
+.umi-delete-report .card-header {
+    font-size: .8rem;
+}
+
 /* chevron of a Bootstrap collapse button: up when open, down when folded */
 .umi-fold .fa-chevron-up {
     transition: transform .2s;

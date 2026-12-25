@@ -1181,7 +1181,7 @@ trace of that is the comment they write, DATE has 14 digits:
   gpg   NAME (by umi on DATE) <MAIL>
 
 B<ssh>: returns 1; C<options> if there are options before the key, other
-than the C<from="0.0.0.0"> of a blocked account; 0 for any other key. The
+than the mark of a blocked one (L</h_key_block>); 0 for any other key. The
 comment begins with C<tool.ssh.comment>, NAME and MAIL can be anything.
 
 B<gpg>: returns 1 if I<$user_id> is the same as I<$new_user_id>, the one
@@ -1203,7 +1203,56 @@ MAIL, a key of a namesake is the same too.
 		  my $comment = $app->{cfg}->{tool}->{ssh}->{comment} // 'Umi generated for';	# as in h_keygen_ssh
 		  utf8::encode($comment) if utf8::is_utf8($comment);
 		  return 0 unless $key =~ /^(|.*[ \t])(?:ssh|ecdsa|sk)-[^ \t"]+[ \t]+AAAA[A-Za-z0-9+\/=]+[ \t]+\Q$comment\E .*\(.*\) on \d{14}\s*\z/;
-		  return $1 =~ /^(?:from="0\.0\.0\.0"[ \t]+)?\z/ ? 1 : 'options';
+		  return $1 =~ /^(?:#\{!\} )?(?:from="0\.0\.0\.0"[ \t]+)?\z/ ? 1 : 'options';
+		});
+
+=head2 h_gpg_key_replace
+
+  $c->h_gpg_key_replace( $ldap, $k->{send_key}, \%debug );
+
+Store a new GPG key, I<send_key> of L</h_keygen_gpg>, under
+C<ldap.base.pgp> and delete the older ones of the same user:
+
+  1. the new key is added; if that fails, nothing is deleted
+  2. keys with the same pgpUserID, except for DATE, are deleted, see
+     L</h_key_made_by_umi>; any other key stays
+  3. if the user has no mail, step 2 is left out and the keys are named:
+     those of a namesake look the same
+
+Messages are added to I<%debug>.
+
+=cut
+
+  $app->helper( h_gpg_key_replace => sub {
+		  my ( $self, $ldap, $key, $debug ) = @_;
+		  my $base = $app->{cfg}->{ldap}->{base}->{pgp};
+		  my $dn   = sprintf('pgpCertID=%s,%s', $key->{pgpCertID}, $base);
+		  my $mesg = $ldap->add( $dn, { %$key } );
+		  push @{$debug->{$mesg->{status}}}, $mesg->{message};
+		  return if $mesg->{status} ne 'ok';
+
+		  # name, comment and mail are those of the new key, only the date differs
+		  my $uid = $key->{pgpUserID};
+		  return unless $uid =~ /^(.* on )\d{14}(\).*)\z/s;
+		  my $search_arg = { base   => $base,
+				     filter => sprintf('(pgpUserID=%s*%s)', map { escape_filter_value($_) } $1, $2),
+				     attrs  => [ 'pgpUserID' ] };
+		  my $search = $ldap->search( $search_arg );
+		  if ( $search->code ) {
+		    $self->h_log( $app->h_ldap_err($search, $search_arg) );
+		    push @{$debug->{error}}, $ldap->err($search, 0, $base)->{html};
+		  }
+		  # the filter is not exact (case, "*"), h_key_made_by_umi is
+		  my @old = grep { lc $_->dn ne lc $dn && $self->h_key_made_by_umi( gpg => $_->get_value('pgpUserID'), $uid ) } $search->entries;
+		  if ( @old && $uid !~ />\z/ ) {
+		    push @{$debug->{warn}}, Umi::Html->fmt('You have no mail, so your older GPG keys can not be told from those of a namesake and are not deleted: %s',
+							   join(', ', map { $_->dn } @old));
+		    return;
+		  }
+		  foreach (@old) {
+		    $mesg = $ldap->delete( $_->dn, 0 );
+		    push @{$debug->{$mesg->{status}}}, $mesg->{message};
+		  }
 		});
 
 =head2 h_keygen_gpg
@@ -2023,6 +2072,41 @@ already blocked is returned as it is.
 		  my ($self, $value) = @_;
 		  return $value if $value =~ /^\{!\}/;
 		  return '{!}' . $value =~ s/^!+//r;
+		});
+
+=head2 h_key_block
+
+  my $sshPublicKey = $c->h_key_block($sshPublicKey);
+
+The value of a blocked SSH key: C<#{!} > before each line of the value.
+sshd(8) takes a line that begins with C<#> for a comment, whatever key
+type or options are in it. Take the mark away and the key is what it was.
+A C<from="0.0.0.0">, put before the key by Umi before 0.18.4, is
+replaced. A value already blocked is returned as it is.
+
+=cut
+
+  $app->helper( h_key_block => sub {
+		  my ($self, $value) = @_;
+		  # a value may hold several keys, each on its own line
+		  return $value =~ s/^(?!#\{!\} )(?:from="0\.0\.0\.0" )?(?=.*\S)/#{!} /gmr;
+		});
+
+=head2 h_entry_blocked
+
+  my $blocked = $c->h_entry_blocked($entry);
+
+Returns 1 if the account I<$entry> (L<Net::LDAP::Entry>, with gidNumber
+and userPassword) is blocked: it is in the group
+C<ldap.defaults.group.blocked> or has a password blocked by
+L</h_pwd_block>, now or before 0.16.11. Returns 0 otherwise.
+
+=cut
+
+  $app->helper( h_entry_blocked => sub {
+		  my ($self, $e) = @_;
+		  return 1 if ( $e->get_value('gidNumber') // '' ) eq $app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
+		  return ( grep { /^(?:\{!\}|!+(?:\{|\z))/ } @{ $e->get_value('userPassword', asref => 1) // [] } ) ? 1 : 0;
 		});
 
 =head2 h_hash_diff
@@ -3256,15 +3340,7 @@ as for an existing entry.
 			  my $mesg;
 			  if ( $dry_run == 0 ) {
 			    $mesg =$ldap->modify( $svc_attrs->{radiusGroupName}, [ add => [ member =>$svc_dn, ], ], );
-			    if ( $mesg->{status} eq 'error' ) {
-			      push @{$debug->{error}},
-				Umi::Html->fmt('Error during <mark>%s</mark> group modification:</br>%s',
-					$svc_attrs->{radiusGroupName},$mesg->{message});
-			    } else {
-			      push @{$debug->{ok}},
-				Umi::Html->fmt('Group <mark>%s</mark> successfully modified with %s',
-					$svc_attrs->{radiusGroupName},$mesg->{message});
-			    }
+			    push @{$debug->{$mesg->{status}}}, $mesg->{message};
 			  } else {
 			    push @{$debug->{ok}},
 			      Umi::Html->fmt('DRYRUN: RADIUS group <mark>%s</mark> modify:<br> [ add => [ member => <mark>%s</mark>, ], ]',

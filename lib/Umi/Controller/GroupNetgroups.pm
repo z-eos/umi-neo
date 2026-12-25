@@ -166,7 +166,7 @@ sub new_netgrp ($self) {
       if ($changes) {
 	# $self->h_log($changes);
 	$msg = $ldap->modify($p->{dn_to_modify_netgr}, $changes);
-	$self->stash(debug => {$msg->{status} => [ $msg->{message}, $self->h_np($changes) ]});
+	$self->stash(debug => {$msg->{status} => [ $msg->{message} ]});
 	undef $ngt;
 	$ngt = $self->ngt( {dn_to_modify_netgr => $p->{dn_to_modify_netgr}}, \%debug);
 	return unless defined $ngt;	# no such entry, rendered

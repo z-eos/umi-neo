@@ -3,8 +3,9 @@
 package Umi::Ldap;
 
 use Mojo::Base qw( -base -signatures );
+use Mojo::DOM;
 use Mojo::Log;
-use Mojo::Util qw( dumper );
+use Mojo::Util qw( dumper trim );
 
 use Net::LDAP;
 use Net::LDAP::LDIF;
@@ -283,7 +284,23 @@ Change the directory. All four return the same hash:
   status    ok, warn (delete: no such entry) or error
   code      LDAP result code, 0 on success; 53, unwillingToPerform,
             for a write refused by Umi itself, see L</refused>
-  message   the text to show, markup (L<Umi::Html>) or plain
+  message   what to show on the page, markup (L<Umi::Html>), see below
+  text      the same in one plain sentence, for logs and JSON
+
+I<message> is a card: a header with what was done and the DN, and under
+it, foldable,
+
+  MODIFIED   old and new value of each attribute changed. Of an
+             attribute with several values those added and removed
+  ADDED      the attributes of the new entry, folded
+  RENAMED    old and new RDN, and place in the tree
+  DELETED    nothing more
+  NOT ...    the reason and the LDAP error, then what was to be done
+
+LDAP does not return old values, so C<modify> reads the attributes to be
+changed first. If they can not be read, only the new ones are shown. A
+password or another secret is never shown, only that it was changed;
+binary data is shown by its size, a long value is cut.
 
 A recursive C<delete> removes the entries found in I<$scope>, default
 C<sub>, deepest first. It goes on when an entry can not be deleted, but
@@ -296,16 +313,28 @@ fails or is cut by a size limit, nothing is deleted.
 =cut
 
 # what add, modify, delete and moddn return
-sub _result ($status, $code, $message) {
-  return { status => $status, code => $code, message => $message };
+sub _result ($status, $code, $message, $text = undef) {
+  $text //= Umi::Html::is_markup($message) ? Mojo::DOM->new("$message")->all_text : $message;
+  return { status => $status, code => $code, message => $message, text => trim( $text =~ s/\s+/ /gr ) };
+}
+
+# the same for one write: $done is ADDED, MODIFIED, RENAMED or DELETED,
+# $msg the answer of the server, $rows what _rows() returns
+sub _write_result ($self, $done, $dn, $msg, $rows = []) {
+  return _result( ok => $msg->code, $self->_card($done, $dn, $rows),
+		  sprintf('DN: %s has been successfully %s.', $dn, lc $done) ) if ! $msg->is_error;
+  my $err = $self->err($msg, 0, $dn);
+  return _result( $done eq 'DELETED' && $msg->code == LDAP_NO_SUCH_OBJECT ? 'warn' : 'error', $msg->code,
+		  $self->_card("NOT $done", $dn, $rows, $err),
+		  sprintf('DN: %s has not been %s: %s (%s, %s) %s', $dn, lc $done, $err->{desc}, $err->{code}, $err->{name},
+			  $err->{srv} || $err->{text}) );
 }
 
 sub add {
   my ($self, $dn, $attrs) = @_;
   return _result( error => LDAP_UNWILLING_TO_PERFORM, $self->refused(add => $dn) ) if $READ_ONLY;
   my $msg = $self->ldap->add ( $dn, attrs => [%{$attrs}], );
-  return _result( error => $msg->code, $self->err( $msg, 0, $dn )->{html} ) if $msg->is_error;
-  return _result( ok => $msg->code, Umi::Html->fmt('DN: %s has been successfully added.', $dn) );
+  return $self->_write_result( ADDED => $dn, $msg, _rows([ add => [ %$attrs ] ], {}) );
 }
 
 sub delete {
@@ -317,11 +346,7 @@ sub delete {
 
   my $msg;
   if ( ! $recursively ) {
-    $msg = $self->ldap->delete($dn);
-    return _result( ok => $msg->code, 'DN: ' . $dn . ' has been successfully deleted' )
-      if $msg->code == LDAP_SUCCESS;
-    return _result( $msg->code == LDAP_NO_SUCH_OBJECT ? 'warn' : 'error',
-		    $msg->code, $self->err( $msg, 0, $dn )->{html} );
+    return $self->_write_result( DELETED => $dn, $self->ldap->delete($dn) );
   }
 
   $scope //= 'sub';
@@ -369,11 +394,6 @@ sub _delete_report {
   state $n = 0;
   my $id = sprintf('umi-delete-%d-%d', $$, ++$n);	# collapse targets, unique on the page
 
-  my $fold = sub ($target, $open, $class, $label) {
-    return Umi::Html->fmt( '<button type="button" class="%s umi-fold" data-bs-toggle="collapse" data-bs-target="#%s" aria-expanded="%s" aria-controls="%s">%s<i class="fa-solid fa-chevron-up ms-2 small"></i></button>',
-			   $class, $target, $open ? 'true' : 'false', $target, $label );
-  };
-
   my $i = 0;
   my $row = sub ($e, $kept) {
     my ($rel) = $e->{dn} =~ /^(.+),\Q$dn\E\z/i;
@@ -384,18 +404,8 @@ sub _delete_report {
     if ( my $err = $e->{err} ) {
       my $target = "$id-err-" . ++$i;
       $why = Umi::Html->fmt( '<span class="ms-auto ps-2 text-nowrap"><span class="badge text-bg-danger">%s</span>%s</span>', $err->{desc},
-			     $fold->($target, 1, 'btn btn-link btn-sm p-0 ms-2 text-nowrap', 'details') );
-      my $note = $self->{app}->{cfg}->{ldap}->{err}->{ $err->{code} };
-      my @dl = ( [ 'code',         "$err->{code}, $err->{name}" ],
-		 [ 'error text',   $err->{text} ],
-		 [ 'server error', $err->{srv} ],
-		 [ 'matched DN',   $err->{matchedDN} ],
-		 [ 'admin note',   length($note // '') ? Umi::Html->new($note) : '' ] );	# config: trusted markup
-      $details = Umi::Html->fmt( '<div id="%s" class="collapse show"><dl class="row g-0 small mt-2 mb-0 ps-3 border-start border-danger border-3">%s</dl></div>',
-				 $target,
-				 Umi::Html->new( join '', map {
-				   Umi::Html->fmt('<dt class="col-3 fw-normal text-body-secondary">%s</dt><dd class="col-9 mb-0">%s</dd>', @$_)
-				 } grep { length($_->[1] // '') } @dl ) );
+			     _fold($target, 1, 'btn btn-link btn-sm p-0 ms-2 text-nowrap', 'details') );
+      $details = Umi::Html->fmt( '<div id="%s" class="collapse show">%s</div>', $target, $self->_err_details($err) );
     } elsif ( $kept ) {
       $why = Umi::Html->new('<span class="badge text-bg-secondary ms-auto" title="an entry below it could not be deleted">kept: entry below it</span>');
     }
@@ -409,24 +419,170 @@ sub _delete_report {
 				 $icon, $header, $color, scalar @$list );
     return Umi::Html->fmt( '<div class="card border-%s-subtle mb-2">%s<div id="%s" class="collapse%s"><ul class="list-group list-group-flush">%s</ul></div></div>',
 			   $color,
-			   $fold->($target, $open, "card-header btn d-flex align-items-center text-start rounded-0 bg-$color-subtle text-$color-emphasis", $label),
+			   _fold($target, $open, "card-header btn d-flex align-items-center text-start rounded-0 bg-$color-subtle text-$color-emphasis", $label),
 			   $target, $open ? ' show' : '',
 			   Umi::Html->new( join '', map { $row->($_, $header eq 'NOT DELETED') } @$list ) );
   };
 
-  return Umi::Html->fmt( '<div class="fs-6 umi-delete-report"><p class="mb-2">%s <b class="font-monospace">%s</b></p>%s%s%s</div>',
+  return Umi::Html->fmt( '<div class="umi-delete-report"><p class="mb-2">%s <b class="font-monospace">%s</b></p>%s%s%s</div>',
 			 $scope eq 'sub' ? 'Recursive delete of' : 'Delete of all entries below', $dn,
 			 @$not_deleted ? $card->('danger', 'fa-circle-xmark', 'NOT DELETED', $not_deleted, 1) : '',
 			 $card->('success', 'fa-circle-check', 'DELETED', $deleted, ! @$not_deleted),
 			 @$gone ? $card->('warning', 'fa-circle-question', 'ALREADY GONE', $gone, 1) : '' );
 }
 
+# button that folds the element $target
+sub _fold ($target, $open, $class, $label) {
+  return Umi::Html->fmt( '<button type="button" class="%s umi-fold" data-bs-toggle="collapse" data-bs-target="#%s" aria-expanded="%s" aria-controls="%s">%s<i class="fa-solid fa-chevron-up ms-2 small"></i></button>',
+			 $class, $target, $open ? 'true' : 'false', $target, $label );
+}
+
+# the LDAP error $err, what err() returns, as a list
+sub _err_details ($self, $err) {
+  my $note = $self->{app}->{cfg}->{ldap}->{err}->{ $err->{code} };
+  my @dl = ( [ 'code',         "$err->{code}, $err->{name}" ],
+	     [ 'error text',   $err->{text} ],
+	     [ 'server error', $err->{srv} ],
+	     [ 'matched DN',   $err->{matchedDN} ],
+	     [ 'admin note',   length($note // '') ? Umi::Html->new($note) : '' ] );	# config: trusted markup
+  return Umi::Html->fmt( '<dl class="row g-0 small mt-2 mb-0 border-start border-danger border-3">%s</dl>',
+			 Umi::Html->new( join '', map {
+			   Umi::Html->fmt('<dt class="col-3 fw-normal text-body-secondary text-end pe-2">%s:</dt><dd class="col-9 mb-0">%s</dd>', @$_)
+			 } grep { length($_->[1] // '') } @dl ) );
+}
+
+# the message of a single write: a card with the header $what (ADDED, NOT
+# ADDED, ...; NOT TRIED: records of an LDIF) and $dn; in it the error, if any, and the $rows, each
+# [ name, value ]. ADDED is folded, the rest is open; the page folds all
+# but errors when there are many (h_msg_folded in Umi.pm)
+sub _card ($self, $what, $dn, $rows, $err = undef) {
+  state $n = 0;
+  my $id = sprintf('umi-write-%d-%d', $$, ++$n);	# collapse target, unique on the page
+  my $color = $err ? 'danger' : $what eq 'NOT TRIED' ? 'warning' : 'success';
+  my $label = Umi::Html->fmt( '<span class="me-auto text-break"><i class="fa-solid %s me-2"></i><b>%s</b> <span class="font-monospace small ms-1">%s</span>%s</span>',
+			      { danger => 'fa-circle-xmark', warning => 'fa-circle-question', success => 'fa-circle-check' }->{$color}, $what, $dn,
+			      $err ? Umi::Html->fmt(' <span class="badge text-bg-danger ms-1">%s</span>', $err->{desc})
+			      : @$rows ? Umi::Html->fmt(' <span class="badge rounded-pill text-bg-%s ms-1">%s</span>', $color, scalar @$rows)
+			      : '' );
+  my $class = "card-header d-flex align-items-center text-start rounded-0 bg-$color-subtle text-$color-emphasis";
+  return Umi::Html->fmt( '<div class="umi-write-report card border-%s-subtle mb-2"><div class="%s">%s</div></div>', $color, $class, $label )
+    if ! $err && ! @$rows;
+
+  my $list = @$rows
+    ? Umi::Html->fmt( '%s<dl class="row g-0 small mb-0">%s</dl>',
+		      $err ? Umi::Html->new('<p class="small text-body-secondary mt-3 mb-1">was to be done:</p>') : '',
+		      Umi::Html->new( join '', map {
+			Umi::Html->fmt('<dt class="col-3 fw-normal text-body-secondary text-end text-break pe-2">%s:</dt><dd class="col-9 mb-1 font-monospace text-break">%s</dd>', @$_)
+		      } @$rows ) )
+    : '';
+  my $open = $err || $what ne 'ADDED';
+  return Umi::Html->fmt( '<div class="umi-write-report card border-%s-subtle mb-2">%s<div id="%s" class="collapse%s"><div class="card-body py-2">%s%s</div></div></div>',
+			 $color, _fold($id, $open, "btn $class", $label), $id, $open ? ' show' : '',
+			 $err ? $self->_err_details($err) : '', $list );
+}
+
+# values of the attributes in $changes before the change, lc attribute =>
+# [ values ]; undef if the entry can not be read
+sub _old_values ($self, $dn, $changes) {
+  my @c = @$changes;
+  my %attr;
+  while ( my ($op, $list) = splice @c, 0, 2 ) {
+    my @l = @$list;
+    while ( my ($attr) = splice @l, 0, 2 ) { $attr{$attr} = 1 }
+  }
+  my $search = $self->ldap->search( base => $dn, scope => 'base', filter => '(objectClass=*)', attrs => [ sort keys %attr ] );
+  my $e = $search->code ? undef : $search->entry;
+  return defined $e ? { map { ( lc $_ => $e->get_value($_, asref => 1) // [] ) } keys %attr } : undef;
+}
+
+# rows of a card, [ attribute, what became of its values ], for $changes
+# as in modify(); $old is what _old_values() returns
+sub _rows ($changes, $old) {
+  my @c = @$changes;
+  my (%new, %name, @order, %added, %removed);
+  while ( my ($op, $list) = splice @c, 0, 2 ) {
+    my @l = @$list;
+    while ( my ($attr, $v) = splice @l, 0, 2 ) {
+      my $a = lc $attr;
+      my @v = grep { defined && length } ref $v eq 'ARRAY' ? @$v : $v;
+      utf8::decode($_) foreach @v;	# bytes, as from "attr:: BASE64" in an LDIF; binary data stays
+      if ( ! exists $name{$a} ) {
+	push @order, $a;
+	$name{$a} = $attr;
+	$new{$a}  = [ @{ ( $old // {} )->{$a} // [] } ];
+      }
+      if ( $op eq 'add' ) {
+	push @{$new{$a}}, @v;
+	push @{$added{$a}}, @v;
+      } elsif ( $op eq 'increment' ) {
+	$_ += $v[0] // 0 foreach @{$new{$a}};
+      } elsif ( $op eq 'delete' && @v ) {
+	my %gone = map { ( lc $_ => 1 ) } @v;
+	$new{$a} = [ grep { ! $gone{ lc $_ } } @{$new{$a}} ];
+	push @{$removed{$a}}, @v;
+      } else {				# replace, or delete as a whole
+	$new{$a} = [ @v ];
+	push @{$added{$a}}, @v;
+      }
+    }
+  }
+
+  my @rows;
+  foreach my $a ( sort @order ) {
+    my ($before, $after) = ( ( $old // {} )->{$a} // [], $new{$a} );
+    my %was = map { ( $_ => 1 ) } @$before;
+    my %is  = map { ( $_ => 1 ) } @$after;
+    # what was there is not known: show what was asked for
+    my @add = defined $old ? grep { ! $was{$_} } @$after  : @{ $added{$a}   // [] };
+    my @del = defined $old ? grep { ! $is{$_} }  @$before : @{ $removed{$a} // [] };
+    push @rows, [ $name{$a}, _row_value( $name{$a}, \@add, \@del, scalar @$before, scalar @$after ) ];
+  }
+  return \@rows;
+}
+
+sub _row_value ($attr, $add, $del, $before, $after) {
+  if ( $attr =~ /passw(?:or)?d|secret|private/i || grep { /^!*(?:\{!\})?\{[\w-]+\}|PRIVATE KEY/ } @$add, @$del ) {
+    return 'blocked' if @$add && ! grep { ! /^\{!\}/ } @$add;
+    return @$add ? ( $before ? 'changed' : 'set' ) : @$del || ! $after ? 'removed' : 'not changed';
+  }
+  my $markup = sub ($class, $sign, $v) {
+    Umi::Html->fmt( '<span class="%s">%s%s</span>', $class, $sign, _short($attr, $v) );
+  };
+  return Umi::Html->fmt( '%s <i class="fa-solid fa-arrow-right-long mx-2 text-body-secondary" title="changed to"></i> %s',
+			 $markup->('text-body-secondary', '', $del->[0]), $markup->('fw-bold', '', $add->[0]) )
+    if @$add == 1 && @$del == 1 && $before == 1 && $after == 1;
+  my @lines = ( ( map { $markup->('text-success-emphasis', '+ ', $_) } @$add ),
+		( map { $markup->('text-danger-emphasis', "\x{2212} ", $_) } @$del ) );
+  return @lines ? Umi::Html->new( join '<br>', @lines ) : $after ? 'not changed' : 'removed';
+}
+
+# a value in a card: binary data by its size, a long one cut
+sub _short ($attr, $v) {
+  if ( $attr =~ /^jpegPhoto|^userPKCS12|^umiUserBackup|certificate|;binary/i || $v =~ /[^\t\n\r\x20-\x7e\x{a0}-\x{10ffff}]/ ) {
+    my $n = length $v;
+    return sprintf( '%s, %s', $attr =~ /^jpegPhoto/i ? 'photo' : 'binary data', $n < 1024 ? "$n bytes" : sprintf('%.0f KB', $n / 1024) );
+  }
+  # an SSH key: options, type, both ends of the key, comment
+  return "$1\x{2026}$2$3" if length $v > 100 && $v =~ /^(.*?\b(?:ssh|ecdsa|sk)-\S+\s+AAAA)\S*(\S{8})((?:\s.*)?)$/s;
+  return length $v > 200 ? substr($v, 0, 120) . " \x{2026} " . substr($v, -40) . ' (' . length($v) . ' characters)' : $v;
+}
+
+# rows of a card for moddn($args)
+sub _rename_rows ($args) {
+  my ($rdn, $parent) = ( $args->{src_dn} // '' ) =~ /^((?:[^,\\]|\\.)+),(.*)\z/s;
+  my $row = sub ($name, $old, $new) {
+    [ $name, _row_value( $name, ( map { $old eq $new ? [] : [ $_ ] } $new, $old ), 1, 1 ) ];
+  };
+  return [ $row->( RDN => $rdn // '', $args->{newrdn} // '' ),
+	   ( defined $args->{newsuperior} ? $row->( 'entry above' => $parent // '', $args->{newsuperior} ) : () ) ];
+}
+
 sub modify {
   my ($self, $dn, $changes ) = @_;
   return _result( error => LDAP_UNWILLING_TO_PERFORM, $self->refused(modify => $dn) ) if $READ_ONLY;
+  my $old = $self->_old_values($dn, $changes);
   my $msg = $self->ldap->modify ( $dn, changes => $changes, );
-  return _result( error => $msg->code, $self->err( $msg, 0, $dn )->{html} ) if $msg->is_error;
-  return _result( ok => $msg->code, Umi::Html->fmt('DN: %s has been successfully modified.', $dn) );
+  return $self->_write_result( MODIFIED => $dn, $msg, _rows($changes, $old) );
 }
 
 sub moddn {
@@ -445,17 +601,7 @@ sub moddn {
 				newrdn       => $args->{newrdn},
 				deleteoldrdn => $args->{deleteoldrdn} // '1' );
   }
-  # $self->{app}->h_log($msg);
-  my $return;
-  if ($msg->is_error()) {
-    $return = _result( error => $msg->code, $self->err( $msg, 0, $args->{src_dn} )->{html} );
-  } else {
-    $return = _result( ok => $msg->code,
-		       Umi::Html->fmt('Entry with DN: <mark>%s</mark> successfully renamed, new RDN: <mark class="bg-success">%s</mark>',
-				      $args->{src_dn}, $args->{newrdn}) );
-  }
-  # $self->{app}->h_log($return);
-  return $return;
+  return $self->_write_result( RENAMED => $args->{src_dn}, $msg, _rename_rows($args) );
 }
 
 sub schema ($self) {
@@ -1042,7 +1188,20 @@ sub all_users {
 
 =head2 ldif_read
 
-LDIF processing from input ldif code
+  $res = $ldap->ldif_read($ldif);
+
+Write the records of I<$ldif>, characters or UTF-8 bytes. All of it is
+read first: if a record is malformed, nothing is written. Then the
+records are written in their order, up to the first one refused by the
+server, for later records may depend on it. Nothing is rolled back.
+
+A value to be read from a file or a URL (C<attr:E<lt> file:///PATH>,
+RFC 2849) is refused as malformed: it would be read on the server, with
+the rights of Umi.
+
+Returns C<{ debug =E<gt> { status =E<gt> [ messages ] } }>: a card for
+each record written, see L</add, modify, delete, moddn>, one for the
+record refused, and a list of the records not tried.
 
 =cut
 
@@ -1050,45 +1209,56 @@ sub ldif_read {
   my ($self, $ldif) = @_;
   return { debug => { error => [ $self->refused('LDIF import' => '') ] } } if $READ_ONLY;
 
-  my ($file, $entry, $res);
-  try {
-    open( $file, "<:encoding(UTF-8)", \$ldif);
-  }
-  catch {
-    $self->{app}->h_log("Cannot open data from variable: \$file for reading: $_");
-    return {debug => { error => [ "Cannot open data from variable: \$ldif for reading: $_", ] }};
-  };
+  utf8::encode($ldif) if utf8::is_utf8($ldif);	# from a form field: characters
+  open( my $file, '<:encoding(UTF-8)', \$ldif )
+    or return { debug => { error => [ "Cannot read the LDIF: $!" ] } };
 
-  my $l = Net::LDAP::LDIF->new( $file, "r", onerror => 'warn' );
-  while ( not $l->eof ) {
-    $entry = $l->read_entry;
+  my ($res, @entries, @malformed);
+  my $l = Umi::Ldap::LDIF->new( $file, 'r', onerror => undef );
+  while ( ! $l->eof ) {
+    my $entry = $l->read_entry;
     if ( $l->error ) {
-      push @{$res->{debug}->{error}},
-	sprintf('Error msg: %s\nError lines:\n%s\n',
-		$l->error,
-		$l->error_lines );
-    } elsif ( !defined $entry || !$entry->isa('Net::LDAP::Entry') ) {
-      return {debug => {error => ["LDIF parser did not return a valid entry object. Does input data contain non ASCII characters?"] }};
-    } else {
-      my $mesg = $entry->update($self->ldap);
-      if ( $mesg->code ) {
-	$self->{app}->h_log( $self->err($mesg) );
-	return {debug => {error => [ $self->err($mesg)->{html} ]}};
-      } else {
-	push @{$res->{debug}->{ok}}, Umi::Html->fmt('<mark>%s</mark> successfully added', $entry->dn);
-      }
+      push @malformed, Umi::Html->fmt( '<p class="mb-1">Malformed record, <b>nothing is written</b>: %s</p><pre class="ps-3">%s</pre>',
+				       $l->error, $l->error_lines );
+    } elsif ( defined $entry ) {	# none: only comments are left
+      push @entries, $entry;
     }
   }
   $l->done;
+  return { debug => { error => \@malformed } } if @malformed;
+  return { debug => { error => [ 'There are no records in the LDIF' ] } } if ! @entries;
 
-  try {
-    close $file;
+  while ( my $entry = shift @entries ) {
+    my ($done, $rows) = $self->_ldif_rows($entry);
+    my $r = $self->_write_result( $done, $entry->dn, scalar $entry->update($self->ldap), $rows );
+    push @{$res->{debug}->{ $r->{code} ? 'error' : 'ok' }}, $r->{message};
+    next if ! $r->{code};
+    $self->{app}->h_log( $r->{text} );
+    push @{$res->{debug}->{error}},
+      $self->_card( 'NOT TRIED', '', [ map { [ $_->changetype, $_->dn ] } @entries ] ) if @entries;
+    last;
   }
-  catch {
-    return {debug => { error => "Cannot close file: \$file error: $_" }};
-  };
 
   return $res;
+}
+
+# the parser without values from files and URLs of the server; it reads
+# them while parsing, so they can not be refused later (S28)
+package Umi::Ldap::LDIF {
+  our @ISA = ('Net::LDAP::LDIF');
+  sub _read_url_attribute ($self, $url, @lines) {
+    return $self->_error( 'a value from a file or URL (":<") is not allowed', @lines );
+  }
+}
+
+# what a record of an LDIF does, for _write_result(): ( MODIFIED => $rows )
+sub _ldif_rows ($self, $entry) {
+  my $type = $entry->changetype;
+  return ( DELETED => [] ) if $type eq 'delete';
+  return ( MODIFIED => _rows( [ $entry->changes ], $self->_old_values( $entry->dn, [ $entry->changes ] ) ) ) if $type eq 'modify';
+  return ( RENAMED => _rename_rows({ src_dn => $entry->dn, map { ( $_ => scalar $entry->get_value($_) ) } qw( newrdn newsuperior ) }) )
+    if $type =~ /^modr?dn$/;
+  return ( ADDED => _rows( [ add => [ map { ( $_ => $entry->get_value($_, asref => 1) ) } $entry->attributes ] ], {} ) );
 }
 
 =head2 undo_al

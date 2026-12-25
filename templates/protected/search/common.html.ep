@@ -176,7 +176,7 @@
 	</div>
 	% if ( ! $e->exists('reqType') && $e->attributes > 0 ) {
 	  % $ct = $e->exists('createTimestamp') ? substr($e->get_value('createTimestamp'), 0, -7) : 'na';
-	  % $cn = $e->exists('creatorName')     ? substr(h_get_root_uid_val($e->get_value('creatorsName')) // $e->get_value('creatorsName'), 0, 7) : 'na';
+	  % $cn = $e->exists('creatorsName')    ? h_get_root_uid_val($e->get_value('creatorsName')) // substr($e->get_value('creatorsName'), 0, 7) : 'na';
 	  % $mt = $e->exists('modifyTimestamp') ? substr($e->get_value('modifyTimestamp'), 0, -7) : 'na';
 	  % $mn = $e->exists('modifiersName')   ? h_get_root_uid_val($e->get_value('modifiersName')) // substr($e->get_value('modifiersName'), 0, 7) : 'na';
 	  <ul class="list-unstyled fa-ul umi-text-tiny font-monospace float-end m-0 pe-2 pt-1">
@@ -212,7 +212,7 @@
 	    % if ( ( $attr eq 'umiOvpnAddStatus' && ( $e->get_value($attr) eq 'disabled' || $e->get_value($attr) eq '0' ) )
 	    %      || ( $attr eq 'umiUserCertificateNotAfter' && $now > Time::Piece->strptime($e->get_value($attr), '%Y%m%d%H%M%S') )
 	    %      || ( $attr eq 'pgpKeyExpireTime' && $now > Time::Piece->strptime($e->get_value($attr), '%Y%m%d%H%M%SZ') )
-	    %      || ( $attr eq 'sshPublicKey' && substr($e->get_value($attr), 0, 15) eq 'from="0.0.0.0" ' )
+	    %      || ( $attr =~ /^(?:ssh|gray)PublicKey$/ && grep { /^(?:#\{!\}|from="0\.0\.0\.0") / } @{$e->get_value($attr, asref => 1)} )
 	    %      || ( $attr eq 'grayStatus' && $e->get_value($attr) eq 'down' )
 	    %    )
 	    % {

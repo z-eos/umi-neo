@@ -91,7 +91,8 @@ subtest 'one result shape' => sub {
 	     delete => sub { $l->delete($dn) },
 	     moddn  => sub { $l->moddn({ src_dn => $dn, newrdn => 'cn=b' }) } );
   my $check = sub ($r, $status, $code, $what) {
-    is_deeply [ sort keys %$r ], [ qw( code message status ) ], "$what: keys";
+    is_deeply [ sort keys %$r ], [ qw( code message status text ) ], "$what: keys";
+    unlike $r->{text}, qr/<(?!a>)|\n/, "$what: text is plain";
     is $r->{status}, $status, "$what: status";
     is $r->{code}, $code, "$what: code";
     isnt ref $r->{message}, 'HASH', "$what: message is not a hash";
@@ -118,7 +119,7 @@ subtest 'docker registry group: the result is shown' => sub {
   my %form = ( cn => 'grp1', members => 'jdoe', permissions => 'pull', csrf_token => $tok );
   $S->{calls} = [];
   $t->post_ok('/docker/registry/group/new' => form => \%form)
-    ->status_is(200)->content_like(qr/cn=grp1,\Q$G\E has been successfully added/);
+    ->status_is(200)->content_like(qr/<b>ADDED<\/b> <span[^>]*>cn=grp1,\Q$G\E</);
   is scalar @{fake_ldap->calls('add')}, 1, 'added once';
 
   failing(add => 50, sub {
@@ -131,7 +132,7 @@ subtest 'rename: the result is shown' => sub {
   my $tok  = token();
   my %form = ( src_dn => "cn=a,$G", newrdn => 'cn=b', csrf_token => $tok );
   $t->post_ok('/tool/moddn' => form => \%form)->status_is(302);
-  $t->get_ok('/tool/ldif-import')->content_like(qr/successfully renamed, new RDN: <mark[^>]*>cn=b</)
+  $t->get_ok('/tool/ldif-import')->content_like(qr/<b>RENAMED<\/b> <span[^>]*>cn=a,\Q$G\E<.*cn=b</s)
     ->content_unlike(qr/UNKNOWN DEBUG STATUS/);
   failing(moddn => 50, sub { $t->post_ok('/tool/moddn' => form => \%form)->status_is(302) });
   $t->get_ok('/tool/ldif-import')->content_like(qr/Insufficient access/, 'error shown')
