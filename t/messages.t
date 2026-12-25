@@ -128,6 +128,47 @@ subtest 'LDIF import' => sub {
   is_deeply $c[0]->{rows}, { title => 'Engineer Boss' }, 'old and new value';
 };
 
+subtest 'LDIF import: malformed, refused (B24)' => sub {
+  my $add = sub (@n) { join "\n", map { "dn: cn=$_,$P\nchangetype: add\nobjectClass: device\ncn: $_\n" } @n };
+  my $run = sub ($ldif) {
+    my @w;
+    no warnings 'redefine';
+    # the entry itself is given to add()
+    local *Test::Umi::FakeLDAP::Conn::add = sub ($self, $e, %o) {
+      push @w, $e->dn;
+      return Test::Umi::FakeLDAP::Msg->new( $e->dn =~ /^cn=bad,/ ? ( 50, 'refused (fake)' ) : 0 );
+    };
+    return ( $l->ldif_read($ldif)->{debug}, scalar @w );
+  };
+
+  my ($d, $n) = $run->( $add->('a') . "\ndn: cn=x,$P\nobjectClass device\ncn: <x>\n\n" . $add->('c') );
+  is $n, 0, 'a malformed record: nothing is written';
+  is_deeply [ keys %$d ], ['error'], '... only an error';
+  like "@{$d->{error}}", qr/nothing is written.*objectClass device\ncn: &lt;x&gt;/s, '... with the lines';
+
+  ($d, $n) = $run->( $add->(qw( a b bad c d )) );
+  is $n, 3, 'a refused record: the rest is not tried';
+  is_deeply [ map { card({ message => $_ })->{head} } @{$d->{ok}} ], [ "ADDED cn=a,$P 2", "ADDED cn=b,$P 2" ], '... what is written';
+  my @e = map { card({ message => $_ }) } @{$d->{error}};
+  like $e[0]->{head}, qr/^NOT ADDED cn=bad,/, '... what is refused';
+  is $e[1]->{head}, 'NOT TRIED 2', '... what is not tried';
+  like $e[1]->{dom}->all_text, qr/add:.*cn=c,.*add:.*cn=d,/s, '... each record';
+
+  ($d, $n) = $run->( $add->(qw( a bad )) );
+  is scalar @{$d->{error}}, 1, 'the last one refused: no such list';
+
+  foreach ( [ "# a comment\n\n\n" . $add->('a') . "\n\n# b\n\n" . $add->('b') . "\n\n# end\n", 2, 'comments, empty lines' ],
+	    [ $add->(qw( a b )) =~ s/\n/\r\n/gr, 2, 'CRLF' ], [ $add->('Ян'), 1, 'characters' ],
+	    [ do { my $b = $add->('Ян'); utf8::encode($b); $b }, 1, 'UTF-8 bytes' ] ) {
+    ($d, $n) = $run->($_->[0]);
+    is $n, $_->[1], $_->[2];
+    is $d->{error}, undef, '... no error';
+  }
+  like card({ message => ( $run->("dn: cn=n,$P\nobjectClass: device\ncn:: 0K/QvQ==\n") )[0]->{ok}->[0] })->{rows}->{cn}, qr/Ян/, 'base64 is shown as text';
+  ($d, $n) = $run->("# nothing\n");
+  like "@{$d->{error}}", qr/no records/, 'no records';
+};
+
 subtest 'on the page: many are folded' => sub {
   $t->post_ok('/login' => form => { username => 'jdoe', password => 'secret' })->status_is(302);
   my $tok = $t->get_ok('/tool/ldif-import')->tx->res->dom->at('meta[name="csrf-token"]')->{content};

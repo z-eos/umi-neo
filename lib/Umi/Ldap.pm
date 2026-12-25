@@ -452,17 +452,17 @@ sub _err_details ($self, $err) {
 }
 
 # the message of a single write: a card with the header $what (ADDED, NOT
-# ADDED, ...) and $dn; in it the error, if any, and the $rows, each
+# ADDED, ...; NOT TRIED: records of an LDIF) and $dn; in it the error, if any, and the $rows, each
 # [ name, value ]. ADDED is folded, the rest is open; the page folds all
 # but errors when there are many (h_msg_folded in Umi.pm)
 sub _card ($self, $what, $dn, $rows, $err = undef) {
   state $n = 0;
   my $id = sprintf('umi-write-%d-%d', $$, ++$n);	# collapse target, unique on the page
-  my $color = $err ? 'danger' : 'success';
+  my $color = $err ? 'danger' : $what eq 'NOT TRIED' ? 'warning' : 'success';
   my $label = Umi::Html->fmt( '<span class="me-auto text-break"><i class="fa-solid %s me-2"></i><b>%s</b> <span class="font-monospace small ms-1">%s</span>%s</span>',
-			      $err ? 'fa-circle-xmark' : 'fa-circle-check', $what, $dn,
+			      { danger => 'fa-circle-xmark', warning => 'fa-circle-question', success => 'fa-circle-check' }->{$color}, $what, $dn,
 			      $err ? Umi::Html->fmt(' <span class="badge text-bg-danger ms-1">%s</span>', $err->{desc})
-			      : @$rows ? Umi::Html->fmt(' <span class="badge rounded-pill text-bg-success ms-1" title="attributes">%s</span>', scalar @$rows)
+			      : @$rows ? Umi::Html->fmt(' <span class="badge rounded-pill text-bg-%s ms-1">%s</span>', $color, scalar @$rows)
 			      : '' );
   my $class = "card-header d-flex align-items-center text-start rounded-0 bg-$color-subtle text-$color-emphasis";
   return Umi::Html->fmt( '<div class="umi-write-report card border-%s-subtle mb-2"><div class="%s">%s</div></div>', $color, $class, $label )
@@ -505,6 +505,7 @@ sub _rows ($changes, $old) {
     while ( my ($attr, $v) = splice @l, 0, 2 ) {
       my $a = lc $attr;
       my @v = grep { defined && length } ref $v eq 'ARRAY' ? @$v : $v;
+      utf8::decode($_) foreach @v;	# bytes, as from "attr:: BASE64" in an LDIF; binary data stays
       if ( ! exists $name{$a} ) {
 	push @order, $a;
 	$name{$a} = $attr;
@@ -1187,7 +1188,16 @@ sub all_users {
 
 =head2 ldif_read
 
-LDIF processing from input ldif code
+  $res = $ldap->ldif_read($ldif);
+
+Write the records of I<$ldif>, characters or UTF-8 bytes. All of it is
+read first: if a record is malformed, nothing is written. Then the
+records are written in their order, up to the first one refused by the
+server, for later records may depend on it. Nothing is rolled back.
+
+Returns C<{ debug =E<gt> { status =E<gt> [ messages ] } }>: a card for
+each record written, see L</add, modify, delete, moddn>, one for the
+record refused, and a list of the records not tried.
 
 =cut
 
@@ -1195,44 +1205,35 @@ sub ldif_read {
   my ($self, $ldif) = @_;
   return { debug => { error => [ $self->refused('LDIF import' => '') ] } } if $READ_ONLY;
 
-  my ($file, $entry, $res);
-  try {
-    open( $file, "<:encoding(UTF-8)", \$ldif);
-  }
-  catch {
-    $self->{app}->h_log("Cannot open data from variable: \$file for reading: $_");
-    return {debug => { error => [ "Cannot open data from variable: \$ldif for reading: $_", ] }};
-  };
+  utf8::encode($ldif) if utf8::is_utf8($ldif);	# from a form field: characters
+  open( my $file, '<:encoding(UTF-8)', \$ldif )
+    or return { debug => { error => [ "Cannot read the LDIF: $!" ] } };
 
-  my $l = Net::LDAP::LDIF->new( $file, "r", onerror => 'warn' );
-  while ( not $l->eof ) {
-    $entry = $l->read_entry;
+  my ($res, @entries, @malformed);
+  my $l = Net::LDAP::LDIF->new( $file, 'r', onerror => undef );
+  while ( ! $l->eof ) {
+    my $entry = $l->read_entry;
     if ( $l->error ) {
-      push @{$res->{debug}->{error}},
-	sprintf('Error msg: %s\nError lines:\n%s\n',
-		$l->error,
-		$l->error_lines );
-    } elsif ( !defined $entry || !$entry->isa('Net::LDAP::Entry') ) {
-      return {debug => {error => ["LDIF parser did not return a valid entry object. Does input data contain non ASCII characters?"] }};
-    } else {
-      my ($done, $rows) = $self->_ldif_rows($entry);
-      my $r = $self->_write_result( $done, $entry->dn, scalar $entry->update($self->ldap), $rows );
-      if ( $r->{code} ) {
-	$self->{app}->h_log( $r->{text} );
-	return {debug => {error => [ $r->{message} ]}};
-      } else {
-	push @{$res->{debug}->{ok}}, $r->{message};
-      }
+      push @malformed, Umi::Html->fmt( '<p class="mb-1">Malformed record, <b>nothing is written</b>: %s</p><pre class="ps-3">%s</pre>',
+				       $l->error, $l->error_lines );
+    } elsif ( defined $entry ) {	# none: only comments are left
+      push @entries, $entry;
     }
   }
   $l->done;
+  return { debug => { error => \@malformed } } if @malformed;
+  return { debug => { error => [ 'There are no records in the LDIF' ] } } if ! @entries;
 
-  try {
-    close $file;
+  while ( my $entry = shift @entries ) {
+    my ($done, $rows) = $self->_ldif_rows($entry);
+    my $r = $self->_write_result( $done, $entry->dn, scalar $entry->update($self->ldap), $rows );
+    push @{$res->{debug}->{ $r->{code} ? 'error' : 'ok' }}, $r->{message};
+    next if ! $r->{code};
+    $self->{app}->h_log( $r->{text} );
+    push @{$res->{debug}->{error}},
+      $self->_card( 'NOT TRIED', '', [ map { [ $_->changetype, $_->dn ] } @entries ] ) if @entries;
+    last;
   }
-  catch {
-    return {debug => { error => "Cannot close file: \$file error: $_" }};
-  };
 
   return $res;
 }
