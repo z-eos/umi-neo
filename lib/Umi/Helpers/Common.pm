@@ -1181,7 +1181,7 @@ trace of that is the comment they write, DATE has 14 digits:
   gpg   NAME (by umi on DATE) <MAIL>
 
 B<ssh>: returns 1; C<options> if there are options before the key, other
-than the C<from="0.0.0.0"> of a blocked account; 0 for any other key. The
+than the mark of a blocked one (L</h_key_block>); 0 for any other key. The
 comment begins with C<tool.ssh.comment>, NAME and MAIL can be anything.
 
 B<gpg>: returns 1 if I<$user_id> is the same as I<$new_user_id>, the one
@@ -1203,7 +1203,7 @@ MAIL, a key of a namesake is the same too.
 		  my $comment = $app->{cfg}->{tool}->{ssh}->{comment} // 'Umi generated for';	# as in h_keygen_ssh
 		  utf8::encode($comment) if utf8::is_utf8($comment);
 		  return 0 unless $key =~ /^(|.*[ \t])(?:ssh|ecdsa|sk)-[^ \t"]+[ \t]+AAAA[A-Za-z0-9+\/=]+[ \t]+\Q$comment\E .*\(.*\) on \d{14}\s*\z/;
-		  return $1 =~ /^(?:from="0\.0\.0\.0"[ \t]+)?\z/ ? 1 : 'options';
+		  return $1 =~ /^(?:#\{!\} )?(?:from="0\.0\.0\.0"[ \t]+)?\z/ ? 1 : 'options';
 		});
 
 =head2 h_gpg_key_replace
@@ -2072,6 +2072,41 @@ already blocked is returned as it is.
 		  my ($self, $value) = @_;
 		  return $value if $value =~ /^\{!\}/;
 		  return '{!}' . $value =~ s/^!+//r;
+		});
+
+=head2 h_key_block
+
+  my $sshPublicKey = $c->h_key_block($sshPublicKey);
+
+The value of a blocked SSH key: C<#{!} > before each line of the value.
+sshd(8) takes a line that begins with C<#> for a comment, whatever key
+type or options are in it. Take the mark away and the key is what it was.
+A C<from="0.0.0.0">, put before the key by Umi before 0.18.4, is
+replaced. A value already blocked is returned as it is.
+
+=cut
+
+  $app->helper( h_key_block => sub {
+		  my ($self, $value) = @_;
+		  # a value may hold several keys, each on its own line
+		  return $value =~ s/^(?!#\{!\} )(?:from="0\.0\.0\.0" )?(?=.*\S)/#{!} /gmr;
+		});
+
+=head2 h_entry_blocked
+
+  my $blocked = $c->h_entry_blocked($entry);
+
+Returns 1 if the account I<$entry> (L<Net::LDAP::Entry>, with gidNumber
+and userPassword) is blocked: it is in the group
+C<ldap.defaults.group.blocked> or has a password blocked by
+L</h_pwd_block>, now or before 0.16.11. Returns 0 otherwise.
+
+=cut
+
+  $app->helper( h_entry_blocked => sub {
+		  my ($self, $e) = @_;
+		  return 1 if ( $e->get_value('gidNumber') // '' ) eq $app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
+		  return ( grep { /^(?:\{!\}|!+(?:\{|\z))/ } @{ $e->get_value('userPassword', asref => 1) // [] } ) ? 1 : 0;
 		});
 
 =head2 h_hash_diff

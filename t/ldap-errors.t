@@ -19,7 +19,7 @@ my $SB = "authorizedService=ssh-acc\@example.org,$R";	# service branch
 my $SA = "uid=jdoe_ssh,$SB";				# service account
 
 my $t = Test::Umi->new(ldap => sub ($S) { $S->{dir} = directory($S) });
-$t->post_ok('/login' => form => { username => 'jdoe', password => 'secret' })->status_is(302);
+$t->post_ok('/login' => form => { username => 'boss', password => 'secret' })->status_is(302);
 $t->get_ok('/tool/ldif-import')->status_is(200);
 my $tok = $t->tx->res->dom->at('meta[name="csrf-token"]')->{content};
 

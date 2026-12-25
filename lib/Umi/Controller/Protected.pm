@@ -23,7 +23,7 @@ use Net::LDAP::Constant qw(
 			    LDAP_INSUFFICIENT_ACCESS
 			    LDAP_CONTROL_SORTRESULT
 			 );
-use Net::LDAP::Util qw(generalizedTime_to_time escape_dn_value escape_filter_value);
+use Net::LDAP::Util qw(generalizedTime_to_time escape_dn_value escape_filter_value canonical_dn);
 
 
 sub homepage ($self) {
@@ -193,7 +193,7 @@ steps to do on employee firing:
   - delete everything below it
 
 Each step is done only if the one before succeeded. The result is shown
-on the search page.
+on the search page. The own root account can not be fired.
 
 =cut
 
@@ -202,6 +202,7 @@ sub fire ($self) {
   $self->h_log($p);
 
   return $self->render(template => 'protected/home') unless $p->{fire_dn};
+  return $self->_own_account if $self->_is_own_account($p->{fire_dn});
 
   my $ldap = $self->ldap;
 
@@ -262,7 +263,6 @@ sub fire ($self) {
   my ($changes, $add, $replace);
   if ( $root_e->exists('umiUserBackup') ) {
       push @$replace, umiUserBackup => $ldif_gz_b64;
-      push @$changes, replace => $replace;
   } elsif ( $is_objectClass ) {
       push @$add, umiUserBackup => $ldif_gz_b64;
       push @$changes, add => $add;
@@ -271,10 +271,9 @@ sub fire ($self) {
       push @$changes, add => $add;
   }
 
-  push @$replace, gidNumber => $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
-  push @$replace, userPassword => $self->h_pwd_block( $root_e->get_value('userPassword') ) if $root_e->exists('userPassword');
+  push @$replace, @{ $self->_block_changes($root_e, 1) // [] };
 
-  push @$changes, replace => $replace;
+  push @$changes, replace => $replace if $replace;
 
   # $self->h_log($changes);
   my $msg = $ldap->modify($p->{fire_dn}, $changes);
@@ -288,27 +287,71 @@ sub fire ($self) {
 
 =head2 block
 
-block all user accounts (via password change and ssh-key modification)
-to make it impossible to use any of them
+  POST /block
 
-The password is blocked by L<Umi::Helpers::Common/h_pwd_block>. An
-account without a password is left without one. Blocking an account once
-more corrects a password blocked with a leading C<!>, as Umi did before.
+Block the entry block_dn and all entries below it, each one by what it
+has. Parameters: block_dn and those of the search to go back to.
 
-unblock is possible only via password change, ssh-key modification and
-removal from the special group for blocked users
+  userPassword       {!} before each value, h_pwd_block
+  sshPublicKey       #{!} before each key, h_key_block
+  grayPublicKey      the same
+  umiOvpnAddStatus   disabled
+  gidNumber          the group ldap.defaults.group.blocked, only for
+                     block_dn itself and only if it has a gidNumber
 
-An account that is missing or can not be read is reported, and nothing
-is changed.
+A group is not an account and is not changed. An entry already blocked is
+not written again; marks made by older versions are replaced.
+
+A certificate can not be blocked here: the OpenVPN and RADIUS servers
+have to check umiOvpnAddStatus and userPassword, or a CRL.
+
+The own root account, or an entry above it, is refused. An entry that is
+missing or can not be read is reported, and nothing is changed.
+
+There is no unblock: set a new password, take the marks from the keys,
+set umiOvpnAddStatus and gidNumber.
 
 =cut
 
+# what to replace in the entry $e to block it: [ attr => value(s), ... ],
+# empty if it is blocked already, undef if it has nothing to block
+sub _block_changes ($self, $e, $chosen) {
+  return undef if grep { lc $_ eq 'posixgroup' } @{ $e->get_value('objectClass', asref => 1) // [] };
+
+  my $gid = $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
+  my %to = ( userPassword     => sub ($v) { $self->h_pwd_block($v) },
+	     sshPublicKey     => sub ($v) { $self->h_key_block($v) },
+	     grayPublicKey    => sub ($v) { $self->h_key_block($v) },
+	     umiOvpnAddStatus => sub ($v) { $v eq '0' ? $v : 'disabled' },	# 0: disabled, deprecated
+	     ( $chosen ? ( gidNumber => sub ($v) { $gid } ) : () ) );
+  my ($found, @replace);
+  foreach my $attr (sort keys %to) {
+    my $old = $e->get_value($attr, asref => 1) or next;
+    $found = 1;
+    my %seen;
+    my @new = grep { ! $seen{$_}++ } map { $to{$attr}->($_) } @$old;
+    push @replace, $attr => \@new if join("\0", @new) ne join("\0", @$old);
+  }
+  return $found ? \@replace : undef;
+}
+
+# is $dn the root account of the logged in user, or above it
+sub _is_own_account ($self, $dn) {
+  my ($own, $it) = map { canonical_dn($_, casefold => 'lower') // '' } $self->session->{user_obj}->{dn}, $dn;
+  return $it ne '' && ( $own eq $it || $own =~ /,\Q$it\E\z/ );
+}
+
+sub _own_account ($self) {
+  return $self->render(template => 'not_allowed', status => 403,
+		       debug => { error => [ 'This is your own account or an entry above it. Nothing is changed.' ] });
+}
 
 sub block ($self) {
   my $p = $self->req->params->to_hash;
   $self->h_log($p);
 
   return $self->render(template => 'protected/home') unless $p->{block_dn};
+  return $self->_own_account if $self->_is_own_account($p->{block_dn});
 
   my $ldap = $self->ldap;
 
@@ -323,55 +366,17 @@ sub block ($self) {
   push @{$debug{error}}, Umi::Html->fmt('Not all accounts of <mark>%s</mark> are blocked: %s',
 					$p->{block_dn}, $ldap->err($search, 0, $p->{block_dn})->{html})
     if $search->code;
+  my $found;
   foreach my $e ( $search->entries ) {
-    next if $e->dn =~ /^authorizedService=/;
-
-    if ( $e->dn eq $p->{block_dn} ) {
-      $msg = $ldap->modify( $e->dn,
-			    [
-			     replace => [ gidNumber => $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber},
-					  ( $e->exists('userPassword')
-					    ? ( userPassword => $self->h_pwd_block( $e->get_value('userPassword') ) ) : () ) ]
-			    ] );
-      push @{$debug{$msg->{status}}}, $msg->{message};
-    } else {
-
-      if ( $e->exists('userPassword') && $e->get_value('userPassword') !~ /^\{!\}/ ) {
-	$msg = $ldap->modify( $e->dn, [ replace =>
-					[ userPassword => $self->h_pwd_block( $e->get_value('userPassword') ), ],
-				      ], );
-
-	push @{$debug{$msg->{status}}}, $msg->{message};
-      }
-
-      if ( $e->exists('sshPublicKey') ) {
-	my @keys = map
-	  {
-	    substr($_, 0, 4) eq 'ssh-' ? sprintf('from="0.0.0.0" %s', $_) : $_
-	  }
-	  @{$e->get_value('sshPublicKey', asref => 1)};
-
-	$msg = $ldap->modify( $e->dn, [ replace => [ sshPublicKey => \@keys, ],], );
-	push @{$debug{$msg->{status}}}, $msg->{message};
-      }
-
-      if ( $e->exists('grayPublicKey') ) {
-	my @keys = map
-	  {
-	    substr($_, 0, 4) eq 'ssh-' ? sprintf('from="0.0.0.0" %s', $_) : $_
-	  }
-	  @{$e->get_value('grayPublicKey', asref => 1)};
-
-	$msg = $ldap->modify( $e->dn, [ replace => [ grayPublicKey => \@keys, ],], );
-	push @{$debug{$msg->{status}}}, $msg->{message};
-      }
-
-      if ( $e->exists('umiOvpnAddStatus') ) {
-	$msg = $ldap->modify( $e->dn, [ replace => [ umiOvpnAddStatus => 'disabled', ], ], );
-	push @{$debug{$msg->{status}}}, $msg->{message};
-      }
-    }
+    my $replace = $self->_block_changes($e, $e->dn eq $p->{block_dn}) or next;
+    $found = 1;
+    next unless @$replace;	# blocked already
+    $msg = $ldap->modify( $e->dn, [ replace => $replace ] );
+    push @{$debug{$msg->{status}}}, $msg->{message};
   }
+  push @{$debug{warn}}, Umi::Html->fmt('Nothing to block in <mark>%s</mark>: it has no password, key or OpenVPN status.', $p->{block_dn})
+    unless $found;
+  push @{$debug{ok}}, Umi::Html->fmt('<mark>%s</mark> is blocked already.', $p->{block_dn}) if $found && ! %debug;
 
   $self->h_flash_debug(\%debug);	# for the page after the redirect
   return $self
@@ -672,6 +677,17 @@ sub pwdgen ($self) {
   return $self->render( template => 'protected/tool/pwdgen', status => 403,
 			debug => { error => [ 'USERDEFINED is for the roles admin and coadmin only. Nothing is changed.' ] } )
     if ( $par->{pwd_alg} // '' ) eq 'alg-userdefined' && ! $self->is_role('admin,coadmin', {cmp => 'or'});
+
+  # a new password would unblock the account (S25)
+  if ( exists $par->{pwd_chg_dn} && ! exists $par->{pwd_vrf} && ! $self->is_role('admin,coadmin', {cmp => 'or'}) ) {
+    my $search_arg = { base => $par->{pwd_chg_dn}, scope => 'base', attrs => [qw(gidNumber userPassword)] };
+    my $search = $self->ldap->search( $search_arg );
+    $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+    return $self->h_render_no_entry($search, $par->{pwd_chg_dn}) unless $search->count;
+    return $self->render( template => 'protected/tool/pwdgen', status => 403,
+			  debug => { error => [ 'This account is blocked. Only the roles admin and coadmin can set its password. Nothing is changed.' ] } )
+      if $self->h_entry_blocked($search->entry);
+  }
 
   $self->res->headers->cache_control('no-store');
 
@@ -2150,7 +2166,7 @@ those made before. They are known by their comment. The flow:
   2. SSH, for each ssh-acc account found, in one modify:
        "by umi for NAME (MAIL) on DATE"  deleted, the new key is added
        same, with options before it      left, named on the page
-       same, with from="0.0.0.0"         deleted (disabled by "block")
+       same, with the mark of "block"    deleted
        any other comment                 left
      a blocked account is not touched; a new account gets the new key
 
@@ -2283,8 +2299,7 @@ sub onboarding ($self) {
 	next if $svc ne 'ssh-acc';
 	foreach my $e ( @{$found->{acc}} ) {
 	  # a new key would let a blocked account in again
-	  if ( ( $e->get_value('gidNumber') // '' ) eq $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber}
-	       || ( $e->get_value('userPassword') // '' ) =~ /^(?:!|\{!\})/ ) {
+	  if ( $self->h_entry_blocked($e) ) {
 	    push @{$debug{warn}}, Umi::Html->fmt('<mark>%s</mark> is blocked, the new SSH key is not added', $e->dn);
 	    next;
 	  }
