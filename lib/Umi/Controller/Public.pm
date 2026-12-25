@@ -50,6 +50,15 @@ sub do_login ($self) {
 		      attrs => ['cn'] };
       $search = $ldap->search($search_arg);
       $self->{app}->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
+      # a user has one role; with several it would be up to LDAP which one
+      # comes first
+      if ( $search->count > 1 ) {
+	$self->log->warn(sprintf("=== connect from %s, user %s refused, more than one role: %s",
+				 $self->tx->remote_address, $username,
+				 join(', ', sort map { $_->get_value('cn') } $search->entries)));
+	$self->session( debug => { error => ['Your account has more than one role, ask an administrator'] } );
+	return $self->redirect_to('public_root');
+      }
       $role = $search->count ? $search->entry->get_value('cn') : 'missing';
       $self->{app}->h_log( 'WARNING: user has no role' ) if ! defined $role;
 

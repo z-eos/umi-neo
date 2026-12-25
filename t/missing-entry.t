@@ -1,7 +1,7 @@
 # -*- mode: cperl; eval: (follow-mode 1); -*-
 #
 # the entry a form is about does not exist (B13): a message, no error
-# 500, nothing written
+# 500, nothing written; who created an entry in search results (B32)
 
 use Mojo::Base -strict, -signatures;
 
@@ -98,6 +98,17 @@ subtest 'search result without its root account' => sub {
 			      cn => 'x', authorizedService => 'mail@example.org', uidNumber => 1, gidNumber => 1 };
   $t->get_ok("/search/common?search_filter=(uid=x\@example.org)&ldap_subtree=$P")->status_is(200)
     ->content_like(qr/x\@example\.org/);
+};
+
+subtest 'search result: who created the entry (B32)' => sub {
+  my $boss = "uid=boss,$P";
+  foreach ( [ "uid=co,$P", 'co' ], [ 'cn=admin,dc=example,dc=org', 'cn=admi' ], [ undef, 'na' ] ) {
+    my ($by, $shown) = @$_;
+    local $S->{dir}->{$boss} = { %{ $S->{dir}->{$boss} }, createTimestamp => '20260101000000Z', creatorsName => $by };
+    delete $S->{dir}->{$boss}->{creatorsName} unless defined $by;
+    $t->get_ok("/search/common?search_filter=(uid=boss)&ldap_subtree=$P")->status_is(200)
+      ->element_exists(qq{li[title="created GMT: 20260101 by $shown"]}, $shown);
+  }
 };
 
 subtest 'contextCSN can not be read' => sub {
