@@ -65,6 +65,8 @@
   %#######################################################################################
   %# %$debug keys available, are defined in config file -> ui -> page -> debug -> status #
   %#######################################################################################
+  %# more than three writes: a line for each, errors stay open
+  % my $many = 3 < grep { h_msg($_) =~ /\bumi-write-report\b/ } map { @$_ } values %$debug;
   % foreach my $k (sort(keys(%$debug))) {
     <div id="message" class="alert alert-dismissible alert-<%= app->{cfg}->{ui}->{page}->{debug}->{status}->{$k} %> mt-4 ">
       <i class="fa-solid fa-<%= app->{cfg}->{ui}->{page}->{debug}->{ico}->{$k} %> me-3"></i>
@@ -80,7 +82,7 @@
       <ul id="debug-<%= $k %>" class="list-unstyled <%= $k eq 'error' ? 'my-0' : 'mt-2' %>">
 	%# items are text unless marked as markup (Umi::Html), see h_msg
 	% for my $item (@{ $debug->{$k} }) {
-	  % my $m = h_msg $item;
+	  % my $m = $many && $k ne 'error' ? h_msg_folded($item) : h_msg($item);
 	  % if ( $k eq 'error' && ref $m ) {
 	<li><div class="umi-text-tiny"><%= $m %></div></li>
 	  % } elsif ( $k eq 'error' ) {

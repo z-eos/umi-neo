@@ -130,15 +130,7 @@ sub delete ($self) {
     if ( @group ) {
       foreach (@group) {
 	my $mesg = $ldap->modify( $_, [ delete => [ member => $p->{delete_dn}, ], ], );
-	if ( $mesg->{status} eq 'error' ) {
-	  push @{$debug{error}},
-	    Umi::Html->fmt('Error deleting <mark>%s</mark> from group:%s</br>%s',
-		    $p->{delete_dn}, $_, $mesg->{message});
-	} else {
-	  push @{$debug{ok}},
-	    Umi::Html->fmt('<mark>%s</mark> successfully deleted from %s',
-		    $p->{delete_dn}, $mesg->{message});
-	}
+	push @{$debug{$mesg->{status}}}, $mesg->{message};
       }
     }
   }
@@ -172,7 +164,7 @@ sub moddn ($self) {
 
   my $ldap = $self->ldap;
   my $msg = $ldap->moddn($par);
-  $self->session( debug => { $msg->{status} => [ $msg->{message} ] } );
+  $self->h_flash_debug({ $msg->{status} => [ $msg->{message} ] });	# for the page after the redirect
 
   ### alas, this redirect by nature performs a GET request
   return $self
@@ -918,7 +910,7 @@ sub keyimport_gpg ($self) {
 		      $self->{app}->{cfg}->{ldap}->{base}->{pgp});
     @{$add_arg} = map { $_ => $key->{gpg}->{send_key}->{$_} } keys %{$key->{gpg}->{send_key}};
     my $a = $ldap->add( $add_dn, $key->{gpg}->{send_key} );
-    $self->h_log( $a->{message} ) if $a->{status} eq 'error';
+    $self->h_log( $a->{text} ) if $a->{status} eq 'error';
     $self->stash(debug => {$a->{status} => [ $a->{message} ]});
   }
 
@@ -1081,7 +1073,7 @@ sub modify ($self) {
     if ($changes) {
       # $self->h_log($changes);
       my $msg = $ldap->modify($s->entry->dn, $changes);
-      push @{$debug{$msg->{status}}}, $msg->{message}, $self->h_np($changes);
+      push @{$debug{$msg->{status}}}, $msg->{message};
 
       if ( exists $p->{'userCertificate;binary'} ) {
 	# ($service) = $p->{authorizedService} =~ /([^@]+)/;
@@ -2109,13 +2101,13 @@ sub groups ($self) {
     foreach (@{$diff->{added}}) {
       $msg = $ldap->modify( sprintf('cn=%s,%s', escape_dn_value($_), $self->{app}->{cfg}->{ldap}->{base}->{group}),
 			    [ add => [ memberUid => $self->h_get_rdn_val($p->{dn_to_group}) ]] );
-      $self->h_log( $msg->{message} ) if $msg->{status} eq 'error';
+      $self->h_log( $msg->{text} ) if $msg->{status} eq 'error';
       push @{$debug->{$msg->{status}}}, $msg->{message};
     }
     foreach (@{$diff->{removed}}) {
       $msg = $ldap->modify( sprintf('cn=%s,%s', escape_dn_value($_), $self->{app}->{cfg}->{ldap}->{base}->{group}),
 			    [ delete => [ memberUid => $self->h_get_rdn_val($p->{dn_to_group}) ]] );
-      $self->h_log( $msg->{message} ) if $msg->{status} eq 'error';
+      $self->h_log( $msg->{text} ) if $msg->{status} eq 'error';
       push @{$debug->{$msg->{status}}}, $msg->{message};
     }
   #}
@@ -2926,7 +2918,7 @@ sub docker_registry_group ($self) {
 
       if (@changes) {
 	my $msg = $ldap->modify($gr_dn, \@changes);
-	push @{$debug{$msg->{status}}}, $msg->{message}, $self->h_np(\@changes) if ref $msg;
+	push @{$debug{$msg->{status}}}, $msg->{message} if ref $msg;
 
 	# Refresh entry after modification
 	$search = $ldap->search( $search_arg );
@@ -3457,7 +3449,7 @@ sub docker_registry_namespace ($self) {
 			ostiariusPermissions => $gdata->{ostiariusPermissions},
 		       };
 	  my $msg = $ldap->add($add_dn, $attrs);
-	  push @{$debug{$msg->{status}}}, "Added group $gcn: " . ($msg->{message} // 'OK') if ref $msg;
+	  push @{$debug{$msg->{status}}}, $msg->{message} if ref $msg;
 	  $self->h_log('DEBUG: here we add: ' . $add_dn);
 	}
       }

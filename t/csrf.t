@@ -58,7 +58,7 @@ subtest 'POST with the token' => sub {
   my $tok = token($t);
   fake_ldap->reset;
   $t->post_ok('/tool/ldif-import' => form => { ldif => $LDIF, csrf_token => $tok })
-    ->status_is(200)->content_like(qr/successfully added/);
+    ->status_is(200)->content_like(qr/<b>ADDED<\/b>/);
   is scalar @{fake_ldap->calls('add')}, 1, 'form field: written';
 
   fake_ldap->reset;

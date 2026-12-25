@@ -228,6 +228,9 @@ sub create_or_update ($self) {
   # now it is text, as it always was for a new host. A client that reads
   # result.message.html must read result.message, and result.code for the
   # LDAP result code.
+  # The message itself is the plain text of the result, not the card shown
+  # on the pages (R13).
+  $msg->{message} = delete $msg->{text} if exists $msg->{text};
   $self->render(json => { result => $msg });
 }
 
