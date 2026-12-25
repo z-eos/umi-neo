@@ -4,6 +4,7 @@ package Umi::Controller::Machines;
 
 use Mojo::Base 'Mojolicious::Controller', -signatures;
 use Mojolicious::Validator;
+use Mojo::JSON 'to_json';
 use Mojo::Util 'b64_decode';
 
 use Net::LDAP::Constant qw(
@@ -19,6 +20,22 @@ use Net::LDAP::Util qw( escape_dn_value escape_filter_value );
 use Umi::Ldap;
 
 =head1 create_or_update
+
+  POST /public/machines
+
+Create or update the machine I<hostname> from a JSON object sent by the
+host, see the example. The reply is C<{ "result": { status, code,
+message } }>.
+
+An attribute whose field is not sent, or is empty (null, "" or []), is
+deleted. A field that is not known, or is of the wrong kind, does not
+stop the rest from being saved. It is kept as a value of description,
+
+  unknown field os.kernel: 6.1.0-28
+
+an object or a list as JSON, and named in the log; the reply does not
+tell of it. Each report replaces these values; any other description is left
+as it is. The attribute of a field of the wrong kind keeps its value.
 
 EXAMPLE
 
@@ -137,25 +154,47 @@ sub create_or_update ($self) {
 		 hosting_id => 'grayHostingID'
 		};
 
-  my $host_data;
-  foreach (keys %{$data}) {
-    if ( $_ eq 'os' ) {
-      foreach my $a (keys %{$data->{os}}) {
-	$host_data->{$attrmap->{os}->{$a}} = $data->{os}->{$a};
-      }
-    } elsif ( ref($data->{$_}) eq 'ARRAY' ) {
-      $host_data->{$attrmap->{$_}} = $data->{$_};
-    } elsif ( $_ eq 'ipaddr' ) {
-      $host_data->{$attrmap->{$_}} = "$data->{$_}";
+  # value(s) of a known field as LDAP takes them, undef if of the wrong kind
+  my $value = sub ($attr, $v) {
+    my $list = ref $v eq 'ARRAY';
+    return undef if $list && $attr !~ /^(?:associatedDomain|ipHostNumber|grayDeviceMapping)$/;	# the rest is single-valued
+    my @v = $list ? @$v : ($v);
+    return undef if grep { ! defined || ref || ! length } @v;
+    return undef if $attr =~ /^gray(?:CPUCount|RAMSize)$/ && $v !~ /^-?\d+\z/;
+    return $list ? [ map { "$_" } @v ] : "$v";
+  };
+  my $empty = sub ($v) { ! defined $v || ( ref $v eq 'ARRAY' ? ! @$v : ref $v eq 'HASH' ? ! %$v : ! length $v ) };
+
+  my ($host_data, %unknown, @keep);
+  my $take = sub ($name, $attr, $v) {
+    return if $empty->($v);
+    if ( defined $attr && ! ref $attr ) {
+      my $val = $value->($attr, $v);
+      return $host_data->{$attr} = $val if defined $val;
+      push @keep, $attr;
+    }
+    $unknown{$name} = ref $v ? to_json($v) : $v;
+  };
+  foreach my $f (keys %$data) {
+    if ( $f eq 'os' && ref $data->{os} eq 'HASH' ) {
+      $take->("os.$_", $attrmap->{os}->{$_}, $data->{os}->{$_}) foreach keys %{$data->{os}};
     } else {
-      $host_data->{$attrmap->{$_}} = "$data->{$_}";
+      push @keep, values %{$attrmap->{os}} if $f eq 'os';
+      $take->($f, $attrmap->{$f}, $data->{$f});
     }
   }
+  # description ignores case and has no equal values
+  my %seen;
+  my @unknown = grep { ! $seen{ lc s/\s+/ /gr }++ }
+    map { substr( "unknown field $_: $unknown{$_}", 0, 1000 ) } sort keys %unknown;
+  $self->log->warn(sprintf('host %s: fields not known, or of the wrong kind: %s', $data->{hostname}, join(', ', sort keys %unknown)))
+    if %unknown;
 
   my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{machines},
 		     filter => sprintf("(cn=%s)", escape_filter_value($data->{hostname})),
 		     attrs => [qw(
 				   associatedDomain
+				   description
 				   grayDeviceMapping
 				   grayHostName
 				   grayHostingID
@@ -191,6 +230,14 @@ sub create_or_update ($self) {
       }
     }
 
+    foreach (@keep) { $host_data->{$_} = $e_orig->{$_} if exists $e_orig->{$_} }
+
+    # descriptions that are not ours stay, and nothing is written if all are the same
+    my @old = @{ $search->entry->get_value('description', asref => 1) // [] };
+    my @new = ( ( grep { ! /^unknown field / } @old ), @unknown );
+    $host_data->{description} = join("\0", sort @old) eq join("\0", sort @new) ? $e_orig->{description}
+      : @new == 1 ? $new[0] : \@new if @new;
+
     $diff = $self->h_hash_diff( $e_orig, $host_data);
     # $self->h_log($diff);
 
@@ -214,6 +261,7 @@ sub create_or_update ($self) {
     }
   } else {
 
+    $host_data->{description} = \@unknown if @unknown;
     $host_data->{objectClass} = $self->{app}->{cfg}->{ldap}->{objectClass}->{machines};
     $host_data->{cn} = $data->{hostname};
     $host_data->{uid} = $data->{hostname};
