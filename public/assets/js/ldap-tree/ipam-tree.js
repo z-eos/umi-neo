@@ -38,7 +38,7 @@ const toIp = n => [24, 16, 8, 0].map(bits => Math.floor(n / 2 ** bits) % 256).jo
  * Rows of a stretch that is not in LDAP: its /16 networks, or the /24 ones
  * if it is within one /16
  */
-const splitGap = ({ from, to }) => {
+const splitGap = ({ from, to, lan }) => {
   const [first, last] = [toNumber(from), toNumber(to)];
   const wide = Math.floor(first / 65536) !== Math.floor(last / 65536);
   const size = wide ? 65536 : 256;
@@ -48,18 +48,18 @@ const splitGap = ({ from, to }) => {
     const whole = end - n + 1 === size;
     const name = whole ? toIp(n).split('.').slice(0, wide ? 2 : 3).join('.') : `${toIp(n)} - ${toIp(end)}`;
     rows.push(whole && !wide
-      ? { type: 'block', name, net: `${toIp(n)}/24`, used: 0, free: 254, owners: [] }
-      : { type: 'gap', name, from: toIp(n), to: toIp(end) });
+      ? { type: 'block', name, net: `${toIp(n)}/24`, used: 0, free: 254, owners: [], lan }
+      : { type: 'gap', name, from: toIp(n), to: toIp(end), lan });
     n = end + 1;
   }
   return rows;
 };
 
 /** The addresses of a free stretch, one by one */
-const splitFree = ({ from, to, dhcp }) => {
+const splitFree = ({ from, to, dhcp, lan }) => {
   const rows = [];
   for (let n = toNumber(from); n <= toNumber(to); n++) {
-    rows.push({ type: 'free', name: toIp(n), from: toIp(n), to: toIp(n), dhcp });
+    rows.push({ type: 'free', name: toIp(n), from: toIp(n), to: toIp(n), dhcp, lan });
   }
   return rows;
 };
@@ -107,15 +107,24 @@ export const IpamTreeItem = defineComponent({
 
     /** What is known of the row, beside its name */
     const about = computed(() => {
-      const { type, used, free, dhcp, owners = [] } = props.ipaitem;
+      const { type, used, free, dhcp, lan, owners = [] } = props.ipaitem;
+      // an iroute network as a whole is used, by its client
+      const iroute = type !== 'addr' && owners.find(({ attr }) => attr === 'umiOvpnCfgIroute');
+      const others = owners.length > 1 ? ` +${owners.length - 1}` : '';
+      if (iroute) {
+        return [`used, iroute of ${iroute.name}${others}`]
+          .concat(used ? `${used} in LDAP` : [], free ? `${free} free in the LAN` : [])
+          .join(', ');
+      }
+      const inLan = lan ? ` in the LAN of ${lan}` : '';
       const text = [];
       if (type === 'gap') text.push('not in LDAP');
-      if (type === 'free') text.push(dhcp ? 'free, DHCP range' : 'free');
+      if (type === 'free') text.push(`free${inLan}` + (dhcp ? ', DHCP range' : ''));
       if (used) text.push(`${used} used`);
-      if (free) text.push(`${free} free`);
+      if (free) text.push(`${free} free${inLan}`);
       if (owners.length) {
         const { attr, name } = owners[0];
-        text.push(`${ATTRS[attr] || attr} of ${name}` + (owners.length > 1 ? ` +${owners.length - 1}` : ''));
+        text.push(`${ATTRS[attr] || attr} of ${name}` + others);
       }
       return text.join(', ');
     });

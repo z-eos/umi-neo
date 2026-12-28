@@ -159,6 +159,7 @@
 	<div class="collapse" id="collapseIpaHelp">
 	  <div class="umi-text-tiny pb-3">
 	    Addresses and networks which are in LDAP, and what is free between them. Free ones only in the private networks: 10/8, 172.16/12, 192.168/16.
+	    Free in the LAN of a client: within its iroute network.
 	  </div>
 	  <dl class="row umi-text-tiny mx-3">
 	    <dt class="col-sm-3 text-end">Click</dt>

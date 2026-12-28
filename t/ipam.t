@@ -51,13 +51,26 @@ subtest 'networks of all sizes' => sub {
 	       [ 'cn=gw,dc=foobar', ipHostNumber => '10.0.6.65' ]);
   is_deeply rows($i->level('10.0.0.0/16')), [ 'net 10.0.0.0/20 2', 'gap 10.0.16.0 - 10.0.255.255' ], '/20 server';
   my $l = $i->level('10.0.0.0/20');
-  is_deeply rows($l), [ 'gap 10.0.0.0 - 10.0.4.255', 'block 10.0.5 0/254', 'block 10.0.6 1/253', 'gap 10.0.7.0 - 10.0.8.255',
+  is_deeply rows($l), [ 'gap 10.0.0.0 - 10.0.4.255', 'block 10.0.5 0/254', 'block 10.0.6 1/238', 'gap 10.0.7.0 - 10.0.8.255',
 			'block 10.0.9 1/253', 'gap 10.0.10.0 - 10.0.15.255' ], 'nested';
   is_deeply [ map { $_->{attr} } @{$l->[1]->{owners}} ], [ qw( umiOvpnCfgIroute umiOvpnCfgRoute ) ], '/24: entries on the row itself';
   is_deeply rows($i->level('10.0.6.0/24')),
     [ 'edge 10.0.6.0', 'free 10.0.6.1 - .63', 'net 10.0.6.64/28 1', 'free 10.0.6.80 - .254', 'edge 10.0.6.255' ], '/28 in a /24';
   is_deeply rows($i->level('10.0.6.64/28')), [ 'free 10.0.6.64', 'addr 10.0.6.65', 'free 10.0.6.66 - .79' ], 'in the /28';
   is_deeply rows($i->level('10.0.9.0/24'))->[2], 'addr 10.0.9.9', 'no netmask: an address';
+};
+
+subtest 'iroute network: used, free only in the LAN of its client (B83)' => sub {
+  my $i = ipam([ $ANN, umiOvpnCfgIroute => '172.16.0.0 255.240.0.0', '10.0.6.64 255.255.255.240' ],
+	       [ 'cn=srv,dc=foobar', umiOvpnCfgServer => '10.0.7.0 255.255.255.0' ],
+	       [ 'cn=gw,dc=foobar', ipHostNumber => '172.20.5.1', '10.0.6.65', '10.0.6.1' ]);
+  my $lans = sub ($net) { [ map { $_->{lan} // '-' } @{ $i->level($net) } ] };
+  is_deeply $lans->('172.16.0.0/12'), [ ('nb, ann') x 3 ], 'rows in it';
+  is_deeply $lans->('172.20.5.0/24'), [ '-', '-', 'nb, ann', '-' ], 'free addresses, still shown';
+  is_deeply $lans->('10.0.6.64/28'), [ 'nb, ann', '-', 'nb, ann' ], '/28';
+  is_deeply $lans->('10.0.7.0/24'), [ ('-') x 3 ], 'server: free for all';
+  my ($b) = grep { $_->{name} eq '10.0.6' } @{ $i->level('10.0.0.0/16') };
+  is_deeply [ @$b{qw( used free lan )} ], [ 2, 254 - 1 - 16, undef ], '/24 around the /28: its addresses are not free';
 };
 
 subtest 'ifconfig-push (B73)' => sub {

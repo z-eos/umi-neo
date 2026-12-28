@@ -60,6 +60,13 @@ What is free is told only of the private networks (RFC 1918): 10.0.0.0/8,
 172.16.0.0/12 and 192.168.0.0/16. Of all others only the addresses in
 LDAP are shown, since the rest belongs to somebody else.
 
+=head2 Iroute networks
+
+A network of C<umiOvpnCfgIroute> is given to a client as a whole: it is
+used, and nobody else can have an address of it. In the LAN of that
+client its addresses are used or free like any other. So they are shown,
+with the client as C<lan>, but do not count as free outside of it.
+
 =head2 Rows
 
   type    net    network of LDAP entries
@@ -73,9 +80,12 @@ LDAP are shown, since the rest belongs to somebody else.
   from    first and last address of a gap or free row
   to
   used    net and block: number of addresses in use
-  free    private /24: number of free addresses
+  free    private /24: number of free addresses, without those of smaller
+          iroute networks in it
   owners  net, block and addr: the entries, [ { dn, attr, name }, ... ]
   dhcp    free: 1 if within a dhcpRange
+  lan     block, gap and free: name of the client, if within its iroute
+          network
 
 =cut
 
@@ -284,6 +294,26 @@ sub level ($self, $cidr, $deep = 0) {
   return \@all;
 }
 
+# iroute networks
+sub _iroutes ($self) {
+  return grep { grep { $_->{attr} eq 'umiOvpnCfgIroute' } @{$_->{owners}} } values %{$self->{nets}};
+}
+
+# ( lan => client ) with the narrowest iroute network around from .. to
+sub _lan ($self, $from, $to) {
+  my ($net) = sort { $b->{p} <=> $a->{p} } grep { $_->{from} <= $from && $_->{to} >= $to } $self->_iroutes;
+  return if ! $net;
+  my @client = grep { $_->{attr} eq 'umiOvpnCfgIroute' } @{$net->{owners}};
+  return ( lan => _named(\@client)->[0]->{name} );
+}
+
+# number of free addresses in a /24
+sub _count_free ($self, $from, $to) {
+  my @lans = grep { $_->{p} > 24 && $_->{from} >= $from && $_->{to} <= $to } $self->_iroutes;
+  return scalar grep { my $n = $_; ! $self->{used}->{$n} && ! grep { $_->{from} <= $n && $n <= $_->{to} } @lans }
+    $from + 1 .. $to - 1;
+}
+
 sub _row ($self, $type, $from, $p) {
   my $to   = $from + _size($p) - 1;
   my $used = () = $self->_used_in($from, $to);
@@ -291,12 +321,13 @@ sub _row ($self, $type, $from, $p) {
   my $own  = _named( ( $self->{nets}->{"$from/$p"} // {} )->{owners} // [] );
   return { type => $type, name => $type eq 'net' ? $net : _name($from, $to), net => $net,
 	   from => $from, to => $to, used => $used, owners => $own,
-	   $p == 24 && _private($from, $to) ? ( free => 256 - $used - grep { ! $self->{used}->{$_} } $from, $to ) : () };
+	   $self->_lan($from, $to),
+	   $p == 24 && _private($from, $to) ? ( free => $self->_count_free($from, $to) ) : () };
 }
 
 sub _gap ($self, $from, $to) {
   return $self->_row( block => $from, 24 ) if $to - $from == 255;
-  return { type => 'gap', name => _name($from, $to), from => $from, to => $to };
+  return { type => 'gap', name => _name($from, $to), from => $from, to => $to, $self->_lan($from, $to) };
 }
 
 # free addresses of one /24, divided where a dhcpRange or .0, .255 begins
@@ -311,7 +342,8 @@ sub _free ($self, $from, $to) {
       push @rows, { type => $type, from => $n, to => $n, $dhcp && $type eq 'free' ? ( dhcp => 1 ) : () };
     }
   }
-  $_->{name} = _name($_->{from}, $_->{to}) foreach @rows;
+  my %lan = $self->_lan($from, $to);
+  %$_ = ( %$_, name => _name($_->{from}, $_->{to}), $_->{type} eq 'free' ? %lan : () ) foreach @rows;
   return @rows;
 }
 
