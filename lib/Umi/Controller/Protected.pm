@@ -2150,9 +2150,10 @@ root account. Can be repeated, for a lost password or key. The POST has
 no parameters; any sent are ignored.
 
 Each FQDN of a service is checked on its own: an account is created if
-the service branch is missing or empty, none if the search fails. The new
-SSH public key goes to all ssh-acc accounts found, except the blocked
-ones.
+the service branch is missing or empty, none if the search fails. No
+account is created for a service with C<disabled: 1> in
+ldap.authorizedService, and the page does not list it. The new SSH
+public key goes to all ssh-acc accounts found, except the blocked ones.
 
 The keys are made first; if that fails, nothing is changed. The password
 of the root account is replaced last. The page shows what was done, with
@@ -2322,6 +2323,9 @@ sub onboarding ($self) {
 	}
 	next;
       }
+
+      # disabled: no new accounts, as in the new service form (B71)
+      next if ( $self->{app}->{cfg}->{ldap}->{authorizedService}->{ $svcs->{$svc}->{svc} } // {} )->{disabled};
 
       # all there is to a new account; nothing comes from the form
       my $p = { dn_to_onboard     => $dn,

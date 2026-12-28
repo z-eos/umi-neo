@@ -3,7 +3,8 @@
 # onboarding: only for the logged in user (S14), keys before any change
 # (B49), the page shows what was done (B50) and is not cached (S20), each
 # FQDN on its own (B51), SSH key to the accounts found (B21), no givenName
-# or mail (B53), keys made by Umi before are replaced (B66)
+# or mail (B53), keys made by Umi before are replaced (B66), no account
+# for a disabled service (B71)
 
 use Mojo::Base -strict, -signatures;
 
@@ -169,6 +170,25 @@ subtest 'SSH key goes to all ssh-acc accounts found (B21)' => sub {
   is $m[0]->[2]->{changes}->[0], 'add', 'old keys stay';
   is_deeply added(), [], 'no account created';
   $t->content_like(qr/uid=$_,.*is blocked, the new SSH key is not added/) foreach qw( gone off );
+};
+
+subtest 'disabled service (B71)' => sub {
+  login();
+  my $cf = $t->app->{cfg}->{ldap}->{authorizedService};
+  local $cf->{web}->{disabled} = 1;
+  onboard()->content_like(qr/Complete successfully/)->content_unlike(qr/jenkins\.example\.org|tools\.example\.org/);
+  is_deeply [ sort grep { /authorizedService=/ } map { $_->[1] } @{ writes() } ],
+    [ sort map { ( "authorizedService=$_,$ME", "uid=plain,authorizedService=$_,$ME" ) } qw( gitlab@gitlab.example.org ssh-acc@.example.org ) ],
+    'no account and no service branch for it, the others are created';
+
+  login();
+  $cf = $t->app->{cfg}->{ldap}->{authorizedService};
+  local $cf->{'ssh-acc'}->{disabled} = 1;
+  my $br = "authorizedService=ssh-acc\@.example.org,$ME";
+  $S->{dir}->{$br} = { objectClass => 'account', uid => 'x' };
+  $S->{dir}->{"uid=plain,$br"} = { objectClass => 'posixAccount', uid => 'plain', userPassword => 'x' };
+  onboard()->content_like(qr/Complete successfully/);
+  is_deeply [ grep { $_->[1] =~ /ssh-acc/ } @{ writes() } ]->[0]->[0], 'modify', 'an account there is gets the new key';
 };
 
 subtest 'no givenName, no mail (B53)' => sub {
