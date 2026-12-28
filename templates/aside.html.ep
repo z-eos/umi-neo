@@ -42,18 +42,15 @@
 	<li>
 	  <div class="ldap-tree-point"> <!-- d-flex align-items-start"> -->
 	    <!-- Expand/collapse controls for folders -->
-	    <div class="umi-text-xs me-1" v-if="isFolder"
+	    <div class="umi-text-xs me-1 fa-fw flex-shrink-0" v-if="isFolder"
 		 @click.exact="toggleItem"
 		 @click.ctrl.exact="toggleTree">
 	      <i class="fa-solid fa-arrows-rotate fa-spin" v-if="busy"></i>
-	      <i class="fa-solid fa-plus" v-else-if="!item.isOpen"></i>
-	      <i class="fa-solid fa-minus" v-else></i>
+	      <i class="fa-solid fa-caret-right fa-lg" v-else-if="!item.isOpen"></i>
+	      <i class="fa-solid fa-caret-down fa-lg" v-else></i>
 	    </div>
-	    <!-- Bullet for leaf nodes -->
-	    <div class="umi-text-xs me-1" v-if="!isFolder">
-	      <!-- <i class="fa-solid fa-code-commit"></i> -->
-	      <span>&bull;</span>
-	    </div>
+	    <!-- No icon for leaf nodes, only its place -->
+	    <div class="umi-text-xs me-1 fa-fw flex-shrink-0" v-else></div>
 	    <!-- Item name, bold if open -->
 	    <div :class="{'fw-bold': item.isOpen, '': !item.isOpen}"
 		 @click.exact="showItem(0)"
@@ -100,8 +97,8 @@
 	    <dd class="col-sm-9 mb-0 pb-0">
 	      <ul class="my-0 py-0 me-0 pe-0 list-unstyled">
 		<li>
-		  on <i class="fa-solid fa-plus"></i>
-		  /<i class="fa-solid fa-minus"></i> to expand/collapse an item
+		  on <i class="fa-solid fa-caret-right fa-lg"></i>
+		  /<i class="fa-solid fa-caret-down fa-lg"></i> to expand/collapse an item
 		</li>
 		<li>on the item itself to search item's object</li>
 	      </ul>
@@ -110,7 +107,7 @@
 	    <dd class="col-sm-9">
 	      <ul class="my-0 py-0 ms-0 ps-0 list-unstyled">
 		<li>
-		  on <i class="fa-solid fa-plus"></i>/<i class="fa-solid fa-minus"></i>
+		  on <i class="fa-solid fa-caret-right fa-lg"></i>/<i class="fa-solid fa-caret-down fa-lg"></i>
 		  to expand/collapse the entire branch
 		</li>
 		<li>on the item searches entire branch objects</li>
@@ -159,12 +156,13 @@
 	<div class="collapse" id="collapseIpaHelp">
 	  <div class="umi-text-tiny pb-3">
 	    Addresses and networks which are in LDAP, and what is free between them. Free ones only in the private networks: 10/8, 172.16/12, 192.168/16.
+	    Within an iroute network: free in the LAN of its client.
 	  </div>
 	  <dl class="row umi-text-tiny mx-3">
 	    <dt class="col-sm-3 text-end">Click</dt>
 	    <dd class="col-sm-9">
 	      <ul class="my-0 py-0 ms-0 ps-0 list-unstyled">
-		<li>on <i class="fa-solid fa-plus"></i>/<i class="fa-solid fa-minus"></i> to open/close a row</li>
+		<li>on <i class="fa-solid fa-caret-right fa-lg"></i>/<i class="fa-solid fa-caret-down fa-lg"></i> to open/close a row</li>
 		<li>on an address or a network of an LDAP entry to show the entry</li>
 		<li>on a free address to copy it to the clipboard</li>
 	      </ul>
@@ -172,12 +170,13 @@
 	    <dt class="col-sm-3 text-end">Ctrl+Click</dt>
 	    <dd class="col-sm-9">
 	      <ul class="my-0 py-0 ms-0 ps-0 list-unstyled">
-		<li>on <i class="fa-solid fa-plus"></i> to open all that is in LDAP below it</li>
+		<li>on <i class="fa-solid fa-caret-right fa-lg"></i> to open all that is in LDAP below it</li>
 		<li>on a network to show all entries in it</li>
 	      </ul>
 	    </dd>
 	    <dt class="col-sm-3 text-end">Hover over</dt>
 	    <dd class="col-sm-9">
+	      a label or <i class="fa-solid fa-triangle-exclamation text-warning fa-2xs"></i> to see what it means and the entries;<br>
 	      an address in use to look it up in DNS:
 	      <span class="text-success-emphasis">it has a name</span>,
 	      <span class="text-warning-emphasis">it has none</span>,
@@ -203,24 +202,33 @@
 	  <!-- Vue.js template for IPAM tree items -->
 	  <script type="text/x-template" id="ipam-template">
 	    <li>
-	      <div class="ldap-tree-point" :title="title" @mouseenter="resolveThis">
-		<!-- Expand/collapse controls -->
-		<div class="umi-text-xs me-1" v-if="isFolder"
+	      <div class="ldap-tree-point" @mouseenter="resolveThis">
+		<!-- Expand/collapse controls, a leaf has only their place -->
+		<div class="umi-text-xs me-1 fa-fw flex-shrink-0" v-if="isFolder"
 		     @click.exact="toggle(false)"
 		     @click.ctrl.exact="toggle(true)">
 		  <i class="fa-solid fa-arrows-rotate fa-spin" v-if="busy"></i>
-		  <i class="fa-solid fa-plus" v-else-if="!ipaitem.isOpen"></i>
-		  <i class="fa-solid fa-minus" v-else></i>
+		  <i class="fa-solid fa-caret-right fa-lg" v-else-if="!ipaitem.isOpen"></i>
+		  <i class="fa-solid fa-caret-down fa-lg" v-else></i>
 		</div>
-		<div class="umi-text-xs me-1" v-else><span>&bull;</span></div>
+		<div class="umi-text-xs me-1 fa-fw flex-shrink-0" v-else></div>
 
-		<!-- Address or network -->
-		<div class="text-nowrap"
-		     :class="[ dnsClass, { 'fw-bold': ipaitem.isOpen, 'text-info-emphasis': ipaitem.type === 'free', 'opacity-50': ipaitem.type === 'gap' || ipaitem.type === 'edge' } ]"
+		<!-- Address or network, brighter than the labels if in use -->
+		<div class="text-nowrap" :title="title"
+		     :class="[ dnsClass, { 'fw-bold': ipaitem.isOpen, 'text-body': !dnsClass && (ipaitem.used || ipaitem.owners?.length), 'text-info-emphasis': ipaitem.type === 'free', 'opacity-50': ipaitem.type === 'gap' || ipaitem.type === 'edge' } ]"
 		     @click.exact="click"
 		     @click.ctrl.exact="ctrlClick">{{ ipaitem.name }}</div>
 
-		<small class="ms-2 text-truncate opacity-75" v-if="about">{{ about }}</small>
+		<!-- What is known of it, each label with its meaning as title;
+		     classes for all of it are set here -->
+		<div class="small d-flex align-items-center text-nowrap">
+		  <small class="ms-2 text-warning" v-if="conflict" :title="conflict" role="img" :aria-label="conflict">
+		    <i class="fa-solid fa-triangle-exclamation fa-2xs"></i>
+		  </small>
+		  <small class="ms-2">
+		    <template v-for="(label, index) in labels" :key="index"><span :title="label.title">{{ label.text }}</span><span v-if="index < labels.length - 1">, </span></template>
+		  </small>
+		</div>
 	      </div>
 
 	      <!-- Rows below it -->

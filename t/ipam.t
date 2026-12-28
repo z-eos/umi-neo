@@ -39,7 +39,7 @@ subtest 'iroute network with addresses in it (B72)' => sub {
 	       [ 'cn=gw,dc=foobar', ipHostNumber => '172.20.5.1' ]);
   my $l = $i->level('172.0.0.0/8');
   is_deeply rows($l), [ 'net 172.16.0.0/12 1' ], 'its own row';
-  is $l->[0]->{owners}->[0]->{name}, 'nb, ann', 'whose it is';
+  is $l->[0]->{owners}->[0]->{name}, 'ann', 'whose it is';
   is_deeply rows($i->level('172.16.0.0/12')),
     [ 'gap 172.16.0.0 - 172.20.4.255', 'block 172.20.5 1/253', 'gap 172.20.6.0 - 172.31.255.255' ], 'below it';
 };
@@ -51,13 +51,53 @@ subtest 'networks of all sizes' => sub {
 	       [ 'cn=gw,dc=foobar', ipHostNumber => '10.0.6.65' ]);
   is_deeply rows($i->level('10.0.0.0/16')), [ 'net 10.0.0.0/20 2', 'gap 10.0.16.0 - 10.0.255.255' ], '/20 server';
   my $l = $i->level('10.0.0.0/20');
-  is_deeply rows($l), [ 'gap 10.0.0.0 - 10.0.4.255', 'block 10.0.5 0/254', 'block 10.0.6 1/253', 'gap 10.0.7.0 - 10.0.8.255',
+  is_deeply rows($l), [ 'gap 10.0.0.0 - 10.0.4.255', 'block 10.0.5 0/254', 'block 10.0.6 1/238', 'gap 10.0.7.0 - 10.0.8.255',
 			'block 10.0.9 1/253', 'gap 10.0.10.0 - 10.0.15.255' ], 'nested';
   is_deeply [ map { $_->{attr} } @{$l->[1]->{owners}} ], [ qw( umiOvpnCfgIroute umiOvpnCfgRoute ) ], '/24: entries on the row itself';
   is_deeply rows($i->level('10.0.6.0/24')),
     [ 'edge 10.0.6.0', 'free 10.0.6.1 - .63', 'net 10.0.6.64/28 1', 'free 10.0.6.80 - .254', 'edge 10.0.6.255' ], '/28 in a /24';
   is_deeply rows($i->level('10.0.6.64/28')), [ 'free 10.0.6.64', 'addr 10.0.6.65', 'free 10.0.6.66 - .79' ], 'in the /28';
   is_deeply rows($i->level('10.0.9.0/24'))->[2], 'addr 10.0.9.9', 'no netmask: an address';
+};
+
+subtest 'iroute network: used, free only in the LAN of its client (B83)' => sub {
+  my $i = ipam([ $ANN, umiOvpnCfgIroute => '172.16.0.0 255.240.0.0', '10.0.6.64 255.255.255.240' ],
+	       [ 'cn=srv,dc=foobar', umiOvpnCfgServer => '10.0.7.0 255.255.255.0' ],
+	       [ 'cn=gw,dc=foobar', ipHostNumber => '172.20.5.1', '10.0.6.65', '10.0.6.1' ]);
+  my $lans = sub ($net) { [ map { $_->{lan} // '-' } @{ $i->level($net) } ] };
+  is_deeply $lans->('172.16.0.0/12'), [ ('ann') x 3 ], 'rows in it';
+  is_deeply $lans->('172.20.5.0/24'), [ '-', '-', 'ann', '-' ], 'free addresses, still shown';
+  is_deeply $lans->('10.0.6.64/28'), [ 'ann', '-', 'ann' ], '/28';
+  is_deeply $lans->('10.0.7.0/24'), [ ('-') x 3 ], 'server: free for all';
+  my ($b) = grep { $_->{name} eq '10.0.6' } @{ $i->level('10.0.0.0/16') };
+  is_deeply [ @$b{qw( used free lan )} ], [ 2, 254 - 1 - 16, undef ], '/24 around the /28: its addresses are not free';
+};
+
+subtest 'one address or network in several entries (B84)' => sub {
+  my $BOB = $ANN =~ s/ann/bob/r;
+  my $names = sub ($r, $what) { [ map { "$_->{name}" . ( $_->{net} ? " $_->{net}" : '' ) } @{ $r->{$what} // [] } ] };
+  my $i = ipam([ $ANN, umiOvpnCfgIroute => '192.168.1.0 255.255.255.0' ], [ 'cn=pr,dc=foobar', dhcpStatements => 'fixed-address 192.168.1.9' ],
+	       [ $ANN, umiOvpnCfgIfconfigPush => '192.168.1.9 192.168.1.1' ], [ 'cn=pool,dc=foobar', dhcpRange => '192.168.1.8 192.168.1.10' ],
+	       [ $BOB, umiOvpnCfgIfconfigPush => '192.168.1.20 192.168.1.1' ]);
+  my %r = map { ( $_->{name} => $_ ) } @{ $i->level('192.168.1.0/24') };
+  is_deeply $names->($r{'192.168.1.9'}, 'owners'), [ 'pr', 'ann' ], 'OpenVPN and DHCP: both named';
+  is_deeply [ grep { $_->{conflict} } values %r ], [], '... no conflict, neither is the shared other end';
+  ok ! $i->level('192.168.0.0/16')->[1]->{conflict}, 'iroute and dhcpRange: no conflict';
+
+  $i->add($_, ipHostNumber => '192.168.1.30') foreach 'cn=h1,dc=foobar', 'cn=h2,dc=foobar';
+  ok ! ( grep { $_->{conflict} } @{ $i->level('192.168.1.0/24') } ), 'ipHostNumber of two entries: none';
+
+  $i->add('cn=pr2,dc=foobar', dhcpStatements => 'fixed-address 192.168.1.9');
+  $i->add($BOB, umiOvpnCfgIroute => '192.168.1.0 255.255.255.0', '192.168.1.64 255.255.255.192');
+  %r = map { ( $_->{name} => $_ ) } @{ $i->level('192.168.1.0/24') };
+  is_deeply $names->($r{'192.168.1.9'}, 'conflict'), [ 'pr 192.168.1.9', 'pr2 192.168.1.9' ], 'two DHCP hosts';
+  is $r{'192.168.1.10'}->{lan}, 'ann, bob', 'free in the LAN of both';
+  is_deeply $names->($r{'192.168.1.64/26'}, 'conflict'), [ 'ann 192.168.1.0/24', 'bob 192.168.1.0/24', 'bob 192.168.1.64/26' ], 'overlap';
+  is_deeply $names->($i->level('192.168.0.0/16')->[1], 'conflict'),
+    [ 'ann 192.168.1.0/24', 'bob 192.168.1.0/24', 'bob 192.168.1.64/26' ], 'two clients';
+
+  my $own = ipam([ $ANN, umiOvpnCfgIroute => '192.168.1.0 255.255.255.0', '192.168.1.64 255.255.255.192' ]);
+  ok ! $own->level('192.168.0.0/16')->[1]->{conflict}, 'overlap within one entry: none';
 };
 
 subtest 'ifconfig-push (B73)' => sub {

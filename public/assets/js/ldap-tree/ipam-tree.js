@@ -38,7 +38,7 @@ const toIp = n => [24, 16, 8, 0].map(bits => Math.floor(n / 2 ** bits) % 256).jo
  * Rows of a stretch that is not in LDAP: its /16 networks, or the /24 ones
  * if it is within one /16
  */
-const splitGap = ({ from, to }) => {
+const splitGap = ({ from, to, lan }) => {
   const [first, last] = [toNumber(from), toNumber(to)];
   const wide = Math.floor(first / 65536) !== Math.floor(last / 65536);
   const size = wide ? 65536 : 256;
@@ -48,18 +48,18 @@ const splitGap = ({ from, to }) => {
     const whole = end - n + 1 === size;
     const name = whole ? toIp(n).split('.').slice(0, wide ? 2 : 3).join('.') : `${toIp(n)} - ${toIp(end)}`;
     rows.push(whole && !wide
-      ? { type: 'block', name, net: `${toIp(n)}/24`, used: 0, free: 254, owners: [] }
-      : { type: 'gap', name, from: toIp(n), to: toIp(end) });
+      ? { type: 'block', name, net: `${toIp(n)}/24`, used: 0, free: 254, owners: [], lan }
+      : { type: 'gap', name, from: toIp(n), to: toIp(end), lan });
     n = end + 1;
   }
   return rows;
 };
 
 /** The addresses of a free stretch, one by one */
-const splitFree = ({ from, to, dhcp }) => {
+const splitFree = ({ from, to, dhcp, lan }) => {
   const rows = [];
   for (let n = toNumber(from); n <= toNumber(to); n++) {
-    rows.push({ type: 'free', name: toIp(n), from: toIp(n), to: toIp(n), dhcp });
+    rows.push({ type: 'free', name: toIp(n), from: toIp(n), to: toIp(n), dhcp, lan });
   }
   return rows;
 };
@@ -78,13 +78,22 @@ const askLevel = async (net, deep) => {
   return (await getJson('/tool/ipa-tree?' + query)).children;
 };
 
-// attributes under the names used in the configuration of the service
-const ATTRS = {
-  dhcpStatements: 'fixed-address',
-  umiOvpnCfgIfconfigPush: 'ifconfig-push',
+// what an entry has the address or network for, in one word
+const KINDS = {
+  ipHostNumber: 'host',
+  dhcpStatements: 'dhcp',
+  umiOvpnCfgIfconfigPush: 'ovpn',
   umiOvpnCfgIroute: 'iroute',
   umiOvpnCfgServer: 'server',
   umiOvpnCfgRoute: 'route'
+};
+
+const listDns = owners => owners.map(({ attr, dn }) => `${attr}: ${dn}`).join('\n');
+
+/** Names of up to two owners, and the number of the others */
+const listNames = names => {
+  const all = [...new Set(names)];
+  return all.slice(0, 2).join(', ') + (all.length > 2 ? ` +${all.length - 2}` : '');
 };
 
 export const IpamTreeItem = defineComponent({
@@ -105,27 +114,55 @@ export const IpamTreeItem = defineComponent({
     const isFolder = computed(() =>
       isNet.value || props.ipaitem.type === 'gap' || (props.ipaitem.type === 'free' && !isSingleFree.value));
 
-    /** What is known of the row, beside its name */
-    const about = computed(() => {
-      const { type, used, free, dhcp, owners = [] } = props.ipaitem;
-      const text = [];
-      if (type === 'gap') text.push('not in LDAP');
-      if (type === 'free') text.push(dhcp ? 'free, DHCP range' : 'free');
-      if (used) text.push(`${used} used`);
-      if (free) text.push(`${free} free`);
-      if (owners.length) {
-        const { attr, name } = owners[0];
-        text.push(`${ATTRS[attr] || attr} of ${name}` + (owners.length > 1 ? ` +${owners.length - 1}` : ''));
+    /** What is known of the row, beside its name: [ { text, title }, ... ] */
+    const labels = computed(() => {
+      const { type, used, free, dhcp, lan, owners = [] } = props.ipaitem;
+      const clients = type === 'addr' ? [] : owners.filter(({ attr }) => attr === 'umiOvpnCfgIroute');
+      const others = owners.filter(owner => !clients.includes(owner));
+      const freeTitle = 'not in LDAP' + (lan ? `, free in the LAN of ${lan}` : '');
+      const list = [];
+      if (type === 'gap') list.push({ text: 'empty', title: 'no address of it is in LDAP' + (lan ? `, LAN of ${lan}` : '') });
+      if (clients.length) {
+        list.push({
+          text: `used by ${listNames(clients.map(({ name }) => name))}`,
+          title: `the whole network is routed to the client\n${listDns(clients)}`
+        });
       }
-      return text.join(', ');
+      if (used) {
+        list.push({
+          text: clients.length ? `${used} in LDAP` : `${used} used`,
+          title: 'number of its addresses that are in LDAP'
+        });
+      }
+      if (free) list.push({ text: `${free} free`, title: `number of addresses ${freeTitle}` });
+      if (type === 'free') list.push({ text: 'free', title: freeTitle });
+      if (dhcp) list.push({ text: 'dhcp', title: 'within a dhcpRange, the DHCP server may give it to any host' });
+      if (others.length) {
+        list.push({
+          text: listNames(others.map(({ attr, name }) => `${KINDS[attr] || attr} ${name}`)),
+          title: listDns(others)
+        });
+      }
+      return list;
     });
 
-    /** Entries of the row and its DNS name, for the tooltip */
-    const title = computed(() => [
-      ...(props.ipaitem.owners || []).map(({ attr, dn }) => `${attr}: ${dn}`),
-      ...(props.ipaitem.host ? [`DNS: ${props.ipaitem.host}`] : []),
-      ...(isSingleFree.value ? ['click to copy to clipboard'] : [])
-    ].join('\n'));
+    /** Why there is a warning, if there is one */
+    const conflict = computed(() => {
+      const list = props.ipaitem.conflict;
+      if (!list) return '';
+      return (props.ipaitem.type === 'addr'
+        ? 'Conflict: several entries have this address'
+        : 'Conflict: the network is routed to several clients')
+        + list.map(({ net, dn }) => `\n${net}  ${dn}`).join('');
+    });
+
+    /** Tooltip of the address or network itself */
+    const title = computed(() => {
+      const { type, host } = props.ipaitem;
+      if (type === 'edge') return 'network or broadcast address, not offered';
+      if (isSingleFree.value) return 'click to copy to clipboard';
+      return host ? `DNS: ${host}` : '';
+    });
 
     /** Colour of the DNS answer: a name, no name, an error */
     const dnsClass = computed(() => {
@@ -220,12 +257,13 @@ export const IpamTreeItem = defineComponent({
     };
 
     return {
-      about,
       busy,
       click,
+      conflict,
       ctrlClick,
       dnsClass,
       isFolder,
+      labels,
       resolveThis,
       title,
       toggle
