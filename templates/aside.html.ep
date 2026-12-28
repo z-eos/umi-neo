@@ -8,7 +8,7 @@
    - Settings panel
 -->
 <aside id="aside" class="flex-shrink-0 collapse show">
-  <nav id="sidebar-right" class="float-right" data-url-tree="/ldap_tree">
+  <nav id="sidebar-right" class="float-right" data-uid="<%= session('uid') %>">
     <!-- === *** TAB NAVIGATION BUTTONS *** === -->
     <ul class="nav nav-underline nav-fill mt-2" id="asideNav" role="tablist">
 
@@ -45,7 +45,8 @@
 	    <div class="umi-text-xs me-1" v-if="isFolder"
 		 @click.exact="toggleItem"
 		 @click.ctrl.exact="toggleTree">
-	      <i class="fa-solid fa-plus" v-if="!item.isOpen"></i>
+	      <i class="fa-solid fa-arrows-rotate fa-spin" v-if="busy"></i>
+	      <i class="fa-solid fa-plus" v-else-if="!item.isOpen"></i>
 	      <i class="fa-solid fa-minus" v-else></i>
 	    </div>
 	    <!-- Bullet for leaf nodes -->
@@ -61,10 +62,10 @@
 	    </div>
 	  </div>
 	  <!-- Recursively render child items when folder is open -->
-	  <ul class="font-monospace ldap-tree navbar-nav-scroll" v-show="item.isOpen" v-if="isFolder">
+	  <ul class="font-monospace ldap-tree navbar-nav-scroll" v-if="isFolder && item.isOpen">
 	    <ldap-tree-item class="ldap-tree-item"
-			    v-for="(child, index) in item.children"
-			    :key="index"
+			    v-for="child in item.children"
+			    :key="child.dn"
 			    :item="child">
 	    </ldap-tree-item>
 	  </ul>
@@ -123,19 +124,15 @@
 
 	  <!-- Reload button for LDAP tree -->
 	  <li class="">
-	    <button type="button" class="btn btn-secondary btn-sm mb-2" title="re/load tree">
-	      <i class="fa-solid fa-arrows-rotate"
-		 :class="{ 'fa-spin': loading }"
-		 @click.exact="getTreeData()"
-		 title="reload the tree">
-	      </i>
+	    <button type="button" class="btn btn-secondary btn-sm mb-2"
+		    title="reload the tree" @click="getTreeData()">
+	      <i class="fa-solid fa-arrows-rotate" :class="{ 'fa-spin': loading }"></i>
 	    </button>
 	  </li>
+	  <li class="text-danger mb-2" role="alert" v-if="state.error" v-cloak>{{ state.error }}</li>
 
 	  <!-- Root Vue component that renders the entire LDAP tree -->
-	  <ldap-tree-item class="ldap-tree-item"
-			  :item="tree"
-			  @make-folder="makeFolder">
+	  <ldap-tree-item class="ldap-tree-item" v-if="tree.dn" :item="tree">
 	  </ldap-tree-item>
 
 	</ul>
@@ -295,14 +292,12 @@
 	  <!-- Main IPAM tree container with reload button -->
 	  <ul class="font-monospace text-secondary ldap-tree" id="ipam-tree">
 	    <li class="mb-1">
-	      <button type="button" class="btn btn-secondary btn-sm" title="re/load tree">
-		<i class="fa-solid fa-arrows-rotate"
-		   :class="{ 'fa-spin': loading }"
-		   @click.exact="getIpaTreeData()"
-		   title="reload the tree">
-		</i>
+	      <button type="button" class="btn btn-secondary btn-sm"
+		      title="reload the tree" @click="getIpaTreeData()">
+		<i class="fa-solid fa-arrows-rotate" :class="{ 'fa-spin': loading }"></i>
 	      </button>
 	    </li>
+	    <li class="text-danger mb-1" role="alert" v-if="state.error" v-cloak>{{ state.error }}</li>
 
 	    <!-- Root IPAM tree item component that loads the entire tree -->
 	    <ipam-tree-item class="ipam-tree-item"

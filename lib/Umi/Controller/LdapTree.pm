@@ -4,41 +4,68 @@ package Umi::Controller::Ldaptree;
 
 use Mojo::Base 'Umi::Controller', -signatures;
 use Mojo::Util qw( dumper );
+use Net::LDAP::Constant qw( LDAP_NO_SUCH_OBJECT );
+use Net::LDAP::Util qw( ldap_error_text );
 
 use Umi::Noder;
 use Umi::Constants qw(RE);
 
+=head2 obj
+
+  GET /tool/ldap-tree[?base=DN][&scope=sub]
+
+Entries for the LDAP tree of the sidebar, as JSON. Without I<base> the
+top of the directory. By default only the entries directly under
+I<base> are read; with C<scope=sub> the whole branch.
+
+  { name => 'ou=People', dn => 'ou=People,dc=foobar',
+    children => [ { name => 'uid=ann', dn => '...', folder => \1 }, ... ] }
+
+C<folder> tells that the entry has entries below it. C<children> is
+there only if they were read. If LDAP reports an error, C<error> is its
+text; C<children> then holds what was received before it, and is absent
+if there was nothing (status 502, or 404 for no such entry).
+
+=cut
+
 sub obj ($self) {
-  my $par = $self->req->params->to_hash;
-  # $self->h_log($par);
+  my $base  = $self->param('base') || $self->{app}->{cfg}->{ldap}->{base}->{dc};
+  my $whole = ( $self->param('scope') // '' ) eq 'sub';
 
-  my $ldap = $self->ldap;
+  my $search_arg = { base      => $base,
+		     filter    => '(objectClass=*)',
+		     scope     => $whole ? 'children' : 'one',
+		     sizelimit => 0,
+		     attrs     => [ 'hasSubordinates' ] };
+  my $search  = $self->ldap->search($search_arg);
+  my @entries = $search->entries;
 
-  my ( $return, $as_hash );
+  my $node = { name => $base, dn => $base };
+  if ( $search->code ) {
+    $self->{app}->h_log( $self->{app}->h_ldap_err($search, $search_arg) );
+    $node->{error} = sprintf('%s: %s', $base, ldap_error_text($search->code) =~ s/\s+/ /gr);
+    return $self->render( json => $node, status => $search->code == LDAP_NO_SUCH_OBJECT ? 404 : 502 )
+      if ! @entries;
+  }
 
-  my $search_arg =
-    { base   => $par->{base}   // $self->{app}->{cfg}->{ldap}->{base}->{dc},
-      filter => $par->{filter} // '(objectClass=*)',
-      scope     => 'children',
-      sizelimit => 0,
-      typesonly => 1,
-      attrs     => [ '1.1' ], };
-  # $self->h_log($search_arg);
+  # parents first: a DN is longer than the DN of its parent
+  my %seen = ( lc $base => $node );
+  $node->{children} = [];
+  foreach my $e ( sort { length $a->dn <=> length $b->dn } @entries ) {
+    my ( $dn, $rdn, $up ) = ( $e->dn, '', $e->dn );
+    # cut RDNs off until a known entry is left; a parent may be unreadable
+    while ( ! $seen{lc $up} && $up =~ s/^((?:\\.|[^\\,])+),//s ) { $rdn .= $rdn eq '' ? $1 : ",$1" }
+    my $parent = $seen{lc $up} // $node;
+    # unless LDAP says there is nothing below, let it be opened
+    my $folder = lc( $e->get_value('hasSubordinates') // 'true' ) ne 'false';
+    my $n = { name => $rdn, dn => $dn, folder => $folder ? \1 : \0 };
+    push @{$parent->{children}}, $n;
+    $seen{lc $dn} = $n;
+  }
+  $_->{children} = [ sort { lc $a->{name} cmp lc $b->{name} } @{$_->{children}} ]
+    foreach grep { $_->{children} } values %seen;
 
-  my $search = $ldap->search($search_arg);
-  $self->{app}->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-
-  my $tree = Umi::Noder->new();
-  $tree->insert($_->dn) foreach ( $search->entries );
-  $as_hash = $tree->as_json_vue;
-  # $as_hash = $tree->as_hash;
-
-  # $self->h_log($as_hash);
-
-  # $self->stash( json_tree => $as_hash );
-
-  $self->render(json => $as_hash);
-
+  $self->render( json => $node );
 }
 
 =head2 ipa

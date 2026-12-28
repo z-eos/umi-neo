@@ -98,8 +98,8 @@
     <script src="/assets/js/umi-common.js"></script>
     <!-- <script src="/assets/js/umi-tool-pwdgen.js"></script> -->
 
-    <script type="module" src="/assets/js/ldap-tree/ldap-tree.js"></script>
-    <script type="module" src="/assets/js/ldap-tree/ipam-tree.js"></script>
+    <script type="module" src="/assets/js/ldap-tree/ldap-tree.js?v=<%= app->{cfg}->{VERSION} %>"></script>
+    <script type="module" src="/assets/js/ldap-tree/ipam-tree.js?v=<%= app->{cfg}->{VERSION} %>"></script>
 
     %#    %= javascript 'https://cdnjs.cloudflare.com/ajax/libs/nprogress/0.2.0/nprogress.min.js'
     %= javascript '/assets/js/nprogress.js'

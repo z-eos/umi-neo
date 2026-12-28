@@ -174,14 +174,17 @@ sub _dir_search ($dir, %o) {
   my %want = ( grep { $_ eq '*' } @attrs ) ? () : map { lc($_) => 1 } @attrs;
   my @e;
   foreach my $dn (@in) {
-    my $depth = () = lc($dn) =~ /,/g;
-    my $bdepth = () = $base =~ /,/g;
+    my $depth = () = lc($dn) =~ /(?<!\\),/g;
+    my $bdepth = () = $base =~ /(?<!\\),/g;
     next if $scope eq 'base'     && lc $dn ne $base;
     next if $scope eq 'one'      && $depth != $bdepth + 1;
     next if $scope eq 'children' && lc $dn eq $base;
     my $a = $dir->{$dn};
     next unless $filter->match(Net::LDAP::Entry->new($dn, map { ($_ => $a->{$_}) } keys %$a));
     my %sel = %want ? map { ($_ => $a->{$_}) } grep { $want{lc $_} } keys %$a : %$a;
+    # operational attribute: only when asked for
+    $sel{hasSubordinates} //= ( grep { /,\Q$dn\E\z/i } keys %$dir ) ? 'TRUE' : 'FALSE'
+      if $want{hassubordinates};
     push @e, Test::Umi::FakeLDAP::Entry->new($dn, \%sel);
   }
   return ([ @e ]);

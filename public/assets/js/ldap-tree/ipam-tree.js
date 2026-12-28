@@ -6,8 +6,13 @@
  * with features for expanding/collapsing nodes, copying IP addresses, and resolving hostnames.
  */
 
+import { hasAside, loadTree, saveTree, getJson } from './tree-common.js';
+
 // Import required Vue 3 functionality
 const { ref, computed, reactive, createApp } = Vue;
+
+// Error shown at the top of the tab
+const state = reactive({ error: '' });
 
 // Define the tree-item component - This is the recursive component for each node in the tree
 export const IpamTreeItem = {
@@ -138,31 +143,22 @@ export const IpamTreeItem = {
 		// Fetch and display search results
 		try {
 		    const response = await fetch(url);
+		    if (!response.ok) throw new Error('error ' + response.status);
 		    const html = await response.text();
 		    document.getElementById('workingfield').innerHTML = html;
 		} catch (error) {
-		    console.error('IPAM: Error fetching data:', error);
+		    state.error = props.ipaitem.dn + ': ' + error.message;
 		}
 	    } else {
 		// For network addresses - get subnet information
 		url = '/tool/ipa-tree?naddr=' + props.ipaitem.dn;
 		console.log(url);
 
+		state.error = '';
 		try {
-		    const response = await fetch(url);
-		    let faddrData = await response.json();
-
-		    if (typeof faddrData === 'object') {
-			console.log('IPAM: faddr is object');
-			sortIpaRecursively(faddrData);
-			// Update local faddr
-			faddr.value = faddrData;
-		    } else {
-			console.error('IPAM: Data has unusable format:', typeof faddrData);
-			return;
-		    }
+		    faddr.value = sortIpaRecursively(await getJson(url));
 		} catch (error) {
-		    console.error('IPAM: Error fetching faddr:', error);
+		    state.error = props.ipaitem.dn + ': ' + error.message;
 		}
 	    }
 	};
@@ -255,19 +251,8 @@ const app = createApp({
 	const loading = ref(false); // Tracks loading state during data fetching
 	const toastInstance = ref(null); // Stores Bootstrap toast component instance
 
-	// Try to load saved tree data from localStorage
-	let tree;
-	try {
-	    tree = JSON.parse(localStorage.getItem('ipamTree'));
-	    if (!tree) {
-		tree = {};
-	    }
-	} catch {
-	    tree = {};
-	}
-
-	// Reactive reference to the tree data
-	const ipamtree = ref(tree);
+	// The tree, as it was on the previous page
+	const ipamtree = ref(loadTree('ipamTree') || {});
 
 	/**
 	 * Initialize Bootstrap toast after component is mounted
@@ -307,29 +292,14 @@ const app = createApp({
 	const getIpaTreeData = async () => {
 	    loading.value = true;
 
+	    state.error = '';
 	    try {
-		const response = await fetch('/tool/ipa-tree');
-
-		if (!response.ok) {
-		    throw new Error('IPA Network response was not ok');
-		}
-
-		const data = await response.json();
-
-		if (typeof data === 'object') {
-		    console.debug('IPA Data received: ', typeof data);
-		    sortIpaRecursively(data);
-		    localStorage.setItem('ipamTree', JSON.stringify(data));
-
-		    ipamtree.value = data;
-		} else {
-		    console.error("IPA Received data is not in usable format: ", typeof data);
-		}
+		ipamtree.value = sortIpaRecursively(await getJson('/tool/ipa-tree'));
+		saveTree('ipamTree', ipamtree.value);
 	    } catch (error) {
-		console.error('IPA Fetch request failed: ', error);
+		state.error = error.message; // keep what is shown
 	    } finally {
 		loading.value = false;
-		console.debug('IPA Loading spinner stopped');
 	    }
 	};
 
@@ -340,7 +310,8 @@ const app = createApp({
 	    ipamtree,
 	    loading,
 	    makeIpaFolder,
-	    showToast
+	    showToast,
+	    state
 	};
     },
 
@@ -354,4 +325,4 @@ const app = createApp({
 app.component('ipam-tree-item', IpamTreeItem);
 
 // Mount the application to the element with id 'ipam-tree'
-app.mount('#ipam-tree');
+if (hasAside) app.mount('#ipam-tree');
