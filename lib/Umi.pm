@@ -42,7 +42,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.19.4';
+our $VERSION = '0.19.5';
 
 has 'cfg' => sub { {} };
 
@@ -750,10 +750,17 @@ sub _startup_routes ($self) {
     ->to('protected#resolve');
 
   ### sidebar
-  $protected_root->get( '/tool/ldif-export')->to('protected#ldif_export');
-  $protected_root->post('/tool/ldif-export')->to('protected#ldif_export');
-  $protected_root->get( '/tool/ldif-export-searchresult')
-    ->requires(is_role => ['admin,coadmin,hr', {cmp => 'or'}])
+  $protected_root
+    ->get( '/tool/ldif-export')
+    ->requires(is_role => 'admin')
+    ->to('protected#ldif_export');
+  $protected_root
+    ->post('/tool/ldif-export')
+    ->requires(is_role => 'admin')
+    ->to('protected#ldif_export');
+  $protected_root
+    ->get( '/tool/ldif-export-searchresult')
+    ->requires(is_role => 'admin')
     ->to('protected#ldif_export_searchresult')
     ->name('get_searchresult_ldif');
 
