@@ -222,13 +222,16 @@
 		     @click.exact="click"
 		     @click.ctrl.exact="ctrlClick">{{ ipaitem.name }}</div>
 
-		<!-- What is known of it, each label with its meaning as title -->
-		<small class="ms-2 text-warning" v-if="conflict" :title="conflict" role="img" :aria-label="conflict">
-		  <i class="fa-solid fa-triangle-exclamation fa-2xs"></i>
-		</small>
-		<small class="ms-2 text-nowrap">
-		  <template v-for="(label, index) in labels" :key="index"><span class="opacity-75" :title="label.title">{{ label.text }}</span><span v-if="index < labels.length - 1">, </span></template>
-		</small>
+		<!-- What is known of it, each label with its meaning as title;
+		     classes for all of it are set here -->
+		<div class="small d-flex align-items-center text-nowrap">
+		  <small class="ms-2 text-warning" v-if="conflict" :title="conflict" role="img" :aria-label="conflict">
+		    <i class="fa-solid fa-triangle-exclamation fa-2xs"></i>
+		  </small>
+		  <small class="ms-2">
+		    <template v-for="(label, index) in labels" :key="index"><span class="opacity-75" :title="label.title">{{ label.text }}</span><span v-if="index < labels.length - 1">, </span></template>
+		  </small>
+		</div>
 	      </div>
 
 	      <!-- Rows below it -->
