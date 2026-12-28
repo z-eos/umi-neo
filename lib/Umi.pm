@@ -42,7 +42,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.21.6';
+our $VERSION = '0.21.7';
 
 has 'cfg' => sub { {} };
 
