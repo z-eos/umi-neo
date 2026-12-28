@@ -67,6 +67,17 @@ used, and nobody else can have an address of it. In the LAN of that
 client its addresses are used or free like any other. So they are shown,
 with the client as C<lan>, but do not count as free outside of it.
 
+=head2 Conflicts
+
+An address in an OpenVPN and a DHCP entry is one used address with two
+owners: an iroute network is the LAN of a client, often with DHCP. But
+these can not be right, and are reported:
+
+  the same or overlapping umiOvpnCfgIroute networks of two entries
+  one fixed-address of dhcpStatements in two entries
+  one address of umiOvpnCfgIfconfigPush in two entries, except for the
+  other end, which clients may share
+
 =head2 Rows
 
   type    net    network of LDAP entries
@@ -82,10 +93,14 @@ with the client as C<lan>, but do not count as free outside of it.
   used    net and block: number of addresses in use
   free    private /24: number of free addresses, without those of smaller
           iroute networks in it
-  owners  net, block and addr: the entries, [ { dn, attr, name }, ... ]
+  owners  net, block and addr: the entries, [ { dn, attr, name }, ... ];
+          name is the uid of the client for OpenVPN, else the RDN value;
+          peer is 1 for the other end of umiOvpnCfgIfconfigPush
+  conflict  net, block and addr: entries that must not share it, see
+          Conflicts, [ { dn, name, net }, ... ]
   dhcp    free: 1 if within a dhcpRange
-  lan     block, gap and free: name of the client, if within its iroute
-          network
+  lan     block, gap and free: name of the client, or clients, if within
+          an iroute network
 
 =cut
 
@@ -155,6 +170,7 @@ Add the values of one attribute of an entry.
 =cut
 
 sub add ($self, $dn, $attr, @values) {
+  delete $self->{iroutes};
   return if ! @values;
   my $owner = { dn => $dn, attr => $attr };
   foreach my $v (@values) {
@@ -175,7 +191,8 @@ sub add ($self, $dn, $attr, @values) {
 	$self->_used( $owner, map { _ip($first + $_) } 0 .. 3 );
       } else {
 	# the second value is a netmask with "topology subnet"
-	$self->_used( $owner, $l, defined $r && ! _prefix($r) ? $r : () );
+	$self->_used($owner, $l);
+	$self->_used({ %$owner, peer => 1 }, $r) if defined $r && ! _prefix($r);
       }
     } else {
       my ($ip, $mask) = split ' ', $v;
@@ -195,20 +212,18 @@ sub _used ($self, $owner, @ip) {
   push @{ $self->{used}->{ _n($_) } }, $owner foreach @ip;
 }
 
-# name of the entry, made only for rows that are shown:
-# "notebook, ann" for cn=notebook,authorizedService=...,uid=ann,ou=People,...
+# name of the entry, made only for rows that are shown: ann for the attributes
+# of OpenVPN in cn=notebook,authorizedService=...,uid=ann,ou=People,...
 sub _named ($owners) {
-  $_->{name} //= _owner($_->{dn}) foreach @$owners;
+  $_->{name} //= _owner(@$_{qw( dn attr )}) foreach @$owners;
   return $owners;
 }
 
-sub _owner ($dn) {
+sub _owner ($dn, $attr) {
   my $rdn = ldap_explode_dn( $dn, casefold => 'lower' ) || [];
   return $dn if ! @$rdn;
-  my @name = ( values %{$rdn->[0]} )[0];
-  my ($uid) = grep { defined } map { $_->{uid} } reverse @$rdn[ 1 .. $#$rdn ];
-  push @name, $uid if defined $uid;
-  return join ', ', @name;
+  my ($uid) = $attr =~ /^umiOvpn/ ? grep { defined } map { $_->{uid} } reverse @$rdn : ();
+  return $uid // ( values %{$rdn->[0]} )[0];
 }
 
 # addresses in use from .. to, ascending
@@ -262,7 +277,8 @@ sub level ($self, $cidr, $deep = 0) {
     if ( $step == 32 || ( $p >= 8 && ! _is_private($_, $_) ) ) { push @addr, $_ }
     else { $block{ int($_ / $size) } = 1 }
   }
-  push @rows, map { { type => 'addr', name => _ip($_), from => $_, to => $_, owners => _named($self->{used}->{$_}) } } @addr;
+  push @rows, map { { type => 'addr', name => _ip($_), from => $_, to => $_, owners => _named($self->{used}->{$_}),
+		      $self->_addr_conflict($_) } } @addr;
 
   if ( $step < 32 ) {
     $block{ int($_->{from} / $size) } = 1 foreach grep { $_->{p} >= $step } @inside;
@@ -296,15 +312,39 @@ sub level ($self, $cidr, $deep = 0) {
 
 # iroute networks
 sub _iroutes ($self) {
-  return grep { grep { $_->{attr} eq 'umiOvpnCfgIroute' } @{$_->{owners}} } values %{$self->{nets}};
+  return @{ $self->{iroutes} //= [ grep { _clients($_) } values %{$self->{nets}} ] };
+}
+
+sub _clients ($net) { grep { $_->{attr} eq 'umiOvpnCfgIroute' } @{$net->{owners}} }
+
+# ( conflict => entries ) if there are several
+sub _conflict (@owners) {
+  my %dn = map { ( $_->{dn} => 1 ) } @owners;
+  return keys %dn > 1 ? ( conflict => \@owners ) : ();
+}
+
+sub _net_conflict ($self, $from, $to, $p) {
+  my $net = $self->{nets}->{"$from/$p"};
+  return if ! $net || ! _clients($net);
+  return _conflict( map { my $n = $_; map { { dn => $_->{dn}, name => _owner(@$_{qw( dn attr )}), net => _ip($n->{from}) . "/$n->{p}" } } _clients($n) }
+		    sort { $a->{from} <=> $b->{from} || $a->{p} <=> $b->{p} }
+		    grep { $_->{from} <= $to && $_->{to} >= $from } $self->_iroutes );
+}
+
+sub _addr_conflict ($self, $n) {
+  my %by;
+  push @{$by{$_->{attr}}}, { dn => $_->{dn}, name => $_->{name}, net => _ip($n) }
+    foreach grep { ! $_->{peer} && $_->{attr} =~ /^(?:dhcpStatements|umiOvpnCfgIfconfigPush)$/ } @{ _named($self->{used}->{$n}) };
+  my @c = map { my %c = _conflict(@{$by{$_}}); @{ $c{conflict} // [] } } sort keys %by;
+  return @c ? ( conflict => \@c ) : ();
 }
 
 # ( lan => client ) with the narrowest iroute network around from .. to
 sub _lan ($self, $from, $to) {
   my ($net) = sort { $b->{p} <=> $a->{p} } grep { $_->{from} <= $from && $_->{to} >= $to } $self->_iroutes;
   return if ! $net;
-  my @client = grep { $_->{attr} eq 'umiOvpnCfgIroute' } @{$net->{owners}};
-  return ( lan => _named(\@client)->[0]->{name} );
+  my %name = map { ( $_->{name} => 1 ) } @{ _named([ _clients($net) ]) };
+  return ( lan => join ', ', sort keys %name );
 }
 
 # number of free addresses in a /24
@@ -321,7 +361,7 @@ sub _row ($self, $type, $from, $p) {
   my $own  = _named( ( $self->{nets}->{"$from/$p"} // {} )->{owners} // [] );
   return { type => $type, name => $type eq 'net' ? $net : _name($from, $to), net => $net,
 	   from => $from, to => $to, used => $used, owners => $own,
-	   $self->_lan($from, $to),
+	   $self->_lan($from, $to), $self->_net_conflict($from, $to, $p),
 	   $p == 24 && _private($from, $to) ? ( free => $self->_count_free($from, $to) ) : () };
 }
 

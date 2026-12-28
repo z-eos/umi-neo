@@ -159,7 +159,7 @@
 	<div class="collapse" id="collapseIpaHelp">
 	  <div class="umi-text-tiny pb-3">
 	    Addresses and networks which are in LDAP, and what is free between them. Free ones only in the private networks: 10/8, 172.16/12, 192.168/16.
-	    Free in the LAN of a client: within its iroute network.
+	    Within an iroute network: free in the LAN of its client.
 	  </div>
 	  <dl class="row umi-text-tiny mx-3">
 	    <dt class="col-sm-3 text-end">Click</dt>
@@ -179,6 +179,7 @@
 	    </dd>
 	    <dt class="col-sm-3 text-end">Hover over</dt>
 	    <dd class="col-sm-9">
+	      a label or <i class="fa-solid fa-triangle-exclamation text-warning fa-2xs"></i> to see what it means and the entries;<br>
 	      an address in use to look it up in DNS:
 	      <span class="text-success-emphasis">it has a name</span>,
 	      <span class="text-warning-emphasis">it has none</span>,
@@ -204,7 +205,7 @@
 	  <!-- Vue.js template for IPAM tree items -->
 	  <script type="text/x-template" id="ipam-template">
 	    <li>
-	      <div class="ldap-tree-point" :title="title" @mouseenter="resolveThis">
+	      <div class="ldap-tree-point" @mouseenter="resolveThis">
 		<!-- Expand/collapse controls -->
 		<div class="umi-text-xs me-1" v-if="isFolder"
 		     @click.exact="toggle(false)"
@@ -216,12 +217,18 @@
 		<div class="umi-text-xs me-1" v-else><span>&bull;</span></div>
 
 		<!-- Address or network -->
-		<div class="text-nowrap"
+		<div class="text-nowrap" :title="title"
 		     :class="[ dnsClass, { 'fw-bold': ipaitem.isOpen, 'text-info-emphasis': ipaitem.type === 'free', 'opacity-50': ipaitem.type === 'gap' || ipaitem.type === 'edge' } ]"
 		     @click.exact="click"
 		     @click.ctrl.exact="ctrlClick">{{ ipaitem.name }}</div>
 
-		<small class="ms-2 text-truncate opacity-75" v-if="about">{{ about }}</small>
+		<!-- What is known of it, each label with its meaning as title -->
+		<small class="ms-2 text-warning" v-if="conflict" :title="conflict" role="img" :aria-label="conflict">
+		  <i class="fa-solid fa-triangle-exclamation fa-2xs"></i>
+		</small>
+		<small class="ms-2 text-nowrap">
+		  <template v-for="(label, index) in labels" :key="index"><span class="opacity-75" :title="label.title">{{ label.text }}</span><span v-if="index < labels.length - 1">, </span></template>
+		</small>
 	      </div>
 
 	      <!-- Rows below it -->
