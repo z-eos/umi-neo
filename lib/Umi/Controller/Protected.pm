@@ -488,24 +488,32 @@ sub ldif_clone ($self) {
 
 =head1 ldif_export
 
-export LDIF record for the object chosen
+  GET /tool/ldif-export   POST /tool/ldif-export
+
+Export the entry I<dn>, or those below it by I<scope>, as LDIF; with
+I<sysinfo>, operational attributes too. If there is none, the page says
+why. For the role admin only, as is L</ldif_export_searchresult>.
 
 =cut
 
 sub ldif_export ($self) {
-  my $v = $self->validation;
-  return $self->render(template => 'protected/tool/ldif-export') unless $v->has_data;
-
-  my $ldap = $self->ldap;
-
   my $p = $self->req->params->to_hash;
   # $self->h_log($p);
-  $p->{dn} =~ s/ //g;
+  return $self->h_render_err('No DN to export is given.') unless length( $p->{dn} // '' );
+  $p->{scope} //= 'base';
+
+  my $ldap = $self->ldap;
   my $search_arg = { base => $p->{dn}, scope => $p->{scope} };
   $search_arg->{attrs} = [] if !exists $p->{sysinfo};
   # $self->h_log($search_arg);
   my $search = $ldap->search( $search_arg );
   $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
+  if ( ! $search->count ) {
+    return $self->h_render_no_entry($search, $p->{dn}) if $search->code || $p->{scope} eq 'base';
+    return $self->h_render_err( Umi::Html->fmt('There are no entries below <mark>%s</mark>.', $p->{dn}) );
+  }
+  # a part of the entries, a size limit for example
+  $self->stash( debug => { error => [ 'The LDIF is not complete.', $ldap->err($search, 0, $p->{dn})->{html} ] } ) if $search->code;
 
   my $ldif;
   $ldif .= $_->ldif( %{$self->{app}->{cfg}->{ldap}->{defaults}->{ldif}} ) foreach ($search->entries);
@@ -527,7 +535,7 @@ sub ldif_export ($self) {
 
 =head1 ldif_export_searchresult
 
-export searchresult as LDIF
+export searchresult as LDIF, for the role admin only
 
 =cut
 
@@ -2142,9 +2150,10 @@ root account. Can be repeated, for a lost password or key. The POST has
 no parameters; any sent are ignored.
 
 Each FQDN of a service is checked on its own: an account is created if
-the service branch is missing or empty, none if the search fails. The new
-SSH public key goes to all ssh-acc accounts found, except the blocked
-ones.
+the service branch is missing or empty, none if the search fails. No
+account is created for a service with C<disabled: 1> in
+ldap.authorizedService, and the page does not list it. The new SSH
+public key goes to all ssh-acc accounts found, except the blocked ones.
 
 The keys are made first; if that fails, nothing is changed. The password
 of the root account is replaced last. The page shows what was done, with
@@ -2314,6 +2323,9 @@ sub onboarding ($self) {
 	}
 	next;
       }
+
+      # disabled: no new accounts, as in the new service form (B71)
+      next if ( $self->{app}->{cfg}->{ldap}->{authorizedService}->{ $svcs->{$svc}->{svc} } // {} )->{disabled};
 
       # all there is to a new account; nothing comes from the form
       my $p = { dn_to_onboard     => $dn,

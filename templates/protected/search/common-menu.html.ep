@@ -50,6 +50,9 @@
       %# -*- for base `accesslog` , not root objects, skip item 'profile'
       %     || ( $item ne 'undo' && $is_al == 1 )
       %#
+      %# -*- LDIF export is for the role admin only
+      %     || ( $item eq 'ldif' && ! is_role('admin') )
+      %#
       %# -*- for base `acc_root`, not root objects, skip each item with the single afinity `root`
       %     || ( join('', @{$menu->{$item}->{affinity}}) eq 'root' && $is_root_ppl == 0)
       %#

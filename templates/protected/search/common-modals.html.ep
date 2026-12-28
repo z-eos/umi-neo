@@ -165,6 +165,7 @@
   </div>
 </div>
 
+% if ( is_role 'admin' ) {
 % $it = "ldif";
 <div class="modal border-1" id="modal_<%= $it %><%= $i %>" tabindex="-1"
      aria-labelledby="modal_<%= $it %><%= $i %>_label" aria-hidden="true">
@@ -214,6 +215,7 @@
 	</div>
     </div>
 </div>
+% }
 
 <div class="modal" id="modal_vcard<%= $i %>"
      tabindex="-1" role="dialog" aria-labelledby="modal_vcard<%= $i %>_label"

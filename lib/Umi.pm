@@ -42,7 +42,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.19.3';
+our $VERSION = '0.19.7';
 
 has 'cfg' => sub { {} };
 
@@ -361,42 +361,85 @@ sub _startup_session ($self) {
 
 =head2 startup_config
 
-config file of I<yaml> format ingesting and environment variables processing
-
-here we update `$self->app->cfg` with a values of environment variables that
-match a specific pattern I</^UMI_CFG_.*/>.
-
-we parses these environment variables, extract their hierarchical structure
-using a double underscore (__) delimiter, and update or insert values into
-the `$self->app->cfg`.
-
-so, C<UMI_CFG__Key1__Key2__Key3 = Value> will create/update
-`$self->app->cfg->{key1}->{key2}->{key3}` with value `Value`
+Reads the configuration file F<conf/umi.yml>. With C<remap_env: 1> in
+it, settings can be changed for one start by environment variables, see
+L</ENVIRONMENT>.
 
 =cut
 
 sub _startup_config ($self) {
   $self->cfg($self->plugin('NotYAMLConfig', {file => 'conf/umi.yml'}));
-
-  if (exists $self->app->cfg->{remap_env} && $self->app->cfg->{remap_env} == 1) {
-    for my $env (grep { /^UMI_CFG_(.*)/ } keys %ENV) {
-      my ($name) = $env =~ /^UMI_CFG_(.*)/;
-      my @keys = split /__/, lc $name;
-      my $current = $self->app->cfg;
-      while (@keys > 1) {
-	my $key = shift @keys;
-	$current = $current->{$key} //= {}; # Navigate or create nested hash
-      }
-      # Assign value to the last key
-      $current->{$keys[0]} = $ENV{$env};
-    }
-  }
+  $self->_remap_env if $self->cfg->{remap_env};
 
   $self->app->cfg->{VERSION} = $VERSION;
 
   # $self->plugin('StaticCache' => { even_in_dev => 0 });
   $self->plugin('StaticCache' => $self->config->{plugin}->{StaticCache});
   return $self;
+}
+
+=head1 ENVIRONMENT
+
+=over 4
+
+=item B<UMI_CFG_>I<key>[B<__>I<key>...]
+
+Sets one value of F<conf/umi.yml>, until Umi is stopped; the file is not
+changed. Works only with C<remap_env: 1> in the file.
+
+The name is the path to the value: C<UMI_CFG_>, one underscore at the
+end, then the keys from the top of the file, with two underscores
+between them. Upper and lower case are the same.
+
+  variable                                 sets in umi.yml
+  UMI_CFG_debug__level=1                   debug.level
+  UMI_CFG_DEBUG__LOG_LEVEL=info            debug.log_level
+  UMI_CFG_ldap__conn__host=ldap.foobar     ldap.conn.host
+  UMI_CFG_ldap__defaults__uidnumbershift=N ldap.defaults.uidNumberShift
+
+Only a single value that is in the file can be set. A variable that
+names a branch (C<UMI_CFG_DEBUG>), a list, or a key that is not in the
+file is ignored, with a warning in the log. The log has the name of the
+variable only: the value may be a password. To set an optional key, put
+it in the file first, with its default value.
+
+The value is taken as it is, as text. For yes and no use C<1> and C<0>:
+C<false> is a text that is not empty, so it means yes.
+
+A shell can not assign to a name with C<-> in it, as for a key like
+C<ssh-acc>; env(1) can:
+
+  env UMI_CFG_debug__level=1 \
+      UMI_CFG_ldap__authorizedService__ssh-acc__disabled=1 \
+      script/umi daemon
+
+Any user who can see the environment of the process can see the values,
+passwords too; in the file they are safer.
+
+=back
+
+=cut
+
+# apply the variables of ENVIRONMENT, see above, to the configuration
+sub _remap_env ($self) {
+  foreach my $env ( sort grep { /^UMI_CFG_/ } keys %ENV ) {
+    my ($at, $leaf, $why) = ($self->cfg);
+    foreach my $name ( split /__/, substr($env, length 'UMI_CFG_'), -1 ) {
+      $at = $at->{$leaf} if defined $leaf;
+      # the name as it is, or the only one that differs in case
+      my @key = ref $at ne 'HASH' ? () : exists $at->{$name} ? $name : grep { lc eq lc $name } keys %$at;
+      $why = @key > 1 ? "several keys match '$name'" : "there is no key '$name'" if @key != 1;
+      last if $why;
+      $leaf = $key[0];
+    }
+    $why //= 'no key is given' if ! defined $leaf;
+    $why = 'it is not a single value' if ! $why && ref($at->{$leaf}) =~ /^(?:HASH|ARRAY)\z/;
+    if ( $why ) {
+      $self->log->warn("Umi: $env is ignored: $why in conf/umi.yml");
+    } else {
+      $at->{$leaf} = $ENV{$env};
+    }
+  }
 }
 
 sub _startup_routes ($self) {
@@ -750,10 +793,17 @@ sub _startup_routes ($self) {
     ->to('protected#resolve');
 
   ### sidebar
-  $protected_root->get( '/tool/ldif-export')->to('protected#ldif_export');
-  $protected_root->post('/tool/ldif-export')->to('protected#ldif_export');
-  $protected_root->get( '/tool/ldif-export-searchresult')
-    ->requires(is_role => ['admin,coadmin,hr', {cmp => 'or'}])
+  $protected_root
+    ->get( '/tool/ldif-export')
+    ->requires(is_role => 'admin')
+    ->to('protected#ldif_export');
+  $protected_root
+    ->post('/tool/ldif-export')
+    ->requires(is_role => 'admin')
+    ->to('protected#ldif_export');
+  $protected_root
+    ->get( '/tool/ldif-export-searchresult')
+    ->requires(is_role => 'admin')
     ->to('protected#ldif_export_searchresult')
     ->name('get_searchresult_ldif');
 

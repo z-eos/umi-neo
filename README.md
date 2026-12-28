@@ -12,6 +12,13 @@ Mojo reincarnation of [umi](https://github.com/z-eos/umi)
 
 config file is expected to reside in `conf/`
 
+a single value of it can be set for one start by an environment variable
+(needs `remap_env: 1` in the file), see ENVIRONMENT in `perldoc lib/Umi.pm`
+
+```
+#> UMI_CFG_debug__level=1 morbo script/umi
+```
+
 ### Tests
 
 ```

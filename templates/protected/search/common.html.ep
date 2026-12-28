@@ -44,6 +44,7 @@
     <i id="invertAllIcon" class="fa-solid fa-right-left"></i>
   </button>
 
+  % if ( is_role 'admin' ) {
   % my %query = (
   %   base_dn       => $search_arg->{base},
   %   search_filter => $search_arg->{filter},
@@ -54,6 +55,7 @@
 
   %== h_btn_cp_from_url   url => $endpoint_url, title => 'Copy LDIF of this search to clipboard';
   %== h_btn_save_from_url url => $endpoint_url, title => 'Save LDIF of this search to a text file';
+  % }
 
 </div>
 
