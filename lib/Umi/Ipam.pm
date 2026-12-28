@@ -348,6 +348,11 @@ sub filter ($self, $cidr) {
   return sprintf '(|%s)', join '', map { sprintf '(entryDN=%s)', escape_filter_value($_) } sort keys %dn;
 }
 
+=head1 AUTHORS
+
+Sergey Poznyakoff: idea and main code of Umi::Noder, the tree of LDAP
+entries and addresses which this module replaces.
+
 =head1 SEE ALSO
 
 L<Umi::Controller::Ldaptree>, F<public/assets/js/ldap-tree/ipam-tree.js>
