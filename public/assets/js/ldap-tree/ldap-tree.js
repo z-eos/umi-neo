@@ -1,4 +1,4 @@
-import { hasAside, loadTree, saveTree, getJson } from './tree-common.js';
+import { hasAside, loadTree, saveTree, getJson, showSearch } from './tree-common.js';
 
 // Import Vue components from global Vue object
 const { defineComponent, ref, reactive, computed, createApp } = Vue;
@@ -111,19 +111,10 @@ export const LdapTreeItem = defineComponent({
      * Show the details of an LDAP item in the working field
      * @param {Boolean} scope - If true, show subtree; if false, show only this item
      */
-    const showItem = scope => attempt(async () => {
-      const query = new URLSearchParams({
-        no_layout: 1,
-        search_scope: scope ? 'sub' : 'base',
-        search_base_case: props.item.dn
-      });
-      const response = await fetch('/search/common?' + query);
-      if (!response.ok) throw new Error(`${props.item.dn}: error ${response.status}`);
-
-      // jQuery runs the scripts of the page, innerHTML would not
-      $('#workingfield').html(await response.text());
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    });
+    const showItem = scope => attempt(() => showSearch({
+      search_base_case: props.item.dn,
+      search_scope: scope ? 'sub' : 'base'
+    }));
 
     return {
       busy,

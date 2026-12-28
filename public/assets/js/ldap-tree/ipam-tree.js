@@ -1,328 +1,276 @@
+import { hasAside, loadTree, saveTree, getJson, showSearch } from './tree-common.js';
+
+// Import Vue components from global Vue object
+const { defineComponent, ref, reactive, computed, createApp } = Vue;
+
 /**
- * Vue 3 IPAM Tree Component
+ * IPAM: the IPv4 addresses and networks which are in LDAP, and what is
+ * between them. A row, as Umi::Ipam (lib/Umi/Ipam.pm) describes it, with
  *
- * This file creates a tree view component for IP Address Management.
- * It allows users to browse IP addresses and networks in a hierarchical tree structure,
- * with features for expanding/collapsing nodes, copying IP addresses, and resolving hostnames.
+ *   children  rows below it, absent until it is opened
+ *   isOpen    they are shown
+ *   host      DNS name, asked for when the mouse is over the address
+ *
+ * The tree is read with all levels down to the /24 networks. A /24 or a
+ * narrower network is asked for each time it is opened, since its unused
+ * addresses are there to be taken. Stretches with nothing in LDAP are
+ * divided here.
  */
-
-import { hasAside, loadTree, saveTree, getJson } from './tree-common.js';
-
-// Import required Vue 3 functionality
-const { ref, computed, reactive, createApp } = Vue;
-
-// Error shown at the top of the tab
+const ipamtree = ref({});
 const state = reactive({ error: '' });
+let toast;
 
-// Define the tree-item component - This is the recursive component for each node in the tree
-export const IpamTreeItem = {
-    // Template reference - Refers to an HTML template with id='ipam-template' defined elsewhere
-    template: '#ipam-template',
+const save = () => saveTree('ipam', ipamtree.value);
 
-    // Component props - Receives an ipaitem object that contains IP node data
-    props: {
-	ipaitem: Object
-    },
-
-    // Events emitted by this component
-    emits: ['make-folder', 'show-toast'],
-
-    // Component setup function with props and context
-    setup(props, { emit }) {
-	// Reactive state variables
-	const isOpen = ref(props.ipaitem && props.ipaitem.isOpen); // Tracks if the tree node is expanded
-	const isOpenFaddr = ref(false); // Tracks if address details are shown
-	const faddr = ref(null); // Stores fetched address details
-
-	// Computed property to determine if the node is a folder (has children)
-	const isIpaFolder = computed(() => {
-	    return props.ipaitem && props.ipaitem.children && props.ipaitem.children.length;
-	});
-
-	/**
-	 * Toggle open/close state of the current node
-	 */
-	const toggleIpaItem = () => {
-	    if (isIpaFolder.value) {
-		props.ipaitem.isOpen = !props.ipaitem.isOpen;
-	    }
-	};
-
-	/**
-	 * Recursively set the open state for all children of a branch
-	 * @param {Object} branch - The branch node to update
-	 * @param {Boolean} isOpenState - Whether nodes should be open or closed
-	 */
-	const setIpaState = (branch, isOpenState) => {
-	    if (branch.children) {
-		branch.isOpen = isOpenState;
-		branch.children.forEach(ipaitem => setIpaState(ipaitem, isOpenState));
-	    }
-	};
-
-	/**
-	 * Toggle the entire tree branch open or closed
-	 */
-	const toggleIpaTree = () => {
-	    if (isIpaFolder.value) {
-		setIpaState(props.ipaitem, !props.ipaitem.isOpen);
-	    }
-	};
-
-	/**
-	 * Convert a regular node to a folder node
-	 */
-	const makeIpaFolder = () => {
-	    if (!isIpaFolder.value) {
-		emit('make-folder', { ipaitem: props.ipaitem });
-		isOpen.value = true;
-	    }
-	};
-
-	/**
-	 * Copy IP address to clipboard when clicked
-	 * @param {Event} event - The click event
-	 */
-	const copyText = (event) => {
-	    // Create a text selection on the clicked element
-	    const textNode = event.target;
-	    const range = document.createRange();
-	    range.selectNodeContents(textNode);
-
-	    const selection = window.getSelection();
-	    selection.removeAllRanges();
-	    selection.addRange(range);
-
-	    // Update the copied text display
-	    document.getElementById('ip-copied').innerHTML = event.target.innerText;
-
-	    // Show toast notification that text was copied
-	    emit('show-toast');
-
-	    // Execute the copy command and clean up selection
-	    document.execCommand('copy');
-	    selection.removeAllRanges();
-	};
-
-	/**
-	 * Show details for the IP address - fetches related data from server
-	 * @param {String} scope - Optional scope parameter for the search
-	 */
-	const showIpaItem = async (scope) => {
-	    let url;
-	    // Regular expression to validate IPv4 address (first 3 octets)
-	    const re = /^(?!0)(?!.*\.$)((1?\d?\d|25[0-5]|2[0-4]\d)(\.|$)){3}$/;
-
-	    if (!re.test(props.ipaitem.dn) || (re.test(props.ipaitem.dn) && scope)) {
-		// Regular expression for complete IPv4 address (all 4 octets)
-		const ipv4Re = /^(?!0)(?!.*\.$)((1?\d?\d|25[0-5]|2[0-4]\d)(\.|$)){4}$/;
-
-		// Different search queries based on whether it's a complete IP or partial network
-		if (ipv4Re.test(props.ipaitem.dn)) {
-		    // For complete IP addresses - search for exact matches
-		    url = '/search/common?no_layout=1' +
-			'&search_base_case=search_global&search_filter=|' +
-			'(dhcpStatements=fixed-address ' + props.ipaitem.dn + ')' +
-			'(umiOvpnCfgIfconfigPush=' + props.ipaitem.dn + '*)' +
-			'(umiOvpnCfgIroute=' + props.ipaitem.dn + '*)' +
-			'(ipHostNumber=' + props.ipaitem.dn + ')' +
-			'&search_scope=sub';
-		    console.debug('IPAM: re match: url: ' + url);
-		} else {
-		    // For network addresses - search for patterns starting with this network
-		    url = '/search/common?no_layout=1' +
-			'&search_base_case=search_global&search_filter=|' +
-			'(dhcpStatements=fixed-address ' + props.ipaitem.dn + '*)' +
-			'(umiOvpnCfgIfconfigPush=' + props.ipaitem.dn + '*)' +
-			'(umiOvpnCfgIroute=' + props.ipaitem.dn + '*)' +
-			'(ipHostNumber=' + props.ipaitem.dn + '*)' +
-			'&search_scope=sub';
-		    console.debug('IPAM: re do not match: url: ' + url);
-		}
-
-		// Fetch and display search results
-		try {
-		    const response = await fetch(url);
-		    if (!response.ok) throw new Error('error ' + response.status);
-		    const html = await response.text();
-		    document.getElementById('workingfield').innerHTML = html;
-		} catch (error) {
-		    state.error = props.ipaitem.dn + ': ' + error.message;
-		}
-	    } else {
-		// For network addresses - get subnet information
-		url = '/tool/ipa-tree?naddr=' + props.ipaitem.dn;
-		console.log(url);
-
-		state.error = '';
-		try {
-		    faddr.value = sortIpaRecursively(await getJson(url));
-		} catch (error) {
-		    state.error = props.ipaitem.dn + ': ' + error.message;
-		}
-	    }
-	};
-
-	/**
-	 * Resolve IP address to hostname using reverse DNS lookup
-	 */
-	const resolveThis = async () => {
-	    const item = props.ipaitem;
-
-	    // Skip if already has a hostname or isn't a complete IP address
-	    if (item.host || item.dn.split(".").length < 4) {
-		return;
-	    }
-
-	    const url = '/tool/resolve?type=ptr&name=' + item.dn;
-
-	    try {
-		const response = await fetch(url);
-		const host = await response.text();
-		item.host = host;
-	    } catch (error) {
-		console.error('IPAM: Error resolving item:', error);
-	    }
-	};
-
-	// Return all methods and properties needed by the template
-	return {
-	    copyText,
-	    faddr,
-	    isIpaFolder,
-	    isOpen,
-	    isOpenFaddr,
-	    makeIpaFolder,
-	    resolveThis,
-	    setIpaState,
-	    showIpaItem,
-	    toggleIpaItem,
-	    toggleIpaTree,
-	};
-    }
+const attempt = async request => {
+  state.error = '';
+  try {
+    return await request();
+  } catch (error) {
+    state.error = error.message;
+  }
 };
 
-// Utility functions for IP address sorting and handling
+const toNumber = ip => ip.split('.').reduce((n, octet) => n * 256 + Number(octet), 0);
+const toIp = n => [24, 16, 8, 0].map(bits => Math.floor(n / 2 ** bits) % 256).join('.');
 
 /**
- * Convert an IP address to a numeric value for comparison
- * @param {String} ip - IP address in dotted decimal notation
- * @returns {Number} - Numeric representation of the IP address
+ * Rows of a stretch that is not in LDAP: its /16 networks, or the /24 ones
+ * if it is within one /16
  */
-function inet_aton(ip) {
-    const a = ip.split('.');
-    const buffer = new ArrayBuffer(4);
-    const dv = new DataView(buffer);
-    for (let i = 0; i < 4; i++) {
-	dv.setUint8(i, a[i]);
-    }
-    return dv.getUint32(0);
-}
-
-/**
- * Comparison function for sorting IP addresses
- * @param {Object} a - First IP node to compare
- * @param {Object} b - Second IP node to compare
- * @returns {Number} - Comparison result (-1, 0, or 1)
- */
-const compareIpaFunc = (a, b) => {
-    const aVal = a.name.toLowerCase();
-    const bVal = b.name.toLowerCase();
-    if (aVal === bVal) return 0;
-    return inet_aton(aVal) > inet_aton(bVal) ? 1 : -1;
+const splitGap = ({ from, to }) => {
+  const [first, last] = [toNumber(from), toNumber(to)];
+  const wide = Math.floor(first / 65536) !== Math.floor(last / 65536);
+  const size = wide ? 65536 : 256;
+  const rows = [];
+  for (let n = first; n <= last;) {
+    const end = Math.min(last, n - n % size + size - 1);
+    const whole = end - n + 1 === size;
+    const name = whole ? toIp(n).split('.').slice(0, wide ? 2 : 3).join('.') : `${toIp(n)} - ${toIp(end)}`;
+    rows.push(whole && !wide
+      ? { type: 'block', name, net: `${toIp(n)}/24`, used: 0, free: 254, owners: [] }
+      : { type: 'gap', name, from: toIp(n), to: toIp(end) });
+    n = end + 1;
+  }
+  return rows;
 };
 
-/**
- * Recursively sort the IP tree by numeric IP value
- * @param {Object} arr - Tree node to sort
- * @returns {Object} - Sorted tree node
- */
-const sortIpaRecursively = arr => {
-    if (arr.children) {
-	arr.children = arr.children.map(sortIpaRecursively).sort(compareIpaFunc);
-    }
-    return arr;
+/** The addresses of an unused stretch, one by one */
+const splitFree = ({ from, to, dhcp }) => {
+  const rows = [];
+  for (let n = toNumber(from); n <= toNumber(to); n++) {
+    rows.push({ type: 'free', name: toIp(n), from: toIp(n), to: toIp(n), dhcp });
+  }
+  return rows;
 };
 
-// Create the main Vue application
-const app = createApp({
-    setup() {
-	// Application state variables
-	const loading = ref(false); // Tracks loading state during data fetching
-	const toastInstance = ref(null); // Stores Bootstrap toast component instance
-
-	// The tree, as it was on the previous page
-	const ipamtree = ref(loadTree('ipamTree') || {});
-
-	/**
-	 * Initialize Bootstrap toast after component is mounted
-	 */
-	const initToast = () => {
-	    const toastEl = document.getElementById('ip-copied-toast');
-	    if (toastEl) {
-		toastInstance.value = new bootstrap.Toast(toastEl);
-	    }
-	};
-
-	// Event handlers for the tree components
-
-	/**
-	 * Handler for 'make-folder' event - converts node to a folder
-	 * @param {Object} event - Event object containing the node to convert
-	 */
-	const makeIpaFolder = (event) => {
-	    const { ipaitem } = event;
-	    if (!ipaitem.children) {
-		ipaitem.children = [];
-	    }
-	};
-
-	/**
-	 * Handler to show the "IP copied" toast notification
-	 */
-	const showToast = () => {
-	    if (toastInstance.value) {
-		toastInstance.value.show();
-	    }
-	};
-
-	/**
-	 * Fetch the IP tree data from the server
-	 */
-	const getIpaTreeData = async () => {
-	    loading.value = true;
-
-	    state.error = '';
-	    try {
-		ipamtree.value = sortIpaRecursively(await getJson('/tool/ipa-tree'));
-		saveTree('ipamTree', ipamtree.value);
-	    } catch (error) {
-		state.error = error.message; // keep what is shown
-	    } finally {
-		loading.value = false;
-	    }
-	};
-
-	// Return all methods and properties needed by the template
-	return {
-	    getIpaTreeData,
-	    initToast,
-	    ipamtree,
-	    loading,
-	    makeIpaFolder,
-	    showToast,
-	    state
-	};
-    },
-
-    // Lifecycle hook - called after component is mounted to DOM
-    mounted() {
-	this.initToast();
-    }
+/** Show the entries an LDAP filter finds; Umi adds the outer parentheses */
+const showFound = filter => showSearch({
+  search_base_case: 'search_global',
+  search_filter: filter.replace(/^\((.*)\)$/s, '$1'),
+  search_scope: 'sub'
 });
 
-// Register the tree item component
-app.component('ipam-tree-item', IpamTreeItem);
+const askLevel = async (net, deep) => {
+  const query = new URLSearchParams();
+  if (net) query.set('net', net);
+  if (deep) query.set('deep', 1);
+  return (await getJson('/tool/ipa-tree?' + query)).children;
+};
 
-// Mount the application to the element with id 'ipam-tree'
-if (hasAside) app.mount('#ipam-tree');
+// attributes under the names used in the configuration of the service
+const ATTRS = {
+  dhcpStatements: 'fixed-address',
+  umiOvpnCfgIfconfigPush: 'ifconfig-push',
+  umiOvpnCfgIroute: 'iroute',
+  umiOvpnCfgServer: 'server',
+  umiOvpnCfgRoute: 'route'
+};
+
+export const IpamTreeItem = defineComponent({
+  name: 'IpamTreeItem',
+  template: '#ipam-template',
+  props: {
+    ipaitem: {
+      type: Object,
+      required: true
+    }
+  },
+  setup(props) {
+    const busy = ref(false); // rows below are being read
+
+    const isNet = computed(() => props.ipaitem.type === 'net' || props.ipaitem.type === 'block');
+    const isSingleFree = computed(() =>
+      props.ipaitem.type === 'free' && props.ipaitem.from === props.ipaitem.to);
+    const isFolder = computed(() =>
+      isNet.value || props.ipaitem.type === 'gap' || (props.ipaitem.type === 'free' && !isSingleFree.value));
+
+    /** What is known of the row, beside its name */
+    const about = computed(() => {
+      const { type, used, free, dhcp, owners = [] } = props.ipaitem;
+      const text = [];
+      if (type === 'gap') text.push('not in LDAP');
+      if (type === 'free') text.push(dhcp ? 'unused, DHCP range' : 'unused');
+      if (used) text.push(`${used} used`);
+      if (free) text.push(`${free} unused`);
+      if (owners.length) {
+        const { attr, name } = owners[0];
+        text.push(`${ATTRS[attr] || attr} of ${name}` + (owners.length > 1 ? ` +${owners.length - 1}` : ''));
+      }
+      return text.join(', ');
+    });
+
+    /** Entries of the row and its DNS name, for the tooltip */
+    const title = computed(() => [
+      ...(props.ipaitem.owners || []).map(({ attr, dn }) => `${attr}: ${dn}`),
+      ...(props.ipaitem.host ? [`DNS: ${props.ipaitem.host}`] : []),
+      ...(isSingleFree.value ? ['click to copy to clipboard'] : [])
+    ].join('\n'));
+
+    /** Colour of the DNS answer: a name, no name, an error */
+    const dnsClass = computed(() => {
+      const { host } = props.ipaitem;
+      if (!host) return '';
+      if (host === 'NXDOMAIN') return 'text-warning-emphasis';
+      return host.includes('.') ? 'text-success-emphasis' : 'text-danger-emphasis';
+    });
+
+    const open = async deep => {
+      const row = props.ipaitem;
+      if (row.type === 'gap') {
+        row.children = splitGap(row);
+      } else if (row.type === 'free') {
+        row.children = splitFree(row);
+      } else if (deep || !row.children || Number(row.net.split('/')[1]) >= 24) {
+        busy.value = true;
+        const rows = await attempt(() => askLevel(row.net, deep));
+        busy.value = false;
+        if (!rows) return; // stays closed: nothing old is offered
+        row.children = rows;
+      }
+      row.isOpen = true;
+      const openAll = rows => rows.forEach(child => {
+        if (child.children) { child.isOpen = true; openAll(child.children); }
+      });
+      if (deep && isNet.value) openAll(row.children);
+    };
+
+    /**
+     * Open or close the row
+     * @param {Boolean} deep - With all that is in LDAP below it
+     */
+    const toggle = async deep => {
+      if (busy.value || !isFolder.value) return;
+      if (props.ipaitem.isOpen) props.ipaitem.isOpen = false;
+      else await open(deep);
+      save();
+    };
+
+    /** Show the entries of the row in the working field */
+    const showOwners = () => {
+      const dns = [...new Set(props.ipaitem.owners.map(({ dn }) => dn))];
+      if (dns.length === 1) {
+        return attempt(() => showSearch({ search_base_case: dns[0], search_scope: 'base' }));
+      }
+      const escape = dn => dn.replace(/[\\*()\0]/g, c => '\\' + c.charCodeAt(0).toString(16).padStart(2, '0'));
+      return attempt(() => showFound(`(|${dns.map(dn => `(entryDN=${escape(dn)})`).join('')})`));
+    };
+
+    const copyText = event => {
+      const range = document.createRange();
+      range.selectNodeContents(event.currentTarget);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.execCommand('copy');
+      selection.removeAllRanges();
+      document.getElementById('ip-copied').textContent = props.ipaitem.name;
+      if (toast) toast.show();
+    };
+
+    const click = event => {
+      if (isSingleFree.value) copyText(event);
+      else if (props.ipaitem.owners && props.ipaitem.owners.length) showOwners();
+      else toggle(false);
+    };
+
+    /** Show all entries with an address or a network in this one */
+    const ctrlClick = () => {
+      if (!isNet.value) {
+        if (props.ipaitem.type === 'addr') showOwners();
+        return;
+      }
+      attempt(async () => {
+        const { filter } = await getJson('/tool/ipa-tree?' + new URLSearchParams({ net: props.ipaitem.net, filter: 1 }));
+        await showFound(filter);
+      });
+    };
+
+    /** Resolve an address in use, once */
+    const resolveThis = async () => {
+      const row = props.ipaitem;
+      if (row.type !== 'addr' || row.host !== undefined) return;
+      row.host = '';
+      try {
+        const response = await fetch('/tool/resolve?type=ptr&name=' + row.name);
+        if (response.ok) row.host = await response.text();
+      } catch (error) {
+        console.error('IPAM: Error resolving item:', error);
+      }
+    };
+
+    return {
+      about,
+      busy,
+      click,
+      ctrlClick,
+      dnsClass,
+      isFolder,
+      resolveThis,
+      title,
+      toggle
+    };
+  }
+});
+
+if (hasAside) {
+  const app = createApp({
+    setup() {
+      const loading = ref(false);
+
+      /**
+       * Read the top of the tree anew; networks are closed
+       */
+      const getIpaTreeData = async () => {
+        if (loading.value) return;
+        loading.value = true;
+        const children = await attempt(() => askLevel('', false));
+        loading.value = false;
+        if (!children) return; // keep what is shown
+        ipamtree.value = { children };
+        save();
+      };
+
+      // the first time only when the tab is looked at
+      ipamtree.value = loadTree('ipam') || {};
+      document.getElementById('ipamTreeTab').addEventListener('shown.bs.tab', () => {
+        if (!ipamtree.value.children) getIpaTreeData();
+      });
+
+      return {
+        getIpaTreeData,
+        ipamtree,
+        loading,
+        state
+      };
+    },
+
+    mounted() {
+      const toastEl = document.getElementById('ip-copied-toast');
+      if (toastEl) toast = new bootstrap.Toast(toastEl);
+    }
+  });
+
+  app.component('ipam-tree-item', IpamTreeItem);
+  app.mount('#ipam-tree');
+}

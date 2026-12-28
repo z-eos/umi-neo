@@ -1,0 +1,122 @@
+# -*- mode: cperl; eval: (follow-mode 1); -*-
+#
+# IPAM of the sidebar: used and unused addresses in one tree, networks as
+# rows, nothing offered after an LDAP error (B72 to B76, B80)
+
+use Mojo::Base -strict, -signatures;
+
+use Test::More;
+use lib 't/lib';
+use Test::Umi qw( fake_ldap );
+use Test::Umi::Dir qw( directory );
+use Umi::Ipam;
+
+# "type name [used/free] [dhcp]" for each row
+sub rows ($l) {
+  return [ map { join ' ', @$_{qw( type name )}, defined $_->{used} ? join('/', grep { defined } @$_{qw( used free )}) : (),
+		   $_->{dhcp} ? 'dhcp' : () } @$l ];
+}
+sub ipam (@e) { my $i = Umi::Ipam->new; $i->add(@$_) foreach @e; $i }
+my $ANN = 'cn=nb,authorizedService=ovpn@example.org,uid=ann,ou=People,dc=foobar';
+
+subtest 'one /24' => sub {
+  my $i = ipam([ 'cn=gw,dc=foobar', ipHostNumber => '10.0.5.1' ], [ 'cn=pr,dc=foobar', dhcpStatements => 'fixed-address 10.0.5.9' ]);
+  is_deeply rows($i->level('0.0.0.0/0')), [ 'block 10 2' ], 'top: no gaps';
+  is_deeply rows($i->level('10.0.0.0/8')), [ 'block 10.0 2', 'gap 10.1.0.0 - 10.255.255.255' ], '/8';
+  is_deeply rows($i->level('10.0.0.0/16')),
+    [ 'gap 10.0.0.0 - 10.0.4.255', 'block 10.0.5 2/252', 'gap 10.0.6.0 - 10.0.255.255' ], '/16';
+  my $l = $i->level('10.0.5.0/24');
+  is_deeply rows($l), [ 'edge 10.0.5.0', 'addr 10.0.5.1', 'free 10.0.5.2 - .8', 'addr 10.0.5.9',
+			'free 10.0.5.10 - .254', 'edge 10.0.5.255' ], '/24';
+  is_deeply $l->[1]->{owners}, [ { dn => 'cn=gw,dc=foobar', attr => 'ipHostNumber', name => 'gw' } ], 'entry';
+  is_deeply $l->[2], { type => 'free', name => '10.0.5.2 - .8', from => '10.0.5.2', to => '10.0.5.8' }, 'stretch';
+  is_deeply rows($i->level('10.0.7.0/24')), [ 'edge 10.0.7.0', 'free 10.0.7.1 - .254', 'edge 10.0.7.255' ], 'empty /24';
+  is $i->level($_), undef, "not a network: $_" foreach qw( junk 10.0.5 999.0.0.0/8 10.0.0.0/33 );
+};
+
+subtest 'iroute network with addresses in it (B72)' => sub {
+  my $i = ipam([ $ANN, umiOvpnCfgIroute => '172.16.0.0 255.240.0.0' ],
+	       [ 'cn=gw,dc=foobar', ipHostNumber => '172.20.5.1' ]);
+  my $l = $i->level('172.0.0.0/8');
+  is_deeply rows($l), [ 'gap 172.0.0.0 - 172.15.255.255', 'net 172.16.0.0/12 1', 'gap 172.32.0.0 - 172.255.255.255' ], 'its own row';
+  is $l->[1]->{owners}->[0]->{name}, 'nb, ann', 'whose it is';
+  is_deeply rows($i->level('172.16.0.0/12')),
+    [ 'gap 172.16.0.0 - 172.20.4.255', 'block 172.20.5 1/253', 'gap 172.20.6.0 - 172.31.255.255' ], 'below it';
+};
+
+subtest 'networks of all sizes' => sub {
+  my $i = ipam([ $ANN, umiOvpnCfgIroute => '10.0.5.0 255.255.255.0', '10.0.6.64 255.255.255.240', '10.0.9.9', 'NA' ],
+	       [ 'cn=srv,dc=foobar', umiOvpnCfgServer => '10.0.0.0 255.255.240.0' ],
+	       [ 'cn=srv,dc=foobar', umiOvpnCfgRoute => '10.0.5.0 255.255.255.0', '0.0.0.0 0.0.0.0', 'remote_host 255.255.255.255' ],
+	       [ 'cn=gw,dc=foobar', ipHostNumber => '10.0.6.65' ]);
+  is_deeply rows($i->level('10.0.0.0/16')), [ 'net 10.0.0.0/20 2', 'gap 10.0.16.0 - 10.0.255.255' ], '/20 server';
+  my $l = $i->level('10.0.0.0/20');
+  is_deeply rows($l), [ 'gap 10.0.0.0 - 10.0.4.255', 'block 10.0.5 0/254', 'block 10.0.6 1/253', 'gap 10.0.7.0 - 10.0.8.255',
+			'block 10.0.9 1/253', 'gap 10.0.10.0 - 10.0.15.255' ], 'nested';
+  is_deeply [ map { $_->{attr} } @{$l->[1]->{owners}} ], [ qw( umiOvpnCfgIroute umiOvpnCfgRoute ) ], '/24: entries on the row itself';
+  is_deeply rows($i->level('10.0.6.0/24')),
+    [ 'edge 10.0.6.0', 'free 10.0.6.1 - .63', 'net 10.0.6.64/28 1', 'free 10.0.6.80 - .254', 'edge 10.0.6.255' ], '/28 in a /24';
+  is_deeply rows($i->level('10.0.6.64/28')), [ 'free 10.0.6.64', 'addr 10.0.6.65', 'free 10.0.6.66 - .79' ], 'in the /28';
+  is_deeply rows($i->level('10.0.9.0/24'))->[2], 'addr 10.0.9.9', 'no netmask: an address';
+};
+
+subtest 'ifconfig-push (B73)' => sub {
+  my $used = sub ($v) { [ map { $_->{name} =~ s/.*\.//r } grep { $_->{type} eq 'addr' }
+			  @{ ipam([ $ANN, umiOvpnCfgIfconfigPush => $v ])->level('10.0.5.0/24') } ] };
+  is_deeply $used->('10.0.5.5 10.0.5.6'), [ 4 .. 7 ], 'pair';
+  is_deeply $used->('10.0.5.6 10.0.5.5'), [ 4 .. 7 ], 'the other way round';
+  is_deeply $used->('10.0.5.6 255.255.255.0'), [ 6 ], 'netmask';
+  is_deeply $used->('10.0.5.6 10.0.5.1'), [ 1, 6 ], 'not a /30';
+};
+
+subtest 'other values (B76)' => sub {
+  my $i = ipam([ 'cn=a,dc=foobar', ipHostNumber => '10.0.5.9/24', 'fe80::1' ],
+	       [ 'cn=b,dc=foobar', dhcpStatements => 'fixed-address 10.0.5.11, 10.0.5.12, host.example.org', 'next-server 10.0.5.99' ],
+	       [ 'cn=c,dc=foobar', dhcpRange => '10.0.5.10 10.0.5.20' ], [ 'cn=c,dc=foobar', dhcpRange => '10.0.5.100-10.0.5.101' ]);
+  is_deeply rows($i->level('10.0.5.0/24')),
+    [ 'edge 10.0.5.0', 'free 10.0.5.1 - .8', 'addr 10.0.5.9', 'free 10.0.5.10 dhcp', 'addr 10.0.5.11', 'addr 10.0.5.12',
+      'free 10.0.5.13 - .20 dhcp', 'free 10.0.5.21 - .99', 'free 10.0.5.100 - .101 dhcp', 'free 10.0.5.102 - .254', 'edge 10.0.5.255' ],
+    'mask, several addresses, dhcpRange offered and marked';
+};
+
+subtest 'filter (B75, B80)' => sub {
+  my $i = ipam([ $ANN, umiOvpnCfgIroute => '172.16.0.0 255.240.0.0' ], [ 'cn=a(1),dc=foobar', ipHostNumber => '172.20.5.1', '10.0.10.1' ]);
+  my $f = $i->filter('172.20.5.0/24');
+  like $f, qr/\(dhcpStatements=fixed-address 172\.20\.5\.\*\)/, 'ends in a dot';
+  like $f, qr/\(ipHostNumber=172\.20\.5\.1\)/, 'ipHostNumber: whole address';
+  unlike $f, qr/10\.0/, 'nothing else';
+  is $i->filter('172.16.0.0/12'), "(|(entryDN=cn=a\\281\\29,dc=foobar)(entryDN=$ANN))", 'network: its entries';
+  $i->add('cn=pool,dc=foobar', dhcpRange => '172.20.5.100 172.20.5.150');
+  like $i->filter('172.16.0.0/12'), qr/\(entryDN=cn=pool,/, 'dhcpRange too';
+  is $i->filter('10.0.1.0/24'), undef, '10.0.1 is not 10.0.10';
+};
+
+subtest 'big networks stay small' => sub {
+  my $i = ipam([ $ANN, umiOvpnCfgIroute => '10.0.0.0 255.0.0.0' ], map { [ "cn=$_,dc=foobar", ipHostNumber => "10.$_.1.1" ] } 1 .. 200);
+  is scalar @{ $i->level('10.0.0.0/8') }, 202, '/8: one row for each /16 in use, a gap on both sides';
+  is $i->level('0.0.0.0/0', 32)->[0]->{children}->[1]->{children}->[1]->{children}->[1]->{name}, '10.1.1.1', 'whole branch';
+};
+
+my $S = \%Test::Umi::FakeLDAP::S;
+my $t = Test::Umi->new(ldap => sub ($S) { $S->{dir} = directory($S) });
+$t->post_ok('/login' => form => { username => 'jdoe', password => 'secret' })->status_is(302);
+
+subtest 'request' => sub {
+  $S->{calls} = [];
+  $t->get_ok('/tool/ipa-tree')->status_is(200)->json_is('/children/0/name' => '192')->json_is('/children/0/used' => 4)
+    ->json_is('/children/0/children/0/children/1/name' => '192.0.2')->json_hasnt('/children/0/children/0/children/1/children');
+  is scalar( grep { $_->[2] =~ /ipHostNumber=\*/ } @{ fake_ldap->calls('search') } ), 1, 'one search';
+  $t->get_ok('/tool/ipa-tree?net=192.0.2.0/24')->json_is('/children/1/owners/0/name' => 'host1.example.org');
+  $t->get_ok('/tool/ipa-tree?deep=1')->json_has('/children/0/children/0/children/1/children/1');
+  $t->get_ok('/tool/ipa-tree?net=192.0.2.0/24&filter=1')->json_like('/filter' => qr/ipHostNumber=192\.0\.2\.5/);
+  $t->get_ok('/tool/ipa-tree?net=10.0.0.0/8&filter=1')->status_is(404);
+  $t->get_ok('/tool/ipa-tree?net=junk')->status_is(400)->json_has('/error');
+};
+
+subtest 'LDAP error (B74)' => sub {
+  local $S->{fail} = qr/^dc=example/;
+  local $S->{fail_code} = 4;
+  $t->get_ok('/tool/ipa-tree?net=192.0.2.0/24')->status_is(502)->json_has('/error')->json_hasnt('/children');
+};
+
+done_testing;

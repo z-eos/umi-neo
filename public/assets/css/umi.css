@@ -223,6 +223,10 @@ ul.ldap-tree {
     padding-right: 0.5em;
     list-style-type: none;
 }
+/* IPAM is deep: do not let the text shrink with each level */
+#ipam-tree ul.ldap-tree {
+    font-size: .98em;
+}
 
  /* ---------------------------------------------------
 

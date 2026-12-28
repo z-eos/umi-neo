@@ -157,41 +157,31 @@
 
 	<!-- Collapsible help content with detailed usage instructions -->
 	<div class="collapse" id="collapseIpaHelp">
-	  <div class=" umi-text-tiny pb-3">
-	    <b>NOTE:</b> The search results correspond to the filter displayed at the top of the results page.
+	  <div class="umi-text-tiny pb-3">
+	    Addresses and networks which are in LDAP, and what is unused between them.
 	  </div>
 	  <dl class="row umi-text-tiny mx-3">
-	    <!-- Click instructions -->
-	    <dt class="col-sm-3 text-right">Click</dt>
-	    <dd class="col-sm-9 mb-0 pb-0">
-	      <ul class="my-0 py-0 ms-0 pl-0 list-unstyled">
-		<li>on <i class="fa-solid fa-plus"></i>/<i class="fa-solid fa-minus"></i> to expand/collapse an item</li>
-		<li>on <b>the item</b> to search item's object <sup class="text-pink">*</sup></li>
-	      </ul>
-	    </dd>
-	    <!-- Ctrl+Click instructions -->
-	    <dt class="pt-0 mt-0 col-sm-3 text-right">Ctrl+Click</dt>
+	    <dt class="col-sm-3 text-end">Click</dt>
 	    <dd class="col-sm-9">
-	      <ul class="my-0 py-0 ms-0 pl-0 list-unstyled">
-		<li>on <i class="fa-solid fa-plus"></i>/<i class="fa-solid fa-minus"></i> to expand/collapse the entire branch <sup class="text-pink">*</sup></li>
-		<li>on <b>the item</b> searches entire branch objects</li>
+	      <ul class="my-0 py-0 ms-0 ps-0 list-unstyled">
+		<li>on <i class="fa-solid fa-plus"></i>/<i class="fa-solid fa-minus"></i> to open/close a row</li>
+		<li>on an address or a network of an LDAP entry to show the entry</li>
+		<li>on an unused address to copy it to the clipboard</li>
 	      </ul>
 	    </dd>
-	    <!-- Special note about 3-byte network addresses -->
-	    <dt class="col-sm-3 text-right text-pink">*</dt>
+	    <dt class="col-sm-3 text-end">Ctrl+Click</dt>
 	    <dd class="col-sm-9">
-	      click on a 3-byte network <b>item</b> (A.B.C) displays the unused IP addresses within the corresponding /24 network.
-	    </dd>
-	    <!-- MouseOver instructions for DNS resolution -->
-	    <dt class="col-sm-3 text-right">Hover Over</dt>
-	    <dd class="col-sm-9 mb-0 pb-0">
-	      <ul class="my-0 py-0 ms-0 pl-0 list-unstyled">
-		<li>an item triggers a DNS resolution for that IP address. The item is then colored and marked accordingly, based on the result of the resolution:
-		  <i class="fa-solid fa-globe text-success"></i>,
-		  <i class="fa-solid fa-globe text-warning"></i> or
-		  <i class="fa-solid fa-globe text-danger"></i>
-		</li>
+	      <ul class="my-0 py-0 ms-0 ps-0 list-unstyled">
+		<li>on <i class="fa-solid fa-plus"></i> to open all that is in LDAP below it</li>
+		<li>on a network to show all entries in it</li>
 	      </ul>
+	    </dd>
+	    <dt class="col-sm-3 text-end">Hover over</dt>
+	    <dd class="col-sm-9">
+	      an address in use to look it up in DNS:
+	      <span class="text-success-emphasis">it has a name</span>,
+	      <span class="text-warning-emphasis">it has none</span>,
+	      <span class="text-danger-emphasis">DNS error</span>
 	    </dd>
 	  </dl>
 	</div>
@@ -213,77 +203,32 @@
 	  <!-- Vue.js template for IPAM tree items -->
 	  <script type="text/x-template" id="ipam-template">
 	    <li>
-	      <!-- Item header with expand/collapse controls -->
-	      <div class="ldap-tree-point">
-		<!-- Expand/collapse controls for folders -->
-		<div class="umi-text-xs me-1" v-if="isIpaFolder"
-		     @click.exact="toggleIpaItem"
-		     @click.ctrl.exact="toggleIpaTree">
-		  <i class="fa-solid fa-plus me-1" v-if="!ipaitem.isOpen"></i>
-		  <i class="fa-solid fa-minus me-1" v-else></i>
-		</div>
-
-		<!-- Icon for leaf nodes with DNS resolution status indicators -->
-		<div class="umi-text-xs me-1" v-if="!isIpaFolder">
-		  <i class="fa-solid me-1"
-		     :class="{
-			    'fw-bold': ipaitem.isOpen,
-			    '': !ipaitem.isOpen,
-			    'fa-circle fa-2xs': !ipaitem.host,
-			    'text-success-emphasis fa-globe': ipaitem.host && ipaitem.host.indexOf('.') !== -1,
-			    'text-danger-emphasis  fa-globe': ipaitem.host === 'query timed out',
-			    'text-warning-emphasis fa-globe': ipaitem.host && ipaitem.host === 'NXDOMAIN',
-			    'text-danger fa-exclamation-circle': ipaitem.host && ipaitem.host !== 'NXDOMAIN' && ipaitem.host !== 'NOERROR' && ipaitem.host.indexOf('.') === -1
-			    }"></i>
-		</div>
-
-		<!-- Display item name with DNS resolution status coloring -->
-		<div :class="{ 'fw-bold': ipaitem.isOpen,
-			     '': !ipaitem.isOpen,
-			     'text-success-emphasis': ipaitem.host && ipaitem.host.indexOf('.') !== -1,
-			     'text-danger-emphasis': ipaitem.host === 'query timed out',
-			     'text-warning-emphasis': ipaitem.host && ipaitem.host === 'NXDOMAIN',
-			     'text-danger-emphasis': ipaitem.host && ipaitem.host !== 'NXDOMAIN' && ipaitem.host !== 'NOERROR' && ipaitem.host.indexOf('.') === -1 }"
-		     @mouseover        = "resolveThis"
-		     @click.exact      = "showIpaItem(0)"
-		     @click.ctrl.exact = "showIpaItem(1)"
-		     v-bind:title="ipaitem.host">
-		  {{ipaitem.dn}}
-		  <!-- Badge showing count of used IPs in a subnet -->
-		  <small v-if="faddr && ipaitem.dn && (ipaitem.dn.match(/\./g) || []).length == 2 && ipaitem.children && ipaitem.children.length"
-			 class="badge badge-pill umi-text-orange">
-		    used {{ipaitem.children.length}} ip
-		  </small>
-		</div>
-	      </div>
-
-	      <!-- Expandable section for showing unused IPs in a subnet -->
-	      <div class="faddr ldap-tree-point ms-2 text-info-emphasis" v-if="faddr && faddr.children && faddr.children.length"
-		   @click.exact="isOpenFaddr = !isOpenFaddr">
-		<div class="umi-text-xs me-2">
-		  <i class="fa-solid fa-plus"  v-if="!isOpenFaddr"></i>
+	      <div class="ldap-tree-point" :title="title" @mouseenter="resolveThis">
+		<!-- Expand/collapse controls -->
+		<div class="umi-text-xs me-1" v-if="isFolder"
+		     @click.exact="toggle(false)"
+		     @click.ctrl.exact="toggle(true)">
+		  <i class="fa-solid fa-arrows-rotate fa-spin" v-if="busy"></i>
+		  <i class="fa-solid fa-plus" v-else-if="!ipaitem.isOpen"></i>
 		  <i class="fa-solid fa-minus" v-else></i>
 		</div>
-		unused {{faddr.children.length}} ip
+		<div class="umi-text-xs me-1" v-else><span>&bull;</span></div>
+
+		<!-- Address or network -->
+		<div class="text-nowrap"
+		     :class="[ dnsClass, { 'fw-bold': ipaitem.isOpen, 'text-info-emphasis': ipaitem.type === 'free', 'opacity-50': ipaitem.type === 'gap' || ipaitem.type === 'edge' } ]"
+		     @click.exact="click"
+		     @click.ctrl.exact="ctrlClick">{{ ipaitem.name }}</div>
+
+		<small class="ms-2 text-truncate opacity-75" v-if="about">{{ about }}</small>
 	      </div>
 
-	      <!-- List of unused IPs that can be clicked to copy to clipboard -->
-	      <ul class="font-monospace ldap-tree text-info-emphasis" v-if="faddr && faddr.children && faddr.children.length && isOpenFaddr">
-		<li class="faddr-leaf ldap-tree-item ms-2" v-for="(child, index) in faddr.children"
-		    @click.exact="copyText($event)"
-		    data-bs-toggle="popover" data-bs-placement="top"
-		    title="click to copy to clipboard"
-		    :key="index">{{child.dn}}</li>
-	      </ul>
-
-	      <!-- Recursively rendered child items when expanded -->
-	      <ul class="font-monospace ldap-tree" v-if="isIpaFolder && ipaitem.isOpen">
+	      <!-- Rows below it -->
+	      <ul class="font-monospace ldap-tree" v-if="ipaitem.isOpen && ipaitem.children">
 		<ipam-tree-item class="ldap-tree-item"
-				v-for="(child, index) in ipaitem.children"
-				:key="index"
-				:ipaitem="child"
-				@make-folder="$emit('make-folder', $event)"
-				@show-toast="$emit('show-toast')">
+				v-for="child in ipaitem.children"
+				:key="child.type + child.name"
+				:ipaitem="child">
 		</ipam-tree-item>
 	      </ul>
 	    </li>
@@ -298,12 +243,12 @@
 	      </button>
 	    </li>
 	    <li class="text-danger mb-1" role="alert" v-if="state.error" v-cloak>{{ state.error }}</li>
+	    <li v-if="ipamtree.children && !ipamtree.children.length" v-cloak>no addresses in LDAP</li>
 
-	    <!-- Root IPAM tree item component that loads the entire tree -->
-	    <ipam-tree-item class="ipam-tree-item"
-			    :ipaitem="ipamtree"
-			    @make-folder="makeIpaFolder"
-			    @show-toast="showToast">
+	    <ipam-tree-item class="ldap-tree-item"
+			    v-for="child in ipamtree.children"
+			    :key="child.type + child.name"
+			    :ipaitem="child">
 	    </ipam-tree-item>
 	  </ul>
 	</div>
