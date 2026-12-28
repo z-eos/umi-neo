@@ -1,7 +1,7 @@
 # -*- mode: cperl; eval: (follow-mode 1); -*-
 #
 # IPAM of the sidebar: used and free addresses in one tree, networks as
-# rows, nothing offered after an LDAP error (B72 to B76, B80)
+# rows, nothing offered after an LDAP error (B72 to B76, B80 to B82)
 
 use Mojo::Base -strict, -signatures;
 
@@ -83,15 +83,15 @@ subtest 'public addresses: only what is in LDAP (B81)' => sub {
   my $i = ipam([ 'cn=dns,dc=foobar', ipHostNumber => '8.8.8.8' ], [ $ANN, umiOvpnCfgIroute => '203.0.113.64 255.255.255.248' ],
 	       [ 'cn=gw,dc=foobar', ipHostNumber => '203.0.113.66' ], [ 'cn=pool,dc=foobar', dhcpRange => '198.51.100.1 198.51.100.9' ],
 	       [ 'cn=h,dc=foobar', ipHostNumber => '172.20.5.1', '172.40.0.1', '192.168.1.1', '192.0.2.1' ]);
-  is_deeply rows($i->level('0.0.0.0/0')), [ 'block 8 1', 'block 172 2', 'block 192 2', 'block 203 1' ], 'top: no dhcpRange alone';
-  is_deeply rows($i->level('8.0.0.0/8')), [ 'block 8.8 1' ], 'no gaps';
-  is_deeply rows($i->level('8.8.0.0/16')), [ 'block 8.8.8 1' ], 'no number of free ones';
-  is_deeply rows($i->level('8.8.8.0/24')), [ 'addr 8.8.8.8' ], 'one address';
-  is_deeply rows($i->level('203.0.113.0/24')), [ 'net 203.0.113.64/29 1' ], 'a network of ours';
-  is_deeply rows($i->level('203.0.113.64/29')), [ 'addr 203.0.113.66' ], '... and in it';
+  $i->add('cn=vpn,dc=foobar', umiOvpnCfgRoute => '128.0.0.0 128.0.0.0', '198.18.0.0 255.254.0.0', '8.8.4.4');
+  is_deeply rows($i->level('0.0.0.0/0')), [ 'block 8 2', 'block 172 2', 'block 192 2', 'block 203 1' ],
+    'top: nothing for a network or a dhcpRange alone';
+  is_deeply rows($i->level('8.0.0.0/8')), [ 'addr 8.8.4.4', 'addr 8.8.8.8' ], 'directly below the first byte (B82)';
+  is_deeply rows($i->level('203.0.0.0/8')), [ 'addr 203.0.113.66' ], 'no row for the network';
   is_deeply rows($i->level('172.0.0.0/8')),
-    [ 'gap 172.16.0.0 - 172.19.255.255', 'block 172.20 1', 'gap 172.21.0.0 - 172.31.255.255', 'block 172.40 1' ], '172: cut at the border';
-  is_deeply rows($i->level('192.0.0.0/8')), [ 'block 192.0 1', 'block 192.168 1' ], '192: the same';
+    [ 'gap 172.16.0.0 - 172.19.255.255', 'block 172.20 1', 'gap 172.21.0.0 - 172.31.255.255', 'addr 172.40.0.1' ], '172: both kinds';
+  is_deeply rows($i->level('192.0.0.0/8')), [ 'addr 192.0.2.1', 'block 192.168 1' ], '192: the same';
+  is_deeply [ map { $_->{name} } @{ $i->level('0.0.0.0/0', 24)->[0]->{children} } ], [ '8.8.4.4', '8.8.8.8' ], 'come with the first load';
 };
 
 subtest 'filter (B75, B80)' => sub {
@@ -119,12 +119,15 @@ $t->post_ok('/login' => form => { username => 'jdoe', password => 'secret' })->s
 subtest 'request' => sub {
   $S->{calls} = [];
   $t->get_ok('/tool/ipa-tree')->status_is(200)->json_is('/children/0/name' => '192')->json_is('/children/0/used' => 4)
-    ->json_is('/children/0/children/0/children/0/name' => '192.0.2')->json_hasnt('/children/0/children/0/children/0/children');
+    ->json_is('/children/0/children/0/name' => '192.0.2.1')->json_is('/children/0/children/0/owners/0/name' => 'host1.example.org');
   is scalar( grep { $_->[2] =~ /ipHostNumber=\*/ } @{ fake_ldap->calls('search') } ), 1, 'one search';
   $t->get_ok('/tool/ipa-tree?net=192.0.2.0/24')->json_is('/children/0/owners/0/name' => 'host1.example.org');
-  $t->get_ok('/tool/ipa-tree?deep=1')->json_has('/children/0/children/0/children/0/children/1');
   $t->get_ok('/tool/ipa-tree?net=192.0.2.0/24&filter=1')->json_like('/filter' => qr/ipHostNumber=192\.0\.2\.5/);
   $t->get_ok('/tool/ipa-tree?net=10.0.0.0/8&filter=1')->status_is(404);
+  local $S->{dir}->{'cn=gw,dc=example,dc=org'} = { objectClass => 'device', cn => 'gw', ipHostNumber => '10.0.5.1' };
+  my $n24 = '/children/0/children/0/children/1';
+  $t->get_ok('/tool/ipa-tree')->json_is("$n24/name" => '10.0.5')->json_hasnt("$n24/children");
+  $t->get_ok('/tool/ipa-tree?deep=1')->json_is("$n24/children/1/name" => '10.0.5.1');
   $t->get_ok('/tool/ipa-tree?net=junk')->status_is(400)->json_has('/error');
 };
 

@@ -51,11 +51,14 @@ default route are skipped.
 A network which does not fit into one such row has a row of its own, in
 the narrowest level that can hold it, and its addresses are below it.
 
+These are the levels of private networks. Public addresses are listed
+directly below their /8, without networks.
+
 =head2 Private and public
 
 What is free is told only of the private networks (RFC 1918): 10.0.0.0/8,
-172.16.0.0/12 and 192.168.0.0/16. Of all others only what is in LDAP is
-shown, since the rest belongs to somebody else.
+172.16.0.0/12 and 192.168.0.0/16. Of all others only the addresses in
+LDAP are shown, since the rest belongs to somebody else.
 
 =head2 Rows
 
@@ -95,6 +98,8 @@ sub _private ($from, $to) {
   return map { [ $from > $_->[0] ? $from : $_->[0], $to < $_->[1] ? $to : $_->[1] ] }
          grep { $from <= $_->[1] && $to >= $_->[0] } @PRIVATE;
 }
+
+sub _is_private ($from, $to) { scalar grep { $from >= $_->[0] && $to <= $_->[1] } @PRIVATE }
 
 # prefix length of a netmask, undef if it is not one
 sub _prefix ($mask) {
@@ -227,9 +232,12 @@ sub level ($self, $cidr, $deep = 0) {
   my $step = $p < 8 ? 8 : $p == 8 ? 16 : $p < 24 ? 24 : 32;
   my $size = _size($step);
 
-  # networks wider than one row of this level, the widest of nested ones
+  # private networks in this one
   my @inside = sort { $a->{from} <=> $b->{from} || $a->{p} <=> $b->{p} }
-               grep { $_->{p} > $p && $_->{from} >= $first && $_->{to} <= $last } values %{$self->{nets}};
+               grep { $_->{p} > $p && $_->{from} >= $first && $_->{to} <= $last && _is_private(@$_{qw( from to )}) }
+               values %{$self->{nets}};
+
+  # those wider than one row of this level, the widest of nested ones
   my @nets;
   foreach ( grep { $_->{p} < $step } @inside ) {
     push @nets, $_ if ! @nets || $_->{from} > $nets[-1]->{to};
@@ -238,12 +246,16 @@ sub level ($self, $cidr, $deep = 0) {
 
   my @rows = map { $self->_row( net => $_->{from}, $_->{p} ) } @nets;
 
-  if ( $step == 32 ) {
-    push @rows, map  { { type => 'addr', name => _ip($_), from => $_, to => $_, owners => _named($self->{used}->{$_}) } }
-                grep { ! $covered->($_) } $self->_used_in($first, $last);
-  } else {
-    my %block;
-    $block{ int($_ / $size) } = 1 foreach $self->_used_in($first, $last), map { $_->{from} } grep { $_->{p} >= $step } @inside;
+  # addresses: each one a row, or together in the row of their network
+  my ( @addr, %block );
+  foreach ( grep { ! $covered->($_) } $self->_used_in($first, $last) ) {
+    if ( $step == 32 || ( $p >= 8 && ! _is_private($_, $_) ) ) { push @addr, $_ }
+    else { $block{ int($_ / $size) } = 1 }
+  }
+  push @rows, map { { type => 'addr', name => _ip($_), from => $_, to => $_, owners => _named($self->{used}->{$_}) } } @addr;
+
+  if ( $step < 32 ) {
+    $block{ int($_->{from} / $size) } = 1 foreach grep { $_->{p} >= $step } @inside;
     foreach ( map { _private( @$_[0, 1] ) } @{$self->{ranges}} ) {
       my ( $from, $to ) = ( $_->[0] < $first ? $first : $_->[0], $_->[1] > $last ? $last : $_->[1] );
       $block{$_} = 1 foreach int($from / $size) .. ( $from <= $to ? int($to / $size) : -1 );
