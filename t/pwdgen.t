@@ -4,7 +4,8 @@
 # and nothing written (B55); the settings of the form are used, within
 # limits, and kept (B56, B57); presets (B58, B29); several passwords;
 # own passwords by role (S22), no caching (S23), both password fields of
-# a new service (B59); a salt of its own in each hash (S8)
+# a new service (B59); a disabled service (B38); a salt of its own in
+# each hash (S8)
 
 use Mojo::Base -strict, -signatures;
 use utf8;
@@ -153,6 +154,18 @@ subtest 'new service, password fields' => sub {
   $new->(password1 => 'Own-1', password2 => 'Own-1')->text_is('#debug-ok .user-select-all' => 'Own-1', 'both: used')
     ->header_is('Cache-Control' => 'no-store');
   $new->(password1 => '', password2 => '')->text_like('#debug-ok .user-select-all' => qr/^\pL+(?:-\pL+){4}$/, 'none: generated');
+};
+
+subtest 'new service, disabled' => sub {
+  my %svc = ( dn_to_new_svc => "uid=plain,$P", associatedDomain => 'example.org', password1 => 'x', password2 => 'x' );
+  foreach (qw( matrix otrs )) {
+    ($S->{dir}, $S->{calls}) = (directory($S), []);
+    submit('/profile/newsvc', %svc, authorizedService => $_)->content_like(qr/This service is disabled/, $_)
+      ->element_exists_not("#authorizedService option[value=$_]", '... not offered');
+    is_deeply writes(), [], '... nothing written';
+  }
+  submit('/profile/newsvc', %svc, authorizedService => 'web')->content_unlike(qr/This service is disabled/, 'web: not disabled');
+  ok scalar @{ writes() }, '... created';
 };
 
 subtest 'hash and verify' => sub {

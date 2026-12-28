@@ -88,6 +88,11 @@ sub newsvc ($self) {
   # $self->h_log($self->{app}->{cfg}->{ldap}->{authorizedService}->{$p->{authorizedService}}->{data_fields});
   my $v = $self->validation;
   return $self->render(template => 'protected/profile/newsvc') unless exists $p->{authorizedService};
+  # the form does not offer it, but the request may come from an old page (B38)
+  if ( $self->{app}->{cfg}->{ldap}->{authorizedService}->{$p->{authorizedService}}->{disabled} ) {
+    $v->error( authorizedService => [ 'This service is disabled, choose another one.' ] );
+    return $self->render(template => 'protected/profile/newsvc');
+  }
   foreach (@{$self->{app}->{cfg}->{ldap}->{authorizedService}->{$p->{authorizedService}}->{data_fields}}) {
     next if $_ eq 'description';
     if ( $_ eq 'associatedDomain' ) {
