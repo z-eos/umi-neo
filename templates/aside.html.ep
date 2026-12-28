@@ -213,9 +213,9 @@
 		</div>
 		<div class="umi-text-xs me-1 fa-fw flex-shrink-0" v-else></div>
 
-		<!-- Address or network -->
+		<!-- Address or network, brighter than the labels if in use -->
 		<div class="text-nowrap" :title="title"
-		     :class="[ dnsClass, { 'fw-bold': ipaitem.isOpen, 'text-info-emphasis': ipaitem.type === 'free', 'opacity-50': ipaitem.type === 'gap' || ipaitem.type === 'edge' } ]"
+		     :class="[ dnsClass, { 'fw-bold': ipaitem.isOpen, 'text-body': !dnsClass && (ipaitem.used || ipaitem.owners?.length), 'text-info-emphasis': ipaitem.type === 'free', 'opacity-50': ipaitem.type === 'gap' || ipaitem.type === 'edge' } ]"
 		     @click.exact="click"
 		     @click.ctrl.exact="ctrlClick">{{ ipaitem.name }}</div>
 
@@ -226,7 +226,7 @@
 		    <i class="fa-solid fa-triangle-exclamation fa-2xs"></i>
 		  </small>
 		  <small class="ms-2">
-		    <template v-for="(label, index) in labels" :key="index"><span class="opacity-75" :title="label.title">{{ label.text }}</span><span v-if="index < labels.length - 1">, </span></template>
+		    <template v-for="(label, index) in labels" :key="index"><span :title="label.title">{{ label.text }}</span><span v-if="index < labels.length - 1">, </span></template>
 		  </small>
 		</div>
 	      </div>
