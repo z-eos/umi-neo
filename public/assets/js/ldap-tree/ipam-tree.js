@@ -12,7 +12,7 @@ const { defineComponent, ref, reactive, computed, createApp } = Vue;
  *   host      DNS name, asked for when the mouse is over the address
  *
  * The tree is read with all levels down to the /24 networks. A /24 or a
- * narrower network is asked for each time it is opened, since its unused
+ * narrower network is asked for each time it is opened, since its free
  * addresses are there to be taken. Stretches with nothing in LDAP are
  * divided here.
  */
@@ -55,7 +55,7 @@ const splitGap = ({ from, to }) => {
   return rows;
 };
 
-/** The addresses of an unused stretch, one by one */
+/** The addresses of a free stretch, one by one */
 const splitFree = ({ from, to, dhcp }) => {
   const rows = [];
   for (let n = toNumber(from); n <= toNumber(to); n++) {
@@ -110,9 +110,9 @@ export const IpamTreeItem = defineComponent({
       const { type, used, free, dhcp, owners = [] } = props.ipaitem;
       const text = [];
       if (type === 'gap') text.push('not in LDAP');
-      if (type === 'free') text.push(dhcp ? 'unused, DHCP range' : 'unused');
+      if (type === 'free') text.push(dhcp ? 'free, DHCP range' : 'free');
       if (used) text.push(`${used} used`);
-      if (free) text.push(`${free} unused`);
+      if (free) text.push(`${free} free`);
       if (owners.length) {
         const { attr, name } = owners[0];
         text.push(`${ATTRS[attr] || attr} of ${name}` + (owners.length > 1 ? ` +${owners.length - 1}` : ''));

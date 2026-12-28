@@ -158,7 +158,7 @@
 	<!-- Collapsible help content with detailed usage instructions -->
 	<div class="collapse" id="collapseIpaHelp">
 	  <div class="umi-text-tiny pb-3">
-	    Addresses and networks which are in LDAP, and what is unused between them.
+	    Addresses and networks which are in LDAP, and what is free between them. Free ones only in the private networks: 10/8, 172.16/12, 192.168/16.
 	  </div>
 	  <dl class="row umi-text-tiny mx-3">
 	    <dt class="col-sm-3 text-end">Click</dt>
@@ -166,7 +166,7 @@
 	      <ul class="my-0 py-0 ms-0 ps-0 list-unstyled">
 		<li>on <i class="fa-solid fa-plus"></i>/<i class="fa-solid fa-minus"></i> to open/close a row</li>
 		<li>on an address or a network of an LDAP entry to show the entry</li>
-		<li>on an unused address to copy it to the clipboard</li>
+		<li>on a free address to copy it to the clipboard</li>
 	      </ul>
 	    </dd>
 	    <dt class="col-sm-3 text-end">Ctrl+Click</dt>

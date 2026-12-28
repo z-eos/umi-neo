@@ -85,7 +85,7 @@ With C<filter=1> the LDAP filter for the entries in that network:
 
 LDAP is searched once for each request. If it reports an error, the
 answer is only C<error>, with the status 502: of a part of the entries
-it can not be told which addresses are unused.
+it can not be told which addresses are free.
 
 =cut
 

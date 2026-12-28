@@ -35,7 +35,7 @@ however long, so a /12 costs no more than a /24.
   umiOvpnCfgServer       network
   umiOvpnCfgRoute        network, or address if there is no netmask
   dhcpRange              addresses given out by the DHCP server; they
-                         count as unused, but are marked
+                         count as free, but are marked
 
 Anything that is not an IPv4 address (a host name, C<NA>, IPv6) and the
 default route are skipped.
@@ -51,20 +51,26 @@ default route are skipped.
 A network which does not fit into one such row has a row of its own, in
 the narrowest level that can hold it, and its addresses are below it.
 
+=head2 Private and public
+
+What is free is told only of the private networks (RFC 1918): 10.0.0.0/8,
+172.16.0.0/12 and 192.168.0.0/16. Of all others only what is in LDAP is
+shown, since the rest belongs to somebody else.
+
 =head2 Rows
 
   type    net    network of LDAP entries
           block  part of the address space, see Levels
-          gap    nothing of it is in LDAP
+          gap    nothing of it is in LDAP, private networks only
           addr   address in use
-          free   unused addresses
-          edge   .0 or .255 of a /24, unused but not to be offered
+          free   free addresses, private networks only
+          edge   .0 or .255 of a /24, free but not to be offered
   name    what to show
   net     net and block: CIDR, to be given to level
   from    first and last address of a gap or free row
   to
   used    net and block: number of addresses in use
-  free    /24: number of unused addresses
+  free    private /24: number of free addresses
   owners  net, block and addr: the entries, [ { dn, attr, name }, ... ]
   dhcp    free: 1 if within a dhcpRange
 
@@ -76,9 +82,19 @@ our @ATTRS = qw( ipHostNumber dhcpStatements dhcpRange umiOvpnCfgIfconfigPush
 
 my $IP = RE->{ip};
 
+# first and last address of each private network
+my @PRIVATE = map { [ _n($_->[0]), _n($_->[1]) ] } [qw( 10.0.0.0 10.255.255.255 )],
+  [qw( 172.16.0.0 172.31.255.255 )], [qw( 192.168.0.0 192.168.255.255 )];
+
 sub _n    ($ip) { unpack 'N', pack 'C4', split /\./, $ip }
 sub _ip   ($n)  { join '.', unpack 'C4', pack 'N', $n }
 sub _size ($p)  { 2 ** (32 - $p) }
+
+# the parts of from .. to that are private
+sub _private ($from, $to) {
+  return map { [ $from > $_->[0] ? $from : $_->[0], $to < $_->[1] ? $to : $_->[1] ] }
+         grep { $from <= $_->[1] && $to >= $_->[0] } @PRIVATE;
+}
 
 # prefix length of a netmask, undef if it is not one
 sub _prefix ($mask) {
@@ -228,19 +244,19 @@ sub level ($self, $cidr, $deep = 0) {
   } else {
     my %block;
     $block{ int($_ / $size) } = 1 foreach $self->_used_in($first, $last), map { $_->{from} } grep { $_->{p} >= $step } @inside;
-    foreach ( @{$self->{ranges}} ) {
+    foreach ( map { _private( @$_[0, 1] ) } @{$self->{ranges}} ) {
       my ( $from, $to ) = ( $_->[0] < $first ? $first : $_->[0], $_->[1] > $last ? $last : $_->[1] );
       $block{$_} = 1 foreach int($from / $size) .. ( $from <= $to ? int($to / $size) : -1 );
     }
     push @rows, map { $self->_row( block => $_, $step ) } grep { ! $covered->($_) } map { $_ * $size } keys %block;
   }
 
-  # what is left between them
+  # what is free between them
   my @all;
   my $next = $first;
   foreach my $row ( ( sort { $a->{from} <=> $b->{from} } @rows ), undef ) {
     my $to = $row ? $row->{from} - 1 : $last;
-    push @all, $step == 32 ? $self->_free($next, $to) : $self->_gap($next, $to) if $next <= $to && $p;
+    push @all, map { $step == 32 ? $self->_free(@$_) : $self->_gap(@$_) } _private($next, $to) if $next <= $to && $p;
     last if ! $row;
     push @all, $row;
     $next = $row->{to} + 1;
@@ -263,7 +279,7 @@ sub _row ($self, $type, $from, $p) {
   my $own  = _named( ( $self->{nets}->{"$from/$p"} // {} )->{owners} // [] );
   return { type => $type, name => $type eq 'net' ? $net : _name($from, $to), net => $net,
 	   from => $from, to => $to, used => $used, owners => $own,
-	   $p == 24 ? ( free => 256 - $used - grep { ! $self->{used}->{$_} } $from, $to ) : () };
+	   $p == 24 && _private($from, $to) ? ( free => 256 - $used - grep { ! $self->{used}->{$_} } $from, $to ) : () };
 }
 
 sub _gap ($self, $from, $to) {
@@ -271,7 +287,7 @@ sub _gap ($self, $from, $to) {
   return { type => 'gap', name => _name($from, $to), from => $from, to => $to };
 }
 
-# unused addresses of one /24, divided where a dhcpRange or .0, .255 begins
+# free addresses of one /24, divided where a dhcpRange or .0, .255 begins
 sub _free ($self, $from, $to) {
   my @rows;
   foreach my $n ( $from .. $to ) {
