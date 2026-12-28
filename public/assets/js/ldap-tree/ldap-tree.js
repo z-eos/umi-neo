@@ -1,5 +1,50 @@
+import { hasAside, loadTree, saveTree, getJson, showSearch } from './tree-common.js';
+
 // Import Vue components from global Vue object
-const { defineComponent, ref, computed, createApp } = Vue;
+const { defineComponent, ref, reactive, computed, createApp } = Vue;
+
+/**
+ * The LDAP tree of the sidebar. A node is
+ *
+ *   name      RDN
+ *   dn        DN
+ *   folder    there are entries below it
+ *   children  these entries, absent until they are read from LDAP
+ *   isOpen    they are shown
+ *
+ * Entries are read when a branch is opened for the first time, only those
+ * directly under it. Ctrl+Click reads the whole branch.
+ */
+const tree = ref({});
+const state = reactive({ error: '' });
+
+const save = () => saveTree('ldapTree', tree.value);
+
+/**
+ * Run a request, show its error in the tab
+ */
+const attempt = async request => {
+  state.error = '';
+  try {
+    return await request();
+  } catch (error) {
+    state.error = error.message;
+  }
+};
+
+/**
+ * Read the entries under a DN
+ * @param {String} dn - Base DN, empty for the top of the directory
+ * @param {Boolean} whole - The whole branch, not only the next level
+ */
+const readBranch = async (dn, whole) => {
+  const query = new URLSearchParams();
+  if (dn) query.set('base', dn);
+  if (whole) query.set('scope', 'sub');
+  const data = await getJson('/tool/ldap-tree?' + query);
+  if (data.error) state.error = data.error; // only a part was received
+  return data;
+};
 
 /**
  * Tree item component for displaying LDAP entries
@@ -14,22 +59,20 @@ export const LdapTreeItem = defineComponent({
       required: true
     }
   },
-  setup(props, { emit }) {
-    // Track if the current item is open/expanded
-    const isOpen = ref(props.item.isOpen);
+  setup(props) {
+    // Entries of this item are being read
+    const busy = ref(false);
 
-    // Determine if item is a folder (has children)
-    const isFolder = computed(() => 
-      props.item.children && props.item.children.length > 0
+    const isFolder = computed(() =>
+      props.item.children ? props.item.children.length > 0 : props.item.folder
     );
 
-    /**
-     * Toggle open/close state of current item
-     */
-    const toggleItem = () => {
-      if (isFolder.value) {
-        props.item.isOpen = !props.item.isOpen;
-      }
+    const read = async whole => {
+      busy.value = true;
+      const data = await attempt(() => readBranch(props.item.dn, whole));
+      busy.value = false;
+      if (data) props.item.children = data.children;
+      return Boolean(data);
     };
 
     /**
@@ -38,174 +81,82 @@ export const LdapTreeItem = defineComponent({
      * @param {Boolean} isOpenState - State to set (true=open, false=closed)
      */
     const setState = (branch, isOpenState) => {
+      if (!branch.children) return;
       branch.isOpen = isOpenState;
-      if (branch.children) {
-        branch.children.forEach(item => setState(item, isOpenState));
-      }
+      branch.children.forEach(item => setState(item, isOpenState));
+    };
+
+    /**
+     * Toggle open/close state of current item
+     */
+    const toggleItem = async () => {
+      if (busy.value) return;
+      if (!props.item.isOpen && !props.item.children && !await read(false)) return;
+      props.item.isOpen = !props.item.isOpen;
+      save();
     };
 
     /**
      * Toggle entire tree/subtree open or closed
      */
-    const toggleTree = () => {
-      if (isFolder.value) {
-        setState(props.item, !props.item.isOpen);
-      }
-    };
-
-    /**
-     * Convert an item into a folder by adding children array
-     */
-    const makeFolder = () => {
-      if (!isFolder.value) {
-        emit('make-folder', props.item);
-        isOpen.value = true;
-      }
+    const toggleTree = async () => {
+      if (busy.value) return;
+      const open = !props.item.isOpen;
+      if (open && !await read(true)) return;
+      setState(props.item, open);
+      save();
     };
 
     /**
      * Show the details of an LDAP item in the working field
      * @param {Boolean} scope - If true, show subtree; if false, show only this item
      */
-    const showItem = (scope) => {
-      // Build URL based on whether we want to show subtree or just this item
-      const searchScope = scope ? 'sub' : 'base';
-      const url = `/search/common?no_layout=1&search_scope=${searchScope}&search_base_case=${props.item.dn}`;
-
-      // Fetch and display the LDAP entry
-      fetch(url)
-        .then(response => {
-          if (!response.ok) {
-            throw new Error(`Network response was not ok: ${response.status}`);
-          }
-          return response.text();
-        })
-        .then(html => {
-          // scripts are ignored // document.getElementById('workingfield').innerHTML = html;
-	  // jQuery must be used  
-	  $('#workingfield').html(html)
-	    
-          // Smooth scroll to top of page
-          window.scrollTo({
-            top: 0,
-            behavior: 'smooth'
-          });
-        })
-        .catch(error => {
-          console.error('Failed to fetch LDAP entry:', error);
-        });
-    };
+    const showItem = scope => attempt(() => showSearch({
+      search_base_case: props.item.dn,
+      search_scope: scope ? 'sub' : 'base'
+    }));
 
     return {
-      isOpen,
+      busy,
       isFolder,
       toggleItem,
       toggleTree,
-      makeFolder,
-      showItem,
-      setState
+      showItem
     };
   }
 });
 
-/**
- * Compare function for sorting LDAP entries alphabetically (case-insensitive)
- */
-const compareFunc = (a, b) => {
-  const aVal = a.name.toLowerCase();
-  const bVal = b.name.toLowerCase();
-  return aVal === bVal ? 0 : (aVal > bVal ? 1 : -1);
-};
+if (hasAside) {
+  const app = createApp({
+    setup() {
+      const loading = ref(false);
 
-/**
- * Sort an LDAP tree recursively
- * @param {Object} arr - The node to sort children of
- * @returns {Object} The sorted node
- */
-const sortRecursively = node => {
-  if (node.children && node.children.length > 0) {
-    // Map and sort children recursively
-    node.children = node.children.map(sortRecursively).sort(compareFunc);
-  }
-  return node;
-};
-
-// Create and configure the main Vue application
-const app = createApp({
-  setup() {
-    // UI state tracking
-    const loading = ref(false);
-    
-    // Try to load previously saved tree from localStorage
-    let initialTreeData;
-    try {
-      initialTreeData = JSON.parse(localStorage.getItem('ldapTree')) || {};
-    } catch (error) {
-      console.warn('Failed to parse LDAP tree from localStorage:', error);
-      initialTreeData = {};
-    }
-    
-    // Reactive tree data
-    const tree = ref(initialTreeData);
-    
-    /**
-     * Convert an item into a folder by adding children array
-     * @param {Object} item - Item to convert to folder
-     */
-    const makeFolder = (item) => {
-      item.children = [];
-    };
-    
-    /**
-     * Fetch LDAP tree data from server
-     * Updates tree state and saves to localStorage
-     */
-    const getTreeData = async () => {
-      console.log('Fetching LDAP tree data...');
-      loading.value = true;
-      
-      try {
-        // Request tree data from server
-        const response = await fetch('/tool/ldap-tree');
-        
-        if (!response.ok) {
-          throw new Error(`LDAP Tree API error: ${response.status}`);
-        }
-        
-        const data = await response.json();
-        
-        if (data && typeof data === 'object') {
-          console.log('LDAP tree data received successfully');
-          
-          // Sort the data hierarchically
-          sortRecursively(data);
-          
-          // Save to localStorage for future visits
-          localStorage.setItem('ldapTree', JSON.stringify(data));
-          
-          // Update the UI
-          tree.value = data;
-        } else {
-          console.error('Invalid LDAP tree data format:', typeof data);
-        }
-      } catch (error) {
-        console.error('Failed to fetch LDAP tree data:', error);
-      } finally {
+      /**
+       * Read the top of the tree anew; branches are closed
+       */
+      const getTreeData = async () => {
+        if (loading.value) return;
+        loading.value = true;
+        const data = await attempt(() => readBranch('', false));
         loading.value = false;
-      }
-    };
-    
-    return {
-      tree,
-      loading,
-      makeFolder,
-      getTreeData
-    };
-  }
-});
+        if (!data) return; // keep what is shown
+        tree.value = { ...data, isOpen: true };
+        save();
+      };
 
-// Register the tree item component
-app.component('ldap-tree-item', LdapTreeItem);
+      const saved = loadTree('ldapTree');
+      if (saved) tree.value = saved;
+      else getTreeData();
 
-// Mount the app to the DOM
-app.mount('#ldap-tree');
+      return {
+        tree,
+        state,
+        loading,
+        getTreeData
+      };
+    }
+  });
+
+  app.component('ldap-tree-item', LdapTreeItem);
+  app.mount('#ldap-tree');
+}

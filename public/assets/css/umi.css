@@ -202,6 +202,9 @@ aside, main {
 
    ------------------------------- */
 
+/* hide what Vue has not filled in yet */
+[v-cloak] { display: none; }
+
 /* LDAP tree */
 .ldap-tree-item {
     cursor: pointer;
@@ -219,6 +222,10 @@ ul.ldap-tree {
     padding-left: 1em;
     padding-right: 0.5em;
     list-style-type: none;
+}
+/* IPAM is deep: do not let the text shrink with each level */
+#ipam-tree ul.ldap-tree {
+    font-size: .98em;
 }
 
  /* ---------------------------------------------------

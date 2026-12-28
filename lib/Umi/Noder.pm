@@ -309,48 +309,6 @@ sub as_json {
   return @vue;
 }
 
-=head2 as_json_vue
-
-method to print the object as hash, ready to be processed to JSON used
-in Vuejs tree example
-
-=cut
-
-sub as_json_vue {
-  my $self  = shift;
-  my $map   = shift // sub { shift; @_ };
-  my $hroot = [];
-  my @ar;
-
-  push @ar, [ '', $self, $hroot ];
-  while (my $e = shift @ar) {
-    if ($e->[1]->has_subnodes) {
-      my $ch = [];
-      push @{$e->[2]}, { name     => $e->[0],
-			 dn       => $e->[1]->dn,
-			 isOpen   => \0,
-			 children => $ch };
-      while (my ($k, $v) = each %{$e->[1]->{subnode}}) {
-	push @ar, [ $k, $v, $ch ];
-      }
-    } else {
-      push @{$e->[2]}, { name => $e->[0], dn => $e->[1]->dn };
-    }
-  }
-  # use Data::Printer;
-  # p $hroot->[0]->{children}[0];
-  # use Logger;
-  # log_debug{ np( $hroot ) };
-  # my @sorted = sort { $a->{name} cmp $b->{name} } @{$hroot->[0]{children}[0]{children}};
-  # log_debug { np( @sorted ) };
-  # my $return = { name     => $hroot->[0]->{children}->[0]->{name},
-  # 		 children => \@sorted };
-  # return $return;
-
-  $hroot->[0]{children}[0]{isOpen} = \1;
-  return $hroot->[0]{children}[0];
-}
-
 sub as_json_ipa {
   my $self   = shift;
   my $resolv = shift // 0;
