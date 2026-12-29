@@ -59,7 +59,6 @@
 	  %           jid => 'lightbulb',
 	  %           ip => 'network-wired',
 	  %           mac => 'barcode',
-	  %           sn => 'qrcode',
 	  %           telephone => 'phone',
 	  %           pgp => 'lock', };
 	  % for my $k (sort(keys(%$b))) {

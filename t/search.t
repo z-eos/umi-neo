@@ -1,7 +1,7 @@
 # -*- mode: cperl; eval: (follow-mode 1); -*-
 #
 # the search field: filters as typed (B89), LDAP errors on the page
-# (B88), a DN without a filter (B91)
+# (B88), a DN without a filter (B91), the searches of the menu (B90)
 
 use Mojo::Base -strict, -signatures;
 
@@ -52,6 +52,14 @@ subtest '"by" searches take a value' => sub {
   common('search_by_name', 'boss');
   is_deeply dns(), [ "uid=boss,$P" ], 'by name';
   is problem(), undef, '... no message';
+
+  # each of the menu has its search (B90): the name is not left as the base DN
+  my @by = $t->tx->res->dom->find('button[value^="search_by_"]')->map('attr', 'value')->uniq->each;
+  ok @by > 1, 'searches in the menu: ' . scalar @by;
+  foreach my $by (@by) {
+    common($by, '00:11:22:33:44:55');
+    ok ! ( grep { $_->[1] eq $by } @{ fake_ldap->calls('search') } ), "$by: in a real base";
+  }
 };
 
 subtest 'LDAP errors (B88)' => sub {
