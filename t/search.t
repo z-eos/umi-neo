@@ -236,6 +236,31 @@ subtest 'one dialog of each kind (R16)' => sub {
   is_deeply [ grep { ! $dom->at($_->{'data-bs-target'}) } @item ], [], '... and open an existing dialog';
 };
 
+subtest 'one form for the menus (R20)' => sub {
+  my $J   = "uid=jdoe,ou=People,$D";
+  my $svc = "uid=jdoe\@example.org,authorizedService=mail\@example.org,$J";
+  local $S->{dir}->{$_}->{userPassword} = '{SSHA}x' foreach $J, $svc;
+  search('/search/common', ldap_subtree => $J);
+  my $dom = $t->tx->res->dom;
+  my %id;
+  $id{$_}++ foreach grep { /^dropdownMenuActions/ } @{ $dom->find('[id]')->map( attr => 'id' ) };
+  ok keys %id > 1 && ! ( grep { $_ > 1 } values %id ), 'ids of the menus are not repeated';
+  is $dom->find('#searchresult form')->size, 0, 'the entries have no forms';
+  is $dom->find('form#search-item [name=csrf_token]')->size, 1, 'one form with one token';
+
+  # the button of an entry, sent as a browser does
+  my $press = sub ($dn, $name) {
+    my ($b) = grep { $_->{value} eq $dn } $dom->find("button[form=search-item][name=$name]")->each;
+    return $t->post_ok( $b->{formaction} // $dom->at('#search-item')->{action}, form => { csrf_token => $tok, $name => $dn } )->status_is(200);
+  };
+  $press->($svc, 'dn_to_modify')->element_exists(qq{[name=dn_to_modify][value="$svc"]}, 'modify: this entry');
+  $press->($svc, 'ldap_subtree');
+  is_deeply dns(), [$svc], 'subtree: from this entry down';
+  $press->($svc, 'pwd_chg_dn')->element_exists(qq{[name=pwd_chg_dn][value="$svc"]}, 'password: this entry');
+  $t->element_exists('[name=pwd_chg_rdn][value="jdoe@example.org"]', '... its login')
+    ->element_exists('[name=pwd_chg_svc][value="mail@example.org"]', '... its service');
+};
+
 subtest 'Modify DN with empty fields (B108)' => sub {
   my $E = "cn=a\\,b,ou=sort,$D";
   my @case = ( [ { newrdn => 'cn=n', newsuperior => '' },        [ 'cn=n',     undef ], 'the place stays' ],

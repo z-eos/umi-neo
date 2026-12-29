@@ -76,6 +76,12 @@
 %= include 'protected/search/common-pages'
 </div>
 
+%# the form of all menu items and subtree buttons: each button names it and
+%# brings its own address and DN
+%= form_for '/search/common' => (id => 'search-item', class => 'injectable-form', method => 'POST') => begin
+  %= csrf_field
+% end
+
 %# vh-100 is important, without it dropwown are not shown for collapsed rows
 <div id="searchresult" class="container-fluid px-0 pb-3">
 
@@ -115,15 +121,12 @@
 	  </button>
 	  %# BURGER MENU
 	  %# if ( $e->dn !~ /$re/ ) {
-	    %= include 'protected/search/common-menu', e => $e, kind => $look->{kind}
+	    %= include 'protected/search/common-menu', e => $e, i => $i, kind => $look->{kind}
 	  %# }
 
 	  %# ICO after BURGER MENU
 	  % my $re_accesslog = app->{cfg}->{ldap}->{accesslog};
-	  %= form_for '/search/common' => (class => "injectable-form", method => 'POST') => begin
-	    %= csrf_field
-	    %= hidden_field 'ldap_subtree' => $root_usr_dn ne '' ? $root_usr_dn : $e->dn
-	    <button type="submit" class="btn border-0"
+	    <button type="submit" form="search-item" name="ldap_subtree" value="<%= $root_usr_dn ne '' ? $root_usr_dn : $e->dn %>" class="btn border-0"
 		    % if ($root_usr_dn ne '') {
 		    title="Click to get whole root object subtree"><i class="fa-solid fa-user-tag"></i>
 		    % } elsif ($e->dn =~ /^.*,$re_accesslog$/)
@@ -133,13 +136,9 @@
 		      ><i class="fa-solid fa-shapes"></i>
 		    % }
 	    </button>
-	  % end
 
 	  %# REWRITTEN DN with ICO
-	  %= form_for '/search/common' => (class => "injectable-form", method => 'POST') => begin
-	    %= csrf_field
-	  %= hidden_field 'ldap_subtree' => $e->dn
-	    <button type="submit" class="btn px-0 fw-bold border-0 text-<%= $col %>-emphasis" title="Click to get branch object subtree"
+	    <button type="submit" form="search-item" name="ldap_subtree" value="<%= $e->dn %>" class="btn px-0 fw-bold border-0 text-<%= $col %>-emphasis" title="Click to get branch object subtree"
 		    style="margin-left: <%= 1.2 * $look->{indent} %>rem">
 	      % if ( scalar @dn_ico ) {
 	      % my $svc = app->{cfg}->{ldap}->{authorizedService}->{$dn_ico[0]} // {};
@@ -164,7 +163,6 @@
 	      % }
 	      <%= h_rewrite_dn($e->dn,'<i class="fa-solid fa-square fa-2xs text-secondary text-opacity-50 mx-2"></i>') %>
 	    </button>
-	  % end
 	</div>
 	% for my $state (@{$look->{states}}) {
 	  <span class="badge text-bg-danger ms-2 align-middle umi-state"><i class="fa-solid <%= $state->{icon} %> me-1"></i><%= $state->{text} %></span>

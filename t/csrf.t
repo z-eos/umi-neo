@@ -86,10 +86,10 @@ subtest 'the token is not form data' => sub {
   $t->post_ok('/login' => form => { username => 'jdoe', password => 'secret' })->status_is(302);
   my $tok = token($t);
 
-  # the search page's menu button: its form as rendered
+  # the search page's menu button: what it and its form send
   $t->get_ok('/search/common?search_filter=(cn=ng1)&ldap_subtree=ou=Netgroups,dc=example,dc=org')->status_is(200);
-  my $f = $t->tx->res->dom->at('form[action="/netgroup/new"]');
-  my %f = map { $_->{name} => $_->{value} } $f->find('input')->each;
+  my $dom = $t->tx->res->dom;
+  my %f = map { $_->{name} => $_->{value} } $dom->at('button[formaction="/netgroup/new"]'), $dom->find('#search-item input')->each;
   is_deeply [ sort keys %f ], [ qw( csrf_token dn_to_modify_netgr ) ], 'menu button "modify netgr"';
 
   # opening an entry in its edit form is not a submit of that form
