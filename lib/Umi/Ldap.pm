@@ -1188,7 +1188,7 @@ sub all_users {
 
 =head2 ldif_read
 
-  $res = $ldap->ldif_read($ldif);
+  $res = $ldap->ldif_read($ldif [, $allowed]);
 
 Write the records of I<$ldif>, characters or UTF-8 bytes. All of it is
 read first: if a record is malformed, nothing is written. Then the
@@ -1199,6 +1199,9 @@ A value to be read from a file or a URL (C<attr:E<lt> file:///PATH>,
 RFC 2849) is refused as malformed: it would be read on the server, with
 the rights of Umi.
 
+I<$allowed> is called with the DN of each record, and the new entry above
+it, if any. If it returns false for one of them, nothing is written.
+
 Returns C<{ debug =E<gt> { status =E<gt> [ messages ] } }>: a card for
 each record written, see L</add, modify, delete, moddn>, one for the
 record refused, and a list of the records not tried.
@@ -1206,7 +1209,7 @@ record refused, and a list of the records not tried.
 =cut
 
 sub ldif_read {
-  my ($self, $ldif) = @_;
+  my ($self, $ldif, $allowed) = @_;
   return { debug => { error => [ $self->refused('LDIF import' => '') ] } } if $READ_ONLY;
 
   utf8::encode($ldif) if utf8::is_utf8($ldif);	# from a form field: characters
@@ -1227,6 +1230,11 @@ sub ldif_read {
   $l->done;
   return { debug => { error => \@malformed } } if @malformed;
   return { debug => { error => [ 'There are no records in the LDIF' ] } } if ! @entries;
+
+  my @refused = $allowed ? grep { ! $allowed->($_) }
+    map { ( $_->dn, grep { length } $_->changetype =~ /^modr?dn$/ ? $_->get_value('newsuperior') // '' : () ) } @entries : ();
+  return { debug => { error => [ map { Umi::Html->fmt( 'You are not allowed to change <mark>%s</mark>, <b>nothing is written</b>', $_ ) } @refused ] } }
+    if @refused;
 
   while ( my $entry = shift @entries ) {
     my ($done, $rows) = $self->_ldif_rows($entry);

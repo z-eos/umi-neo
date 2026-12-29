@@ -113,6 +113,15 @@ sub _back_to_search ($self) {
 			     ->query( Mojo::Parameters->new($query // '') ) );
 }
 
+# 403 page for the action $what (delete, block, ...) on $dn, if the role
+# ranks below the one of its owner, see h_is_authorized; undef: go on
+sub _refuse ($self, $what, $dn, $tree = 0) {
+  return undef if $self->h_is_authorized($dn, $self->ldap, $tree);
+  $self->render(template => 'not_allowed', status => 403,
+		debug => { warn => [ "attempt to $what dn: $dn" ] });
+  return 1;
+}
+
 sub delete ($self) {
   my %debug;
   my $p = $self->req->params->to_hash;
@@ -120,11 +129,7 @@ sub delete ($self) {
 
   my $ldap = $self->ldap;
 
-  my $auth = $self->h_is_authorized($p->{delete_dn}, $ldap);
-
-  return $self->render(template => 'not_allowed', status => 403,
-		       debug => { warn => ['attempt to delete dn: ' . $p->{delete_dn}]})
-    unless $auth;
+  return if $self->_refuse(delete => $p->{delete_dn}, 1);
 
   # for dot1x-eap-*** services, first we need modify relevant RADIUS group/profile
   my ($msg, $search_arg, $entry, @group);
@@ -158,13 +163,17 @@ sub delete ($self) {
 
 =head1 moddn
 
-Rename the entry given by "DN" on the server.
+Rename the entry given by "DN" on the server. The role must allow to
+change the entry and the new entry above it.
 
 =cut
 
 sub moddn ($self) {
   my $par = $self->req->params->to_hash;
   # $self->h_log($par);
+
+  return if $self->_refuse(rename => $par->{src_dn}, 1);
+  return if $self->_refuse('move an entry to' => $par->{newsuperior});
 
   my $ldap = $self->ldap;
   my $msg = $ldap->moddn($par);
@@ -194,6 +203,7 @@ sub fire ($self) {
 
   return $self->render(template => 'protected/home') unless $p->{fire_dn};
   return $self->_own_account if $self->_is_own_account($p->{fire_dn});
+  return if $self->_refuse(fire => $p->{fire_dn}, 1);
 
   my $ldap = $self->ldap;
 
@@ -338,6 +348,7 @@ sub block ($self) {
 
   return $self->render(template => 'protected/home') unless $p->{block_dn};
   return $self->_own_account if $self->_is_own_account($p->{block_dn});
+  return if $self->_refuse(block => $p->{block_dn}, 1);
 
   my $ldap = $self->ldap;
 
@@ -404,7 +415,8 @@ sub block ($self) {
 
 =head1 ldif_import
 
-import LDIF record or file
+import LDIF record or file; if a record changes an entry the role may
+not change, nothing is written
 
 =cut
 
@@ -425,7 +437,8 @@ sub ldif_import ($self) {
 
   my $ldap = $self->ldap;
 
-  my $res = $ldap->ldif_read(defined $p->{file} && $p->{file} ne '' ? $p->{file} : $p->{ldif} );
+  my $res = $ldap->ldif_read(defined $p->{file} && $p->{file} ne '' ? $p->{file} : $p->{ldif},
+			     sub ($dn) { $self->h_is_authorized($dn, $ldap) } );
 
   $self->stash(debug => $res->{debug});
 
@@ -666,6 +679,9 @@ sub pwdgen ($self) {
   return $self->render( template => 'protected/tool/pwdgen', status => 403,
 			debug => { error => [ 'USERDEFINED is for the roles admin and coadmin only. Nothing is changed.' ] } )
     if ( $par->{pwd_alg} // '' ) eq 'alg-userdefined' && ! $self->is_role('admin,coadmin', {cmp => 'or'});
+
+  return if exists $par->{pwd_chg_dn} && ! exists $par->{pwd_vrf}
+    && $self->_refuse('set the password of' => $par->{pwd_chg_dn});
 
   # a new password would unblock the account (S25)
   if ( exists $par->{pwd_chg_dn} && ! exists $par->{pwd_vrf} && ! $self->is_role('admin,coadmin', {cmp => 'or'}) ) {
@@ -977,10 +993,7 @@ sub modify ($self) {
   ##############################################
   # check for permissions to modify the object #
   ##############################################
-  my $auth = $self->h_is_authorized($p->{dn_to_modify});
-  # $self->h_log($auth);
-  return $self->render(template => 'not_allowed', status => 403,
-		       debug => { warn => ['attempt to modify dn: ' . $p->{dn_to_modify}]}) unless $auth;
+  return if $self->_refuse(modify => $p->{dn_to_modify});
 
   my $v = $self->validation;
   return $self->render(template => 'protected/tool/modify') unless $v->has_data;
@@ -1598,6 +1611,7 @@ sub profile_modify ($self) {
       }
     } $e->attributes;
     $dn = $e->dn;
+    return if $self->_refuse(modify => $dn);
   }
 
   # $self->h_log($from_ldap);
@@ -2064,6 +2078,7 @@ sub groups ($self) {
   if ( exists $p->{group} ) {
     $p->{group} = ref($p->{group}) eq 'ARRAY' ? $p->{group} : [ $p->{group} ];
   }
+  return if $self->_refuse('change the groups of' => $p->{dn_to_group});
   $self->h_log($self->h_get_rdn_val($p->{dn_to_group}));
   $self->stash( dn_to_group => $p->{dn_to_group} );
 

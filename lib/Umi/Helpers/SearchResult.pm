@@ -5,12 +5,13 @@ package Umi::Helpers::SearchResult;
 use Mojo::Base 'Mojolicious::Plugin';
 
 use Umi::Html;
-use Mojo::Util qw( b64_decode );
+use Mojo::Util qw( b64_decode trim );
 
 use Umi::Constants qw( DNS UMIAUTH );
 
 use Encode qw(decode_utf8);
 use Net::DNS;
+use Net::LDAP::Util qw( ldap_explode_dn escape_dn_value );
 
 use POSIX qw(strftime);
 
@@ -144,7 +145,7 @@ returns undef if it doesn't
 
 =head2 h_is_authorized
 
-  $ok = $c->h_is_authorized($dn [, $ldap]);
+  $ok = $c->h_is_authorized($dn [, $ldap [, $tree]]);
 
 Return 1 if the session user may change I<$dn>, 0 otherwise.
 
@@ -152,20 +153,56 @@ I<$dn> belongs to the user whose root entry (C<uid=X,acc_root>) it is
 in. The session role must rank equal to or above that user's role;
 ranks come from C<UMIAUTH> in L<Umi::Constants>, lower is stronger.
 A user without a role, or with a role not in C<UMIAUTH>, ranks below
-every ranked role.
+every ranked role. The own account may always be changed.
 
-Returns 1 when I<$dn> is outside any user's subtree. Returns 0 when
-the owner's role cannot be determined: LDAP error, several roles, or no
-LDAP connection. I<$ldap> defaults to the connection of the request,
-C<< $c->ldap >>.
+An entry of C<system_role> (C<cn=ROLE,...>) ranks as the role it gives:
+who changes it, makes others ROLE.
+
+With I<$tree> true the action concerns everything below I<$dn> too: an
+entry above C<acc_root> or C<system_role>, or one of these, is for the
+role admin only.
+
+Returns 1 for any other I<$dn>. Returns 0 when I<$dn> can not be parsed
+and when the owner's role cannot be determined: LDAP error, several
+roles, or no LDAP connection. I<$ldap> defaults to the connection of
+the request, C<< $c->ldap >>.
 
 =cut
 
-  $app->helper( h_is_authorized => sub {
-		 my ($self, $dn, $ldap) = @_;
+  # names slapd accepts for the attributes our DNs are made of
+  my %rdn_type = ( userid                 => 'uid', '0.9.2342.19200300.100.1.1'  => 'uid',
+		   domaincomponent        => 'dc',  '0.9.2342.19200300.100.1.25' => 'dc',
+		   organizationalunitname => 'ou',  '2.5.4.11'                   => 'ou',
+		   organizationname       => 'o',   '2.5.4.10'                   => 'o',
+		   commonname             => 'cn',  '2.5.4.3'                    => 'cn' );
 
-		 my $owner = $self->h_get_root_uid_val($dn // '');
-		 return 1 unless defined $owner;
+  # RDNs of $dn from the top down, [ { type => value }, ... ]; undef if it
+  # can not be parsed. slapd ignores the case and extra spaces of a value
+  my $rdns = sub {
+    my $dn = ldap_explode_dn(shift, casefold => 'lower') or return undef;
+    my @r;
+    foreach my $rdn (reverse @$dn) {
+      my %h;
+      while ( my ($type, $value) = each %$rdn ) {
+	return undef if ref $value;	# #hex, a BER value
+	$h{ $rdn_type{$type} // $type } = lc trim($value) =~ s/\s+/ /gr;
+      }
+      push @r, \%h;
+    }
+    return \@r;
+  };
+
+  # do the first RDNs, as many as both have, match
+  my $same = sub {
+    my ($x, $y) = @_;
+    my $n = @$x < @$y ? @$x : @$y;
+    my $str = sub { my $h = shift; join "\0", map { "$_=$h->{$_}" } sort keys %$h };
+    return ! grep { $str->($x->[$_]) ne $str->($y->[$_]) } 0 .. $n - 1;
+  };
+
+  $app->helper( h_is_authorized => sub {
+		 my ($self, $dn, $ldap, $tree) = @_;
+		 return 1 unless length($dn // '');
 
 		 my $deny = sub {
 		   $self->log->info(sprintf("h_is_authorized: %s (%s) denied on %s: %s",
@@ -174,19 +211,44 @@ C<< $c->ldap >>.
 		   return 0;
 		 };
 
-		 $ldap //= $self->ldap;
-		 return $deny->('no LDAP connection') unless defined $ldap;
-
-		 my ($role, $err) = @{ $ldap->get_role($owner) };
-		 return $deny->("role of $owner: $err") if defined $err;
+		 my $it = $rdns->($dn) or return $deny->('malformed DN');
 
 		 my $rank   = UMIAUTH->{role};
 		 my $lowest = 1 + (sort { $b <=> $a } values %$rank)[0];
 		 my $mine   = $rank->{ $self->session('role') // '' } // $lowest;
+
+		 my ($owner, $role, $err);
+		 foreach ( [ acc_root => 'uid' ], [ system_role => 'cn' ] ) {
+		   my ($base, $type) = @$_;
+		   $base = $app->{cfg}->{ldap}->{base}->{$base} // next;
+		   my $top = $rdns->($base) // next;
+		   next unless $same->($it, $top);
+		   if ( @$it <= @$top ) {
+		     return $deny->("admins are below it") if $tree && $mine > $rank->{admin};
+		   } elsif ( $type eq 'uid' ) {
+		     $owner = $it->[@$top]->{uid};
+		   } else {
+		     $role = $it->[@$top]->{cn};
+		   }
+		 }
+		 return 1 unless defined $owner || defined $role;
+
+		 if ( defined $owner ) {
+		   return 1 if $owner eq lc( $self->session('uid') // '' );	# the own account
+		   $ldap //= $self->ldap;
+		   return $deny->('no LDAP connection') unless defined $ldap;
+		   # memberUid is case sensitive, a DN is not: as it is stored
+		   my $e = $ldap->search({ base  => sprintf('uid=%s,%s', escape_dn_value($owner), $app->{cfg}->{ldap}->{base}->{acc_root}),
+					   scope => 'base', attrs => [ 'uid' ] })->entry;
+		   $owner = ( grep { lc trim($_) =~ s/\s+/ /gr eq $owner } $e ? $e->get_value('uid') : () )[0] // $owner;
+		   ($role, $err) = @{ $ldap->get_role($owner) };
+		   return $deny->("role of $owner: $err") if defined $err;
+		 }
+
 		 my $theirs = defined $role ? $rank->{$role} // $lowest : $lowest;
 
 		 return 1 if $mine <= $theirs;
-		 return $deny->(sprintf("owner %s has role %s", $owner, $role));
+		 return $deny->(defined $owner ? "owner $owner has role $role" : "it gives the role $role");
 	       });
 
 
