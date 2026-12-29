@@ -108,6 +108,7 @@ subtest 'the token is not form data' => sub {
   # a submitted form: the token is not an attribute
   foreach ( [ '/tool/modify', dn_to_modify => $R, title => 'x', l => 'Kyiv' ],
 	    [ '/profile/modify', uid_to_modify => 'boss', givenName => 'Big', sn => 'Boss', title => 'x', l => 'Kyiv',
+	      mail => 'boss@example.org',
 	      umiUserDateOfEmployment => '2020-01-01', umiUserGender => 1, umiUserCountryOfResidence => 'UA',
 	      jpegPhoto => { content => '', filename => '' } ] ) {
     my ($path, %p) = @$_;

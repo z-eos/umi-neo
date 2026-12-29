@@ -35,9 +35,9 @@
   %# required fields, as in Umi::Controller::NewSvc: field => the service that
   %# requires it, '' is each service with this field
   % my %required = (
-  %   associatedDomain => '', radiusGroupName => '',
+  %   associatedDomain => '', radiusGroupName => '', userCertificate_binary => '',
   %   sshKeyFile => 'ssh-acc', sshKeyText => 'ssh-acc',
-  %   map { $_ => 'ovpn' } qw(umiOvpnAddDevOS umiOvpnAddDevType umiOvpnCfgIfconfigPush userCertificate_binary)
+  %   map { $_ => 'ovpn' } qw(umiOvpnAddDevOS umiOvpnAddDevType umiOvpnCfgIfconfigPush)
   % );
   % foreach my $fld (sort(keys(%$f))) {
     % my $fld_label = $fld =~ s/^umiOvpn(?:Cfg|Add)//r;

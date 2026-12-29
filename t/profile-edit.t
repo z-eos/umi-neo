@@ -1,7 +1,7 @@
 # -*- mode: cperl; eval: (follow-mode 1); -*-
 #
-# phone numbers and IM addresses in the profile edit form (B8), OpenVPN
-# iroute in the new service form (B7)
+# phone numbers, IM (B8) and email addresses (B119) in the profile edit
+# form, OpenVPN iroute in the new service form (B7)
 
 use Mojo::Base -strict, -signatures;
 
@@ -16,6 +16,7 @@ my $R = 'uid=boss,ou=People,dc=example,dc=org';
 my $t = Test::Umi->new(ldap => sub ($S) {
   $S->{dir} = directory($S);
   %{ $S->{dir}->{$R} } = ( %{ $S->{dir}->{$R} }, givenName => 'Big', sn => 'Boss', title => 'CEO', l => 'Kyiv',
+			   mail => 'boss@example.org',
 			   umiUserGender => 1, umiUserCountryOfResidence => 'UA',
 			   umiUserDateOfEmployment => '20200101000000Z' );
 });
@@ -80,6 +81,22 @@ subtest 'IM addresses' => sub {
   is_deeply edit(undef, [ $X, $Y ], umiUserIm => ''), { delete => { umiUserIm => [] } }, 'field cleared: all removed';
   is_deeply edit(undef, [ $X ], umiUserIm => ", $X,, $Y ,"), { replace => { umiUserIm => [ $X, $Y ] } }, 'empty items ignored';
   is_deeply edit(undef, [ $X ], umiUserIm => $X), undef, 'untouched';
+};
+
+subtest 'email addresses' => sub {
+  my ($M, $N) = qw( boss@example.org big.boss@example.org );
+  my $e = $S->{dir}->{$R};
+  for ( [ [ $M ], $N => [ $N ], 'changed' ], [ [ $M ], "$M, $N" => [ $N, $M ], 'one added' ],
+	[ [ $M, $N ], $N => [ $N ], 'one removed' ], [ [ $M, $N ], "$M, $N" => undef, 'untouched' ],
+	[ [ $M, $N ], ' , ' => undef, 'none: refused' ] ) {
+    my ($was, $in, $want, $name) = @$_;
+    $e->{mail} = $was;
+    is_deeply edit(undef, undef, mail => $in), $want && { replace => { mail => $want } }, $name;
+  }
+  $t->content_like(qr/Email is required/, '... with the message');
+  $e->{mail} = [ $M, $N ];
+  $t->get_ok('/profile/modify/boss')->element_exists(qq{input[name="mail"][value="$M, $N"]}, 'the form shows all of them');
+  $e->{mail} = $M;
 };
 
 subtest 'OpenVPN iroute' => sub {

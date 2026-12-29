@@ -65,7 +65,7 @@
     % h_log $i; h_log $hosts->[$i]; h_log $memberUid->[$i];
 
     % $class = '" id="to-clone';
-    % if ( h_is_empty_nested_arr($hosts) )
+    % if ( h_is_empty_nested_arr($hosts) && h_is_empty_nested_arr($memberUid) )
     % {
       % $opts_h = $hosts_orig;
       % $opts_m = $memberUid_orig;
@@ -147,12 +147,10 @@
 % if ( stash->{'mojo.validation'}->{error} ) {
   <script>
    % while (my ($k, $v) = each %{stash->{'mojo.validation'}->{error}}) {
-     $('#<%= $k %>').addClass('is-invalid').after('<div id="<%= $k %>ValidationFeedback" class="invalid-feedback font-monospace"></div>');
-     % if (scalar(@$v) == 1) {
-     $('#<%= $k %>ValidationFeedback').text('<%= $v->[0] %>');
-     % } else {
-     $('#<%= $k %>ValidationFeedback').text('is not <%= $v->[0] %>: <%= $v->[2] %>');
-     % }
+     %# not $('#...'): [ ] of hosts[0] are special in a selector
+     % my $msg = @$v == 1 ? $v->[0] : "is not $v->[0]: $v->[2]";
+     $(document.getElementById('<%= $k %>')).addClass('is-invalid')
+       .after($('<div class="invalid-feedback font-monospace"></div>').text(<%== Mojo::JSON::encode_json($msg) %>));
    % }
   </script>
 % }

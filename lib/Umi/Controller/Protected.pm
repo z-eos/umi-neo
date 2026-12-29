@@ -1477,16 +1477,18 @@ sub profile_new ($self) {
   my $re_date = qr/^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
   $v->required('givenName')->like($re_name);
   $v->required('sn')->like($re_name);
-  $v->required('title');
+  $v->required('title', 'not_empty');
   $v->required('mail', 'not_empty');
   $v->required('umiUserDateOfEmployment')->like($re_date);
   ### $v->required('umiUserDateOfBirth')->like($re_date);
-  $v->required('l');
-  $v->required('umiUserGender');
+  $v->required('l', 'not_empty');
+  $v->required('umiUserGender', 'not_empty');
   $v->required('umiUserCountryOfResidence', 'not_empty');
 
   $v->error(givenName => ['Required, can contain alfanumeric characters and dash, first letter capital']) if $v->error('givenName');
   $v->error(sn => ['Required, can contain alfanumeric characters and dash, first letter capital']) if $v->error('sn');
+  $v->error(title => ['Title is required']) if $v->error('title');
+  $v->error(umiUserDateOfEmployment => ['Employment date is required, yyyy-MM-dd']) if $v->error('umiUserDateOfEmployment');
   $v->error(l => ['City is required']) if $v->error('l');
   $v->error(mail => ['Email is required']) if $v->error('mail');
   $v->error(umiUserCountryOfResidence => ['Country is required']) if $v->error('umiUserCountryOfResidence');
@@ -1590,8 +1592,8 @@ sub profile_new ($self) {
 
 modification of profile
 
-telephoneNumber and umiUserIm are comma separated lists in the form, and
-all their values are saved as they are in it. Phone numbers are checked
+mail, telephoneNumber and umiUserIm are comma separated lists in the
+form, and all their values are saved as they are in it. Phone numbers are checked
 (L<Umi::Helpers::Common/h_telephonenumber>) unless the field was not
 touched.
 
@@ -1614,6 +1616,7 @@ sub profile_modify ($self) {
 		   givenName
 		   jpegPhoto
 		   l
+		   mail
 		   sn
 		   telephoneNumber
 		   title
@@ -1643,12 +1646,10 @@ sub profile_modify ($self) {
   if ($search->count) {
     $e = $search->entry;
     %$from_ldap = map {
-      if ( $_ eq 'mail' || $_ eq 'jpegPhoto' ) {
+      if ( $_ eq 'jpegPhoto' ) {
 	$_ => $e->get_value($_);
-      } elsif ( $_ eq 'telephoneNumber' || $_ eq 'umiUserIm' ) {
-	#############################################################################
-	# telephoneNumber and umiUserIm attributes values are treated as array refs #
-	#############################################################################
+      } elsif ( $_ eq 'mail' || $_ eq 'telephoneNumber' || $_ eq 'umiUserIm' ) {
+	# all values, as array refs
 	$_ => $e->get_value($_, asref => 1);
       } else {
 	# deprecated $_ => utf8::is_utf8($e->get_value($_)) ? $e->get_value($_) : decode_utf8($e->get_value($_));
@@ -1678,13 +1679,10 @@ sub profile_modify ($self) {
     }
   }
 
-  if ( exists $from_form->{umiUserIm} && $from_form->{umiUserIm} ne '' ) {
-    my @im = split /\s*,\s*/, $from_form->{umiUserIm};
-    @im = grep { $_ ne '' } map { s/[\s]+//gr } @im;
+  foreach my $n (qw( mail umiUserIm )) {
+    next unless length( $from_form->{$n} // '' );
     my %t;
-    $t{$_} = 1 foreach (@im);
-    @im = keys %t;
-    $from_form->{umiUserIm} = \@im;
+    $from_form->{$n} = [ grep { $_ ne '' && ! $t{$_}++ } map { s/\s+//gr } split /,/, $from_form->{$n} ];
   }
 
   $self->stash(from_form => $from_form);
@@ -1698,11 +1696,8 @@ sub profile_modify ($self) {
   unless (keys %$from_form > 1) {
     foreach (@$attrs) {
       next if $_ eq 'jpegPhoto';
-      if ( $_ eq 'telephoneNumber' || $_ eq 'umiUserIm' ) {
-	###############################################################
-	# telephoneNumber and umiUserIm attributes values are stings, #
-	# form field assumes comma delimited string		      #
-	###############################################################
+      if ( $_ eq 'mail' || $_ eq 'telephoneNumber' || $_ eq 'umiUserIm' ) {
+	# the form field is a comma separated list
 	$self->req->params->merge( $_ => join(', ', @{$from_ldap->{$_}}) )
 	  if exists $from_ldap->{$_};
       } elsif ( $_ eq 'umiUserDateOfBirth' || $_ eq 'umiUserDateOfEmployment' || $_ eq 'umiUserDateOfTermination' ) {
@@ -1730,15 +1725,21 @@ sub profile_modify ($self) {
   my $re_date = qr/^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
   $v->required('givenName')->like($re_name);
   $v->required('sn')->like($re_name);
-  $v->required('title');
+  $v->required('title', 'not_empty');
   $v->required('umiUserDateOfEmployment')->like($re_date);
   ### $v->required('umiUserDateOfBirth')->like($re_date);
-  $v->required('umiUserGender');
-  $v->required('l');
-  $v->required('umiUserCountryOfResidence');
+  $v->required('umiUserGender', 'not_empty');
+  $v->required('l', 'not_empty');
+  $v->required('umiUserCountryOfResidence', 'not_empty');
+  $v->required('mail', 'not_empty');
   $v->error( givenName => ['UTF-8 and - characters only'] ) if $v->error('givenName');
   $v->error( sn        => ['UTF-8 and - characters only'] ) if $v->error('sn');
-  $v->error( title     => ['UTF-8 and - characters only'] ) if $v->error('title');
+  $v->error(title => ['Title is required']) if $v->error('title');
+  $v->error(umiUserDateOfEmployment => ['Employment date is required, yyyy-MM-dd']) if $v->error('umiUserDateOfEmployment');
+  $v->error(l => ['City is required']) if $v->error('l');
+  $v->error(mail => ['Email is required']) if $v->error('mail') || ! @{ $from_form->{mail} // [] };
+  $v->error(umiUserCountryOfResidence => ['Country is required']) if $v->error('umiUserCountryOfResidence');
+  $v->error(umiUserGender => ['Gender is required']) if $v->error('umiUserGender');
   $v->error( telephoneNumber => [$phone_err] ) if defined $phone_err;
 
   if ( ! $v->has_error ) {
@@ -1761,7 +1762,7 @@ sub profile_modify ($self) {
     $f{umiUserDateOfTermination} = $self->h_ts_to_generalizedTime($f{umiUserDateOfTermination})
       if exists $f{umiUserDateOfTermination} && $f{umiUserDateOfTermination} ne '';
 
-    # telephoneNumber and umiUserIm are array refs on both sides: a
+    # mail, telephoneNumber and umiUserIm are array refs on both sides: a
     # change replaces all values, an empty list removes the attribute
     my $diff = $self->h_hash_diff( \%l, \%f);
     # $self->h_log($diff);
