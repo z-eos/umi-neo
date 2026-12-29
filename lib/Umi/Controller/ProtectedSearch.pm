@@ -5,11 +5,67 @@ package Umi::Controller::Search;
 use Mojo::Base 'Mojolicious::Controller', -signatures;
 use Mojo::Util qw(b64_encode dumper);
 
-use Net::LDAP::Constant qw( LDAP_NO_SUCH_OBJECT );
+use Net::LDAP::Constant qw( LDAP_NO_SUCH_OBJECT LDAP_SIZELIMIT_EXCEEDED LDAP_TIMELIMIT_EXCEEDED LDAP_ADMIN_LIMIT_EXCEEDED );
+use Net::LDAP::Filter;
 use Net::LDAP::Util qw( escape_dn_value escape_filter_value );
 use Umi::Helpers::SearchResult;
+use Umi::Html;
 
 use Encode qw(decode_utf8);
+
+# why the result $search is empty or not complete, for the search page:
+# { status, text }, or undef if it is neither
+sub _search_problem ($self, $ldap, $search, $search_arg) {
+  my $code = $search->code or return undef;
+  my ($base, $filter) = @$search_arg{qw( base filter )};
+  return $self->_not_a_filter($filter) unless Net::LDAP::Filter->new($filter);
+  my %limit = map { $_ => 1 } LDAP_SIZELIMIT_EXCEEDED, LDAP_TIMELIMIT_EXCEEDED, LDAP_ADMIN_LIMIT_EXCEEDED;
+  return { status => 'warning',
+	   text => 'The list is not complete: the LDAP server stopped at its limit. Please narrow the search.' }
+    if $limit{$code};
+  return { status => 'warning',
+	   text => Umi::Html->fmt('No entry <mark>%s</mark> to search in: it does not exist, or you are not allowed to read it.', $base // '') }
+    if $code == LDAP_NO_SUCH_OBJECT;
+  return { status => 'danger', text => $ldap->err($search, 0, $base)->{html} };
+}
+
+# what is wrong with a filter typed in the search field, undef if nothing
+sub _filter_problem ($self, $filter) {
+  return undef if $filter =~ /^\s*\(/ && Net::LDAP::Filter->new($filter);
+  my $problem = $self->_not_a_filter($filter);
+  $problem->{text} = Umi::Html->fmt('%s Did you mean <mark>(%s)</mark>?', $problem->{text}, $filter)
+    if $filter !~ /^\s*\(/ && Net::LDAP::Filter->new("($filter)");
+  return $problem;
+}
+
+sub _not_a_filter ($self, $filter) {
+  return { status => 'danger',
+	   text => Umi::Html->fmt('<mark>%s</mark> is not an LDAP filter, nothing is searched.', $filter) };
+}
+
+=head1 search_common
+
+  GET|POST /search/common
+
+Search and show the entries found. I<search_base_case> tells what
+I<search_filter> is:
+
+  search_by_*     a value to look for, * allowed
+  search_global   an LDAP filter (RFC 4515) with its parentheses,
+                  searched from ldap.base.dc
+  a DN            the same, searched from this DN; without a
+                  search_filter all entries are shown
+
+or, instead of the two:
+
+  ldap_subtree    DN, show it and everything below it
+  dn_to_history   DN, show its changes from the access log
+
+I<search_scope> is C<sub> by default. With I<no_layout> only the result
+is rendered. A wrong filter is not searched; it, an LDAP error and an
+incomplete result are reported above the list.
+
+=cut
 
 sub search_common  ($self) {
   my (
@@ -37,8 +93,10 @@ sub search_common  ($self) {
   return $self->render( template => 'protected/home' )
     unless ( exists $p->{search_filter} && $p->{search_filter} ne '')
     || exists $p->{no_layout}
-    || exists $p->{ldap_subtree}
-    || exists $p->{dn_to_history} ;
+    || length( $p->{ldap_subtree}  // '' )
+    || length( $p->{dn_to_history} // '' )
+    # a DN alone: the entry itself, e.g. the server buttons of a profile
+    || ( ! exists $p->{search_filter} && ( $p->{search_base_case} // '' ) =~ /=/ );
 
   if ($self->session('debug')) {
     $self->stash( debug => $self->session('debug') );
@@ -145,9 +203,13 @@ sub search_common  ($self) {
 
   $scope = $p->{search_scope} // 'sub';
 
-  $filter4search = $filter_armor eq '' ? sprintf("(%s)", $filter ) : sprintf("&(%s)(|%s)",
-									     $filter,
-									     $filter_armor );
+  # a filter as typed has its parentheses, those built above have not
+  my $typed = $filter eq ( $p->{search_filter} // '' ) && ( $p->{search_base_case} // '' ) !~ /^search_by_/;
+  my $problem = $typed ? $self->_filter_problem($filter) : undef;
+
+  $filter4search = $typed              ? $filter
+    : $filter_armor eq '' ? sprintf("(%s)", $filter )
+    : sprintf("&(%s)(|%s)", $filter, $filter_armor );
 
   # $p->{'filter'} = '(' . $filter . ')';
   $p->{'filter'} = $filter =~ /^\(/ ? $filter : '(' . $filter . ')';
@@ -159,8 +221,14 @@ sub search_common  ($self) {
   $search_arg = { base => $base,
 		  filter => $filter4search,
 		  scope => $scope };
+  return $self->render( template => 'protected/search/common',
+			( exists $p->{no_layout} ? ( layout => undef ) : () ),
+			search_common_params => $p, search_arg => $search_arg, search_problem => $problem,
+			e_info => {}, e_meta => {}, groups => {}, entries => [] )
+    if defined $problem;
   $search = $ldap->search( $search_arg );
   $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
+  $self->stash( search_problem => $self->_search_problem($ldap, $search, $search_arg) );
   # my @dn_s = map { $_->dn } $search->sorted;
   # $self->h_log(\@dn_s);
 
@@ -287,6 +355,7 @@ sub advanced ($self) {
 
   my $search = $ldap->search( $search_arg );
   $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
+  $self->stash( search_problem => $self->_search_problem($ldap, $search, $search_arg) );
 
   # hash to keep aux data like disabled state of the root object for branch/leaf
   my $e_info;

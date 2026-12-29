@@ -28,6 +28,10 @@
   </div>
 </div>
 
+% if ( my $problem = stash('search_problem') ) {
+<div id="search-problem" class="alert alert-<%= $problem->{status} %>" role="alert"><%= $problem->{text} %></div>
+% }
+
 <div class="btn-group mb-2" role="group">
   <button id="toggleAllBtn"
 	  accesskey="t"
@@ -240,7 +244,7 @@
 
 		  % } elsif ( $attr eq 'gidNumber' )
 		  % {
-		    <a href="/search/common?search_filter=gidNumber=<%= $attr_val %>&search_base_case=<%= app->{cfg}->{ldap}->{base}->{group} %>"
+		    <a href="/search/common?search_filter=(gidNumber=<%= $attr_val %>)&search_base_case=<%= app->{cfg}->{ldap}->{base}->{group} %>"
 		       class="btn btn-link btn-sm px-0<%= ' text-danger fw-bold'
 						      if $attr_val eq app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber} %>"
 		    >

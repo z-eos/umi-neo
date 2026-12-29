@@ -204,6 +204,9 @@ sub compare ($self, $dn, %o) {
 sub search ($self, %o) {
   my $S = \%Test::Umi::FakeLDAP::S;
   push @{$S->{calls}}, [ search => $o{base}, $o{filter}, $o{scope} ];
+  # Net::LDAP answers a wrong filter itself, without asking the server
+  return Test::Umi::FakeLDAP::Msg->new(89, 'Bad filter (fake)')
+    if defined $o{filter} && ! Net::LDAP::Filter->new($o{filter});
   return Test::Umi::FakeLDAP::Msg->new($S->{fail_code} // 1, 'search error (fake)')
     if $S->{fail} && $o{base} =~ $S->{fail};
   return Test::Umi::FakeLDAP::Msg->new(32, 'no such object (fake)')
@@ -266,6 +269,7 @@ sub server_error ($self) { $self->{server_error} // '' }
 sub count      ($self) { 0 }
 sub entries    ($self) { () }
 sub entry      ($self, $i = 0) { undef }
+sub sorted     ($self, @a) { () }
 
 package Test::Umi::FakeLDAP::Search;
 

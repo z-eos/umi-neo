@@ -64,10 +64,10 @@ const splitFree = ({ from, to, dhcp, lan }) => {
   return rows;
 };
 
-/** Show the entries an LDAP filter finds; Umi adds the outer parentheses */
+/** Show the entries an LDAP filter finds */
 const showFound = filter => showSearch({
   search_base_case: 'search_global',
-  search_filter: filter.replace(/^\((.*)\)$/s, '$1'),
+  search_filter: filter,
   search_scope: 'sub'
 });
 
