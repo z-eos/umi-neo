@@ -40,7 +40,7 @@
       <!-- Vue.js template for LDAP tree items -->
       <script type="text/x-template" id="item-template">
 	<li>
-	  <div class="ldap-tree-point"> <!-- d-flex align-items-start"> -->
+	  <div class="d-flex align-items-center lh-sm">
 	    <!-- Expand/collapse controls for folders -->
 	    <div class="umi-text-xs me-1 fa-fw flex-shrink-0" role="button" v-if="isFolder"
 		 @click.exact="toggleItem"
@@ -59,7 +59,7 @@
 	    </div>
 	  </div>
 	  <!-- Recursively render child items when folder is open -->
-	  <ul class="font-monospace ldap-tree navbar-nav-scroll" v-if="isFolder && item.isOpen">
+	  <ul class="font-monospace list-unstyled ps-3 pe-2 navbar-nav-scroll" v-if="isFolder && item.isOpen">
 	    <ldap-tree-item
 			    v-for="child in item.children"
 			    :key="child.dn"
@@ -117,7 +117,7 @@
 	</div>
 
 	<!-- LDAP tree component -->
-	<ul class="font-monospace ldap-tree text-secondary" id="ldap-tree">
+	<ul class="font-monospace small text-secondary list-unstyled ps-3 pe-2" id="ldap-tree">
 
 	  <!-- Reload button for LDAP tree -->
 	  <li class="">
@@ -202,7 +202,7 @@
 	  <!-- Vue.js template for IPAM tree items -->
 	  <script type="text/x-template" id="ipam-template">
 	    <li>
-	      <div class="ldap-tree-point" @mouseenter="resolveThis">
+	      <div class="d-flex align-items-center lh-sm" @mouseenter="resolveThis">
 		<!-- Expand/collapse controls, a leaf has only their place -->
 		<div class="umi-text-xs me-1 fa-fw flex-shrink-0" role="button" v-if="isFolder"
 		     @click.exact="toggle(false)"
@@ -243,7 +243,7 @@
 	  </script>
 
 	  <!-- Main IPAM tree container with reload button -->
-	  <ul class="font-monospace text-secondary ldap-tree" id="ipam-tree">
+	  <ul class="font-monospace small text-secondary list-unstyled ps-3 pe-2" id="ipam-tree">
 	    <li class="mb-1">
 	      <button type="button" class="btn btn-secondary btn-sm"
 		      title="reload the tree" @click="getIpaTreeData()">

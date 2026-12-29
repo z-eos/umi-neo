@@ -19,14 +19,14 @@
 	<tbody>
 	  % if ( $c->req->headers->user_agent =~ /hrom/ ) {
 	  <tr>
-	    <td class="" scope="row"><i class="fa-brands fa-chrome mx-2 h4"></i><span class="umi-text-sm"><%= $c->req->headers->user_agent %></span></td>
+	    <td class="" scope="row"><i class="fa-brands fa-chrome mx-2 h4"></i><span class="small"><%= $c->req->headers->user_agent %></span></td>
 	    <td class="fw-bold align-middle">Alt + <kbd class="text-bg-secondary"><em>key</em></kbd></td>
 	    <td class="fw-bold align-middle">Ctrl + Alt + <kbd class="text-bg-secondary"><em>key</em></kbd></td>
 	    <td class="fw-bold align-middle">Alt + <kbd class="text-bg-secondary"><em>key</em></kbd></td>
 	  </tr>
 	  % } elsif ( $c->req->headers->user_agent =~ /irefox|ecko/ ) {
 	    <tr>
-	      <td class="" scope="row"><i class="fa-brands fa-firefox-browser mx-2 h4"></i><span class="umi-text-sm"><%= $c->req->headers->user_agent %></span></td>
+	      <td class="" scope="row"><i class="fa-brands fa-firefox-browser mx-2 h4"></i><span class="small"><%= $c->req->headers->user_agent %></span></td>
 	      <td class="fw-bold align-middle">Alt + Shift + <kbd class="text-bg-secondary"><em>key</em></kbd></td>
 	      <td class="fw-bold align-middle">Ctrl + Alt + <kbd class="text-bg-secondary"><em>key</em></kbd></td>
 	      <td class="fw-bold align-middle">Alt + Shift + <kbd class="text-bg-secondary"><em>key</em></kbd></td>

@@ -18,7 +18,7 @@
     %= label_for givenName => (class => 'input-group-text') => begin
       First<%=  b(h_req_mark) %>/ Last<%=  b(h_req_mark) %> Names
     % end
-    %= text_field 'givenName', class => 'form-control umi-left-input', id => 'givenName', maxlength => "50", placeholder => 'First name, 1 to 50, UTF-8 characters', title => 'First name, 1 to 50, UTF-8 characters'
+    %= text_field 'givenName', class => 'form-control w-25 flex-grow-0', id => 'givenName', maxlength => "50", placeholder => 'First name, 1 to 50, UTF-8 characters', title => 'First name, 1 to 50, UTF-8 characters'
     %= text_field 'sn', class => 'form-control', id => 'sn', maxlength => "50", placeholder => 'Last name, 1 to 50, UTF-8 characters', title => 'Last name, 1 to 50, UTF-8 characters'
   </div>
 
@@ -41,7 +41,7 @@
 
   <div class="input-group mb-3">
     <span class="input-group-text"><i class="fa-solid fa-location-dot"></i><%=  b(h_req_mark) %></span>
-    %= text_field 'l', class => 'form-control umi-left-input', id => 'l', maxlength => "30", placeholder => 'City', title => 'Employee city'
+    %= text_field 'l', class => 'form-control w-25 flex-grow-0', id => 'l', maxlength => "30", placeholder => 'City', title => 'Employee city'
     % my $options = [ ['--- choose COUNTRY ---' => ''],
     %                 map { [ $_ => constant('COUNTRIES')->{$_}->{two} ] } sort(keys(%{constant('COUNTRIES')})) ];
     %= select_field 'umiUserCountryOfResidence' => $options, id => 'umiUserCountryOfResidence', class => 'form-select select2-hosts', title => 'Countries (ISO 3166)'
