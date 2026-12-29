@@ -30,10 +30,6 @@ html,body {
     word-break: break-all;
 }
 
-.umi-font-raleway {
-    font-family: Raleway
-}
-
 .umi-search, .umi-search:active {
     color:  var(--white);
     text-decoration: none;
@@ -45,39 +41,12 @@ html,body {
     text-decoration: none;
 }
 
-.umi-search:visited {
-    color: var(--white);
-    background-color: #8080FF;
-    border-color: #8080FF;
-    text-decoration: none;
-}
-
-.umi-search-padding {
-    padding: 8px 12px;
-}
-
-.table-vcenter td {
-    vertical-align: middle!important;
-}
-
-.umi-text-left {
-    text-align: left;
-}
-
-.umi-text-lg {
-    font-size: 1.33em;
-}
-
 .umi-text-sm {
     font-size: .9em;
 }
 
 .umi-text-xs {
     font-size: .75em;
-}
-
-.umi-text-smaller {
-    font-size: .7em;
 }
 
 .umi-text-tiny {
@@ -88,81 +57,10 @@ html,body {
     font-size: .3em;
 }
 
-.umi-opacity05 {
-    opacity: 0.5;
-}
-
-.umi-opacity02 {
-    opacity: 0.2;
-}
-
-.umi-overflow-x-vis {
-    overflow-x: visible;
-}
-
-.umi-d-none {
-    transition: opacity cubic-bezier(1,-0.03,1,-0.09) 700ms;
-    opacity: 0;
-}
-
-.clear {
-    display: block;
-    clear: both;
-}
-
-.umi-margings-fixer.form-horizontal .form-group {
-    margin-left: 0;
-    margin-right: 0;
-}
-
 #searchby {
     position: relative;
     display: flex;
     flex: 1;
-}
-
-
-.json-controls {
-
-}
-
-.json-controls-item {
-    margin: 5px 15px;
-}
-
-.to-root-object {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    /*  margin: 0; */
-}
-
-.inline-group {
-    display: flex;
-    align-items: center;
-}
-
-.inline-item-fluid {
-    flex-grow: 1;
-    width: 0;
-}
-
-.kludge-minus-700px {
-    max-width: calc(100vw - 700px);
-}
-
-.outmost-wrapper {
-    overflow: hidden;
-    height: 100%;
-}
-
-/* 50px is for hight of header */
-.wrapper {
-    display: flex;
-    width: 100%;
-    align-items: stretch;
-    height: calc(100% - 50px);
 }
 
 aside, main {
@@ -175,8 +73,6 @@ aside, main {
    SIDEBAR LEFT
 
    ------------------------------- */
-
-
 
 /* -------------------------------
 
@@ -202,26 +98,6 @@ ul.ldap-tree {
     padding-right: 0.5em;
     list-style-type: none;
 }
-
- /* ---------------------------------------------------
-
-    FORM: UserAll
-    conditional un/hiding for elements of each service
-
-    --------------------------------------------------- */
-.show-none          .conditional-input                        { display: none; }
-.show-mail          .conditional-input:not(.on-mail)          { display: none; }
-.show-ssh-acc       .conditional-input:not(.on-ssh-acc)       { display: none; }
-.show-comm-acc      .conditional-input:not(.on-comm-acc)      { display: none; }
-.show-dot1x-eap-md5 .conditional-input:not(.on-dot1x-eap-md5) { display: none; }
-.show-dot1x-eap-tls .conditional-input:not(.on-dot1x-eap-tls) { display: none; }
-.show-xmpp          .conditional-input:not(.on-xmpp)          { display: none; }
-.show-web           .conditional-input:not(.on-web)           { display: none; }
-.show-matrix        .conditional-input:not(.on-matrix)        { display: none; }
-.show-gitlab        .conditional-input:not(.on-gitlab)        { display: none; }
-form.new-user.show-simplified       .hide-on-simplified       { display: none; }
-form.new-user:not(.show-simplified) .show-on-simplified       { display: none; }
-
 
 /* -------------------------------
 
@@ -258,19 +134,6 @@ form.new-user:not(.show-simplified) .show-on-simplified       { display: none; }
 .umi-text-gray		 {            color: var(--bs-gray)      !important; }
 .umi-text-gray-dark      {            color: var(--bs-gray-dark) !important; }
 
-.toolbar {
-    padding: 0 0 0 8px;
-}
-
-.username {
-}
-
-@media (max-width: 972px) {
-    .username {
-	display: none;
-    }
-}
-
 .navbar .dropdown-menu {
     position:absolute;
 }
@@ -297,34 +160,6 @@ form.new-user:not(.show-simplified) .show-on-simplified       { display: none; }
 
 /* -------------------------------
 
-   Text::Diff::HTML
-
-   ------------------------------- */
-
-.file span {
-    display: block;
-}
-
-.file .fileheader, .file .hunkheader {
-    color: #888;
-}
-.file .hunk .ctx {
-    background: #eee;
-}
-.file .hunk ins {
-    background: #dfd;
-    text-decoration: none;
-    display: block;
-}
-.file .hunk del {
-    background: #fdd;
-    text-decoration: none;
-    display: block;
-}
-
-
-/* -------------------------------
-
    KLUDGE fixes of DataTables
    https://datatables.net/
 
@@ -338,39 +173,6 @@ form.new-user:not(.show-simplified) .show-on-simplified       { display: none; }
 /*     font-weight: 900 !important; */
 /*     font-family: "Font Awesome 5 Free" !important; */
 /* } */
-
-/* -------------------------------
-
-   KLUDGE fixes of Select2
-   https://select2.org/
-
-   ------------------------------- */
-
-.select2-dropdown {
-    border-radius: 0;
-}
-.select2-container--default .select2-selection--single {
-    border-radius: 0;
-}
-.select2-container--default .select2-selection--multiple {
-    border-radius: 0;
-}
-.select2-container--default .select2-selection--multiple .select2-selection__choice {
-    border-radius: 0;
-}
-.select2-container--classic .select2-selection--single {
-    border-radius: 0;
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
-}
-.select2-container--classic .select2-selection--multiple {
-    border-radius: 0;
-}
-.select2-container--classic .select2-selection--multiple .select2-selection__choice {
-    border-radius: 0;
-}
 
 /* -------------------------------
 
@@ -393,20 +195,6 @@ form.new-user:not(.show-simplified) .show-on-simplified       { display: none; }
 
 .form-login .form-control:focus {
   z-index: 2;
-}
-
-.form-login input[type="text"] {
-  max-width: 350px;
-  margin-bottom: 0px;
-  border-bottom-right-radius: 0;
-  border-bottom-left-radius: 0;
-}
-
-.form-login input[type="password"] {
-  max-width: 350px;
-  margin-bottom: 0px;
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
 }
 
 .row-login {
@@ -444,8 +232,6 @@ summary::before {
 details[open] summary::before {
   content: "\f0d7"; /* Example: Font Awesome up arrow (angle-up) */
 }
-
-
 
 /* -------------------------------
 
