@@ -115,9 +115,7 @@
 	  </button>
 	  %# BURGER MENU
 	  %# if ( $e->dn !~ /$re/ ) {
-	    % my $rrdn = '';
-	    % $rrdn = $1 if $e->dn =~ /^uid=([^,]+),ou=People,dc=/i;
-	    %= include 'protected/search/common-menu', e => $e, i => $i, rrdn => $rrdn
+	    %= include 'protected/search/common-menu', e => $e, kind => $look->{kind}
 	  %# }
 
 	  %# ICO after BURGER MENU

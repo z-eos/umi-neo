@@ -135,4 +135,58 @@ subtest 'many root accounts' => sub {
   is $c->{"uid=plain,$P"}->{states}, 'account blocked', '... blocked accounts are shown';
 };
 
+# the menu items of an entry, by role
+my $LOG = 'reqStart=20260101000000Z,cn=accesslog';
+my %E = ( root => $J, branch => $JM, leaf => "uid=jdoe\@example.org,$JM", group => "cn=web_dev,ou=group,$D", people => $P,
+	  project => "cn=web,ou=Project,$D", namespace => "cn=n,ou=Namespace,ou=DockerRegistry,$D", log => $LOG );
+sub menu ($user) {
+  my $t = Test::Umi->new(ldap => sub ($S) {
+    $S->{dir} = directory($S);
+    $S->{dir}->{$_} //= { objectClass => 'top', cn => 'n' } foreach $P, @E{qw( group project namespace )};
+    $S->{dir}->{$_}->{userPassword} = '{SSHA}x' foreach @E{qw( root leaf )};
+    $S->{dir}->{$LOG} = { objectClass => 'auditModify', reqType => 'modify', reqDN => $J, reqResult => 0 };
+  });
+  $t->post_ok('/login' => form => { username => $user, password => 'secret' })->status_is(302);
+  my $tok = $t->get_ok('/tool/pwdgen')->tx->res->dom->at('meta[name="csrf-token"]')->{content};
+  return ( $t, { map {
+    $t->post_ok('/search/common' => form => { csrf_token => $tok, search_base_case => $E{$_}, search_filter => '(objectClass=*)', search_scope => 'base' })
+      ->status_is(200);
+    ( $_ => join ' ', map { $_->all_text =~ s/^\s+|\s+$//gr =~ tr/ /_/r }
+      $t->tx->res->dom->find('#searchresult > .card:first-child .dropdown-item button')->each )
+  } sort keys %E } );
+}
+
+subtest 'action menu: affinity and role (B109, B110)' => sub {
+  my ($t, $m) = menu('boss');
+  is_deeply $m, {
+    root      => 'block clone delete dhcp fire group history ldif modify new_svc password profile vCard',
+    branch    => 'block clone delete history ldif moddn modify',
+    leaf      => 'block clone delete history ldif moddn modify password',
+    group     => 'block clone delete history ldif moddn modify',
+    people    => 'block clone delete history ldif moddn modify',
+    project   => 'block clone delete history ldif moddn modify profile',
+    namespace => 'block clone delete history ldif moddn modify modify_docker_registry_namespace',
+    log       => 'undo',
+  }, 'admin';
+  (undef, $m) = menu('co');
+  is $m->{root}, 'block delete dhcp fire group history modify new_svc password profile vCard', 'coadmin: no clone, ldif';
+  is $m->{log},  '', '... no undo';
+  (undef, $m) = menu('hr1');
+  is $m->{root},      'dhcp history modify password profile vCard', 'hr: what has an address for the role';
+  is $m->{namespace}, 'history modify', '... registry entry';
+};
+
+subtest 'keys of an item' => sub {
+  my $e = Net::LDAP::Entry->new($J, objectClass => 'top');
+  my $shown = sub ($kind, %i) { scalar Umi::SearchLook::items($e, $kind, { x => \%i }, { role => 'hr', project => 'ou=x' }) };
+  is $shown->('root'), 1, 'none: shown';
+  is $shown->('history'), 0, '... but not in the access log';
+  is $shown->('other', affinity => [qw( root branch )]), 0, 'several kinds, not this one';
+  is $shown->('branch', affinity => [qw( root branch )]), 1, '... this one';
+  is $shown->('root', affinity => 'root', role => 'hr'), 1, 'a word instead of a list';
+  is $shown->('root', role => [qw( admin coadmin )]), 0, 'another role';
+  is $shown->('root', role => [], affinity => []), 1, 'empty lists';
+  is $shown->('root', re => 'ou=Group'), 0, 're';
+};
+
 done_testing;
