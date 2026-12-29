@@ -3317,7 +3317,7 @@ sub docker_registry_namespace ($self) {
 
     for ( my $i = 0; $i < scalar @$gr_cn; $i++ ) {
       my $g = {
-	       dn => sprintf("cn=%s,%s", escape_dn_value($ns_cn), $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group}),
+	       dn => sprintf("cn=%s,%s", escape_dn_value($gr_cn->[$i]), $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group}),
 	       attrs => {
 			 cn                   => $gr_cn->[$i],
 			 description          => $gr_description->[$i],
@@ -3451,7 +3451,7 @@ sub docker_registry_namespace ($self) {
 	unless (exists $submitted_groups{$gcn}) {
 	  my $del_dn = $ldap_groups{$gcn}->{dn};
 	  $self->h_log('DEBUG: here we delete: ' . $del_dn);
-	  my $msg = $ldap->del($del_dn);
+	  my $msg = $ldap->delete($del_dn);
 	  push @{$debug{$msg->{status}}}, "Deleted group $gcn: ", $msg->{message} if ref $msg;
 	}
       }
