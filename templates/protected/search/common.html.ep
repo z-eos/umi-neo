@@ -333,12 +333,14 @@
 
     </div>
 
-    % my $re = app->{cfg}->{ldap}->{accesslog};
-    %= include 'protected/search/common-modals', dn => $e->dn, i => $i if $e->dn !~ /$re/
-
     % $i++;
   % }
 </div>
+
+%# entries of the access log have no item with a dialog
+% if ( grep { $_->dn !~ /$re/ } @$entries ) {
+%= include 'protected/search/common-modals'
+% }
 
 <div class="d-flex justify-content-end">
 %= include 'protected/search/common-pages'

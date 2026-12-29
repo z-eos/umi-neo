@@ -208,7 +208,7 @@ subtest 'after an action: the same search (B95)' => sub {
   foreach my $path (sort keys %go) {
     search($path, %{$go{$path}});
     my $list  = dns();
-    my @forms = $t->tx->res->dom->find('#searchresult form')->grep( sub { $act{ $_->{action} // '' } } )->each;
+    my @forms = $t->tx->res->dom->find('form')->grep( sub { $act{ $_->{action} // '' } } )->each;
     ok @$list && @forms, "$path: entries with dialogs";
     foreach my $a (sort keys %act) {
       my ($form) = grep { $_->{action} eq $a } @forms;
@@ -221,6 +221,33 @@ subtest 'after an action: the same search (B95)' => sub {
   }
   $t->post_ok('/delete' => form => { csrf_token => $tok, search_back => $_, delete_dn => "cn=beta,$X" })->status_is(302)
     ->header_is( Location => '/search/common' ) foreach '//example.com/?x', 'https://example.com/', '';
+};
+
+subtest 'one dialog of each kind (R16)' => sub {
+  my $X = "ou=sort,$D";
+  search('/search/common', search_base_case => $X, search_filter => '(cn=*a)');
+  ok @{ dns() } > 1, 'several entries';
+  my $dom = $t->tx->res->dom;
+  is_deeply [ map { $_->{id} } $dom->find('.modal')->each ], [ map { "modal_$_" } qw( fire delete block moddn ldif ) ], 'the dialogs';
+  is_deeply [ map { ( exists $_->{disabled} ? '' : 'on ' ) . $_->{value} } $dom->find('.modal button[type=submit]')->each ], [ ('') x 5 ],
+    'the acting buttons have no DN and are off';
+  my @item = $dom->find('button[data-bs-toggle=modal]')->each;
+  is_deeply [ sort keys %{{ map { $_->{value} => 1 } @item }} ], [ sort @{ dns() } ], 'the menu items have it';
+  is_deeply [ grep { ! $dom->at($_->{'data-bs-target'}) } @item ], [], '... and open an existing dialog';
+};
+
+subtest 'Modify DN with empty fields (B108)' => sub {
+  my $E = "cn=a\\,b,ou=sort,$D";
+  my @case = ( [ { newrdn => 'cn=n', newsuperior => '' },        [ 'cn=n',     undef ], 'the place stays' ],
+	       [ { newrdn => ' ',    newsuperior => " ou=x,$D" }, [ 'cn=a\,b', "ou=x,$D" ], 'the name stays' ],
+	       [ { newrdn => 'cn=n', newsuperior => "ou=x,$D" }, [ 'cn=n',     "ou=x,$D" ], 'both given' ] );
+  foreach ( @case ) {
+    my ($f, $want, $name) = @$_;
+    $S->{calls} = [];
+    $t->post_ok('/tool/moddn' => form => { csrf_token => $tok, src_dn => $E, %$f })->status_is(302);
+    my %o = map { ref $_ eq 'HASH' ? %$_ : $_ } @{ fake_ldap->calls('moddn')->[0] }[ 2 .. $#{ fake_ldap->calls('moddn')->[0] } ];
+    is_deeply [ @o{qw( newrdn newsuperior )} ], $want, $name;
+  }
 };
 
 subtest 'pages (B106)' => sub {
@@ -259,7 +286,7 @@ subtest 'pages (B106)' => sub {
   is $range->(), '21 to 23, page 5 of 5', '... what is shown';
   ok ! $go->('next page'), '... nothing after it';
 
-  my $form = $t->tx->res->dom->find('#searchresult form[action="/delete"]')->first;
+  my $form = $t->tx->res->dom->find('form[action="/delete"]')->first;
   my $back = $form->at('[name=search_back]')->{value};
   $t->post_ok('/delete' => form => { csrf_token => $tok, search_back => $back, delete_dn => "cn=m21,$X" })->status_is(302);
   $t->get_ok( $t->tx->res->headers->location )->status_is(200);

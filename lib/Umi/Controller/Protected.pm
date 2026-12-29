@@ -164,13 +164,18 @@ sub delete ($self) {
 =head1 moddn
 
 Rename the entry given by "DN" on the server. The role must allow to
-change the entry and the new entry above it.
+change the entry and the new entry above it. Without "new rdn" the entry
+keeps its name, without "new superior" its place.
 
 =cut
 
 sub moddn ($self) {
   my $par = $self->req->params->to_hash;
   # $self->h_log($par);
+  # an empty field: the name, the place stays as it is
+  $par->{$_} = trim($par->{$_} // '') foreach qw( newrdn newsuperior );
+  delete $par->{newsuperior} if $par->{newsuperior} eq '';
+  $par->{newrdn} = $1 if $par->{newrdn} eq '' && ( $par->{src_dn} // '' ) =~ /^((?:\\.|[^,\\])+)/s;
 
   return if $self->_refuse(rename => $par->{src_dn}, 1);
   return if $self->_refuse('move an entry to' => $par->{newsuperior});

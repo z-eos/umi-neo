@@ -1,22 +1,21 @@
 %# -*- mode: web; eval: (follow-mode) -*-
 
-% my $dn_orig = $dn;
-% $dn =~ s/,/, /g;
+%# one dialog of each kind for the whole page. The menu item clicked gives
+%# it the DN of the entry, see the script below
 
-%# data for menu is provided in menu template
-% my $menu = stash->{menu};
+% my $menu = app->{cfg}->{ui}->{menu};
 % my $button_close = '<button type="button" class="btn btn-sm btn-secondary me-1" data-bs-dismiss="modal">Close</button>';
 
 % my $it = "fire";
-<div class="modal border-1" id="modal_<%= $it %><%= $i %>" tabindex="-1"
-     aria-labelledby="modal_<%= $it %><%= $i %>_label" aria-hidden="true">
+<div class="modal border-1" id="modal_<%= $it %>" tabindex="-1"
+     aria-labelledby="modal_<%= $it %>_label" aria-hidden="true">
   <div class="modal-dialog modal-lg">
     <div class="modal-content border border-<%= h_get_col($menu->{$it}->{col}) %> border-1">
       <div class="modal-header <%= h_col_to_bg($menu->{$it}->{col}) %> row m-0">
-	<h4 class="modal-title mb-3" id="modal_<%= $it %><%= $i %>_label">
+	<h4 class="modal-title mb-3" id="modal_<%= $it %>_label">
 	  <i class="fa <%= $menu->{$it}->{ico} %> fa-xl me-3"></i> Root object hierarchy archive and delete.
 	</h4>
-	<b class=""><%= $dn %></b>
+	<b class="umi-modal-dn"></b>
       </div>
       <div class="modal-body">
 	%= form_for '/' . $it => (class => "", method => 'POST') => begin
@@ -24,14 +23,14 @@
 	  %= hidden_field search_back => $search_back
 
 	  <div class="">
-	    %= label_for 'modal_' . $it . '_descr' . $i => 'Description', class => 'form-label'
-	    %= text_area 'description', id => 'modal_' . $it . '_descr' . $i, class => "form-cnotrol", rows => 5, cols => 40
+	    %= label_for 'modal_' . $it . '_descr' => 'Description', class => 'form-label'
+	    %= text_area 'description', id => 'modal_' . $it . '_descr', class => "form-cnotrol", rows => 5, cols => 40
 	  </div>
 	  <div class="modal-error mx-5"></div>
 	  <div class="btn-group float-end mt-3">
 
 	    <button type="submit" class="btn btn-sm btn-block <%= h_col_to_bg($menu->{$it}->{col}) %>"
-	      name="<%= $it %>_dn" value="<%= $dn_orig %>" data-bs-action="<%= $it %>">
+	      name="<%= $it %>_dn" value="" disabled data-bs-action="<%= $it %>">
 	      Archive and delete entire subtree
 	    </button>
 	  </div>
@@ -42,15 +41,15 @@
 </div>
 
 % $it = "delete";
-<div class="modal border-1" id="modal_<%= $it %><%= $i %>" tabindex="-1"
-     aria-labelledby="modal_<%= $it %><%= $i %>_label" aria-hidden="true">
+<div class="modal border-1" id="modal_<%= $it %>" tabindex="-1"
+     aria-labelledby="modal_<%= $it %>_label" aria-hidden="true">
   <div class="modal-dialog modal-lg">
     <div class="modal-content border border-<%= h_get_col($menu->{$it}->{col}) %> border-1">
       <div class="modal-header <%= h_col_to_bg($menu->{$it}->{col}) %> row m-0">
-	<h4 class="modal-title mb-3" id="modal_<%= $it %><%= $i %>_label">
+	<h4 class="modal-title mb-3" id="modal_<%= $it %>_label">
 	  <i class="fa <%= $menu->{$it}->{ico} %> fa-xl me-3"></i> Object / hierarchy deletion
 	</h4>
-	<b class=""><%= $dn %></b>
+	<b class="umi-modal-dn"></b>
       </div>
       <div class="modal-body">
 	<form role="form" method="POST" action="/<%= $it %>"><%= csrf_field %>
@@ -59,8 +58,8 @@
 	  <div class="form-check">
 	    <input type="checkbox" class="form-check-input" role="switch"
 		   name="<%= $it %>_recursive"
-		   id="modal_<%= $it %>_switch<%= $i %>">
-	    <label class="form-check-label" for="modal_<%= $it %>_switch<%= $i %>">
+		   id="modal_<%= $it %>_switch">
+	    <label class="form-check-label" for="modal_<%= $it %>_switch">
 	      recursive
 	    </label>
 	  </div>
@@ -68,7 +67,7 @@
 	  <div class="btn-group float-end">
 	    %== $button_close
 	    <button type="submit" class="btn btn-sm btn-block <%= h_col_to_bg($menu->{$it}->{col}) %>"
-		    name="<%= $it %>_dn" value="<%= $dn_orig %>" data-bs-action="<%= $it %>">
+		    name="<%= $it %>_dn" value="" disabled data-bs-action="<%= $it %>">
 	      Yes, DELETE
 	    </button>
 	  </div>
@@ -79,14 +78,14 @@
 </div>
 
 % $it = "block";
-<div class="modal border-1" id="modal_<%= $it %><%= $i %>" tabindex="-1"
-     aria-labelledby="modal_block<%= $i %>_label" aria-hidden="true">
+<div class="modal border-1" id="modal_<%= $it %>" tabindex="-1"
+     aria-labelledby="modal_block_label" aria-hidden="true">
   <div class="modal-dialog modal-lg">
       <div class="modal-content border border-<%= h_get_col($menu->{$it}->{col}) %> border-1">
 	  <div class="modal-header <%= h_col_to_bg($menu->{$it}->{col}) %> row m-0">
-	      <h4 class="modal-title mb-3" id="modal_<%= $it %><%= $i %>_label">
+	      <h4 class="modal-title mb-3" id="modal_<%= $it %>_label">
 		<i class="fa <%= $menu->{$it}->{ico} %> fa-xl me-3"></i>
-		Block DN: <b><%= $dn %></b><br>
+		Block DN: <b class="umi-modal-dn"></b><br>
 		and all it's subordinates
 	      </h4>
 	  </div>
@@ -98,7 +97,7 @@
 	      <div class="btn-group float-end">
 		%== $button_close
 		<button type="submit" class="btn btn-sm btn-block <%= h_col_to_bg($menu->{$it}->{col}) %> umi-btn-event umi-btn-ajax"
-			name="<%= $it %>_dn" value="<%= $dn_orig %>" data-bs-action="<%= $it %>">
+			name="<%= $it %>_dn" value="" disabled data-bs-action="<%= $it %>">
 		  Yes, BLOCK
 		</button>
 	      </div>
@@ -110,14 +109,14 @@
 </div>
 
 % $it = "moddn";
-<div class="modal border-1" id="modal_<%= $it %><%= $i %>" tabindex="-1"
-     aria-labelledby="modal_<%= $it %><%= $i %>_label" aria-hidden="true">
+<div class="modal border-1" id="modal_<%= $it %>" tabindex="-1"
+     aria-labelledby="modal_<%= $it %>_label" aria-hidden="true">
   <div class="modal-dialog modal-lg">
     <div class="modal-content border border-<%= h_get_col($menu->{$it}->{col}) %> border-1">
       <div class="modal-header <%= h_col_to_bg($menu->{$it}->{col}) %> row m-0">
-	<h4 class="modal-title mb-3" id="modal_<%= $it %><%= $i %>_label">
-	  <i class="fa-solid <%= app->{cfg}->{ui}->{menu}->{$it}->{ico} %> fa-xl me-3"></i>
-	  Modify DN:<br><b><%= $dn %></b>
+	<h4 class="modal-title mb-3" id="modal_<%= $it %>_label">
+	  <i class="fa-solid <%= $menu->{$it}->{ico} %> fa-xl me-3"></i>
+	  Modify DN:<br><b class="umi-modal-dn"></b>
 	</h4>
       </div>
       %= form_for '/tool/moddn' => (class => "", method => 'POST') => begin
@@ -128,14 +127,14 @@
 	    <span class="input-group-text text-right text-uppercase fw-bold" for="newRdn">
 	      <abbr title="A new RDN to assign to the DN">new rdn:</abbr>
 	    </span>
-	    %= text_field 'newrdn', class => 'form-control', id => 'newRdn', placeholder => (split(/,/, $dn))[0], title => 'new RDN'
+	    %= text_field 'newrdn', class => 'form-control', id => 'newRdn', title => 'new RDN'
 	  </div>
 
 	  <div class="input-group">
 	    <span class="input-group-text text-right text-uppercase fw-bold" for="newSuperior">
 	      <abbr title="If given this value should be the DN of the new, *existent* superior for DN">new superior:</abbr>
 	    </span>
-	    %= text_field 'newsuperior', class => 'form-control', id => 'newSuperior', placeholder => substr($dn, index($dn, ',') + 1), title => 'new superior  (must exist, will not be created)'
+	    %= text_field 'newsuperior', class => 'form-control', id => 'newSuperior', title => 'new superior  (must exist, will not be created)'
 	  </div>
       </div>
       <div class="modal-footer">
@@ -143,7 +142,7 @@
 	  %== $button_close
 	  <button type="submit" class="btn text-white umi-btn-event umi-btn-ajax <%= h_col_to_bg($menu->{$it}->{col}) %>"
 		  name="src_dn"
-		  value="<%= $dn_orig %>" data-bs-action="refresh" >
+		  value="" disabled data-bs-action="refresh" >
 	    Yes, modify DN
 	  </button>
 	</div>
@@ -156,23 +155,23 @@
 
 % if ( is_role 'admin' ) {
 % $it = "ldif";
-<div class="modal border-1" id="modal_<%= $it %><%= $i %>" tabindex="-1"
-     aria-labelledby="modal_<%= $it %><%= $i %>_label" aria-hidden="true">
+<div class="modal border-1" id="modal_<%= $it %>" tabindex="-1"
+     aria-labelledby="modal_<%= $it %>_label" aria-hidden="true">
     <div class="modal-dialog modal-lg">
 	<div class="modal-content border border-<%= h_get_col($menu->{$it}->{col}) %> border-1">
 	    <div class="modal-header <%= h_col_to_bg($menu->{$it}->{col}) %> row m-0">
-		<h4 class="modal-title mb-3" id="modal_<%= $it %><%= $i %>_label">
+		<h4 class="modal-title mb-3" id="modal_<%= $it %>_label">
 		    <i class="fa <%= $menu->{$it}->{ico} %> fa-xl me-3"></i>
-		    LDIF of DN: <b><%= $dn %></b>
+		    LDIF of DN: <b class="umi-modal-dn"></b>
 		</h4>
 	    </div>
 	    <div class="modal-body">
 		<form role="form" method="POST" class="formajaxer" action="/tool/ldif-export"><%= csrf_field %>
 		    <div class="input-group mb-3">
-			<span class="input-group-text" id="ldap_<%= $it %><%= $i %>_label">Scope</span>
+			<span class="input-group-text" id="ldap_<%= $it %>_label">Scope</span>
 			<select class="input-sm form-control custom-select"
 				name="scope" aria-label="Scope"
-				aria-describedby="ldap_<%= $it %><%= $i %>_label">
+				aria-describedby="ldap_<%= $it %>_label">
 			    <option value="sub">sub</option>
 			    <option value="children">children</option>
 			    <option value="one">one</option>
@@ -184,17 +183,17 @@
 			    <input type="checkbox"
 				   class="custom-control-input"
 				   name="sysinfo"
-				   id="modal_<%= $it %>_sysinfo_switch<%= $i %>">
+				   id="modal_<%= $it %>_sysinfo_switch">
 			    <label class="form-check-label"
-				   for="modal_<%= $it %>_sysinfo_switch<%= $i %>">
+				   for="modal_<%= $it %>_sysinfo_switch">
 				include system info
 			    </label>
 			</div>
 		    </div>
 		    <div class="btn-group float-end pr-3">
 		      %== $button_close
-		      <button type="submit" name="dn" value="<%= $dn %>"
-				    onClick="$(modal_<%= $it %><%= $i %>).modal('hide')"
+		      <button type="submit" name="dn" value="" disabled
+				    onClick="$('#modal_<%= $it %>').modal('hide')"
 				    class="btn <%= h_col_to_bg($menu->{$it}->{col}) %> umi-btn-event umi-btn-logic">
 			Get LDIF
 		      </button>
@@ -206,61 +205,24 @@
 </div>
 % }
 
-<div class="modal" id="modal_vcard<%= $i %>"
-     tabindex="-1" role="dialog" aria-labelledby="modal_vcard<%= $i %>_label"
-     aria-hidden="true">
-  <div class="modal-dialog modal-lg">
-    <div class="modal-content">
-      <div class="modal-header bg-info">
-	<h4 class="modal-title text-white" id="modal_vcard<%= $i %>_label">
-	  <span class="fa fa-files-o fa-lg"></span>
-	  vCard of DN:<b><%= $dn %></b>
-	</h4>
-      </div>
-      <form role="form" method="POST" class="formajaxer"><%= csrf_field %>
-	<div class="modal-body">
-	  vCard file contains user image/s if any, while QR code not.<br><br>
-
-	  <div class="radio">
-	    <span class="fa fa-battery-quarter fa-lg col-xs-1 text-right"></span>
-	    <label>
-	      <input type="radio" name="vcard_type" id="ldap_vcard1" value="qr_max" checked>
-	      minimal info vCard (name, email/s, IM id/s and telephone number/s)
-	    </label>
-	  </div>
-
-	  <div class="radio">
-	    <span class="fa fa-battery-full fa-lg col-xs-1 text-right"></span>
-	    <label>
-	      <input type="radio" name="vcard_type" id="ldap_vcard2" value="qr_max" disabled>
-	      full info vCard
-	    </label>
-	  </div>
-
-	  <div class="custom-control custom-switch">
-	    <input type="checkbox"
-		   class="custom-control-input"
-		   name="vcard_translit"
-		   id="vcard_translit_switch<%= $i %>">
-	      <label class="custom-control-label"
-		     for="vcard_translit_switch<%= $i %>">
-		to translit all to latin1
-	      </label>
-	  </div>
-	</div>
-	<div class="modal-footer">
-	  %== $button_close
-	  <button type="submit"
-		  onClick="$(modal_vcard<%= $i %>).modal('hide')"
-		  class="btn bg-info text-white umi-btn-event umi-btn-logic"
-		  data-bs-umiact="/searchby/vcard_gen"
-		  name="vcard_dn"
-		  value="<%= $dn %>">
-	    Yes, to get vCard
-	  </button>
-	</div>
-      <div class="modal-footer"></div>
-      </form>
-    </div>
-  </div>
-</div>
+<script>
+ // the acting button is disabled until the dialog has a DN; each opening
+ // starts with empty fields
+ ['fire', 'delete', 'block', 'moddn', 'ldif'].forEach(function(it) {
+   const modal = document.getElementById('modal_' + it);
+   if (!modal) return;
+   const act = modal.querySelector('button[type="submit"]');
+   modal.addEventListener('show.bs.modal', function(event) {
+     const dn = event.relatedTarget ? event.relatedTarget.value : '';
+     modal.querySelector('form').reset();
+     modal.querySelector('.umi-modal-dn').textContent = dn.replace(/,/g, ', ');
+     act.value = dn;
+     act.disabled = dn === '';
+     if (it === 'moddn') {
+       const [, rdn, above] = dn.match(/^((?:\\.|[^,\\])*),?(.*)$/s);
+       modal.querySelector('[name="newrdn"]').placeholder = rdn;
+       modal.querySelector('[name="newsuperior"]').placeholder = above;
+     }
+   });
+ });
+</script>

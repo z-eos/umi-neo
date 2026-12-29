@@ -19,9 +19,6 @@
 % my $re_prj = qr/^.+,$prj_base$/;
 % my $is_prj = $e->dn =~ /$re_prj/i ? 1 : 0;
 
-%# here we provide data further, to modals template
-% stash->{menu} = $menu;
-
 <div class="dropdown float-left">
   <button class="btn btn-link umi-search" type="button"
 	  id="dropdownMenuActions" data-bs-toggle="dropdown"
@@ -68,7 +65,7 @@
       <div class="dropdown-item">
 	% if ($menu->{$item}->{act} eq "modal") {
 	  <button type="button" title="" class="btn btn-sm border-0 <%= $menu->{$item}->{class} %>"
-		  value="<%= $e->dn %>" name="<%= $item %>" data-bs-toggle="modal" data-bs-target="#modal_<%= $item %><%= $i %>">
+		  value="<%= $e->dn %>" name="<%= $item %>" data-bs-toggle="modal" data-bs-target="#modal_<%= $item %>">
 	    <i class="fa-solid fa-fw <%= $menu->{$item}->{ico} %> <%= $menu->{$item}->{col} %>"></i>
 	    <%= $item %>
 	  </button>
