@@ -26,7 +26,7 @@ my $tok = $t->tx->res->dom->at('meta[name="csrf-token"]')->{content};
 # the entries listed under a header of a delete report: "DN" or "DN: badge";
 # undef if there is no such list
 sub listed ($html, $header) {
-  my ($card) = grep { $_->at('button b')->text eq $header } Mojo::DOM->new("$html")->find('.card')->each or return undef;
+  my ($card) = grep { $_->at('button b')->text eq $header } Mojo::DOM->new("$html")->find('.accordion')->each or return undef;
   my $li = $card->find('li');
   is $li->size, $card->at('button .badge')->text, "$header: as many entries as it says";
   return $li->map(sub { join ': ', map { $_->all_text } $_->at('.font-monospace'), $_->find('.badge')->each })->to_array;
@@ -80,7 +80,7 @@ subtest 'recursive delete' => sub {
   my %id = map { $_ => 1 } @{ $dom->find('[id]')->map(attr => 'id') };
   is_deeply [ grep { ! $id{ s/^#//r } } @{ $dom->find('[data-bs-target]')->map(attr => 'data-bs-target') } ], [],
     '... every button folds something that is there';
-  is_deeply [ map { $_->at('button')->{'aria-expanded'} } $dom->find('.card')->each ], [ 'true', 'false' ],
+  is_deeply [ map { $_->at('button')->{'aria-expanded'} } $dom->find('.accordion')->each ], [ 'true', 'false' ],
     '... failures open, DELETED folded';
   ok !grep( { $_ eq "delete $R" || $_ eq "delete $SB" } @{writes()} ), '... entries above it not tried';
 

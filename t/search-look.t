@@ -25,36 +25,36 @@ subtest 'tables' => sub {
     is_deeply [ @$l{qw( kind color indent )}, [ map { $_->{text} } @{$l->{states}} ], [ sort keys %{$l->{rows}} ] ],
       [ $kind, $color, $indent, $states, $rows ], $name;
   };
-  $is->($look->("uid=u,$P", { gidNumber => 10012 }), 'root', 'info', 0, [], [], 'root account');
-  $is->($look->($M), 'branch', 'warning', 1, [], [], 'service branch');
-  $is->($look->("uid=a,$M", { userPassword => '{SSHA}x' }), 'leaf', 'success', 2, [], [], 'service account');
-  $is->($look->("cn=a,$O"), 'leaf', 'success', 2, [], [], '... with cn');
-  $is->($look->('reqStart=1,cn=accesslog', { reqResult => $_ }), 'history', 'light', 0, [], [], "access log: result $_") for 0, 6;
-  $is->($look->('reqStart=1,cn=accesslog', { reqResult => $_->[0] }), 'history', 'danger', 0, [ $_->[1] ], [ 'reqresult' ],
+  $is->($look->("uid=u,$P", { gidNumber => 10012 }), 'root', 'info', '', [], [], 'root account');
+  $is->($look->($M), 'branch', 'warning', 'ms-4', [], [], 'service branch');
+  $is->($look->("uid=a,$M", { userPassword => '{SSHA}x' }), 'leaf', 'success', 'ms-5', [], [], 'service account');
+  $is->($look->("cn=a,$O"), 'leaf', 'success', 'ms-5', [], [], '... with cn');
+  $is->($look->('reqStart=1,cn=accesslog', { reqResult => $_ }), 'history', 'light', '', [], [], "access log: result $_") for 0, 6;
+  $is->($look->('reqStart=1,cn=accesslog', { reqResult => $_->[0] }), 'history', 'danger', '', [ $_->[1] ], [ 'reqresult' ],
 	"access log: result $_->[0] (B102)")
     for [ 1, 'LDAP_OPERATIONS_ERROR' ], [ 50, 'LDAP_INSUFFICIENT_ACCESS' ], [ 12345, 'LDAP error 12345' ];
-  $is->($look->("cn=m,ou=machines,$D"), 'other', 'secondary', 0, [], [], 'anything else');
+  $is->($look->("cn=m,ou=machines,$D"), 'other', 'secondary', '', [], [], 'anything else');
 
   my $l = $look->("uid=u,$P", { gidNumber => 10198 }, blocked => 1);
-  $is->($l, 'root', 'danger', 0, [ 'account blocked' ], [ 'gidnumber' ], 'blocked root account');
+  $is->($l, 'root', 'danger', '', [ 'account blocked' ], [ 'gidnumber' ], 'blocked root account');
   is $l->{edge}, 'info', '... keeps the colour of its kind at the edge';
-  $is->($look->($M, {}, blocked => 1), 'branch', 'danger', 1, [ 'account blocked' ], [], '... and what is below it');
-  $is->($look->("uid=a,$M", { gidNumber => 10198 }), 'leaf', 'danger', 2, [ 'account blocked' ], [ 'gidnumber' ], 'a service account blocked alone');
-  $is->($look->("cn=disabled,ou=group,$D", { gidNumber => 10198 }), 'other', 'secondary', 0, [], [], 'the blocked group itself is fine');
+  $is->($look->($M, {}, blocked => 1), 'branch', 'danger', 'ms-4', [ 'account blocked' ], [], '... and what is below it');
+  $is->($look->("uid=a,$M", { gidNumber => 10198 }), 'leaf', 'danger', 'ms-5', [ 'account blocked' ], [ 'gidnumber' ], 'a service account blocked alone');
+  $is->($look->("cn=disabled,ou=group,$D", { gidNumber => 10198 }), 'other', 'secondary', '', [], [], 'the blocked group itself is fine');
 
-  $is->($look->("uid=a,$M", { userPassword => $_ }), 'leaf', 'danger', 2, [ 'password blocked' ], [ 'userpassword' ], "password $_")
+  $is->($look->("uid=a,$M", { userPassword => $_ }), 'leaf', 'danger', 'ms-5', [ 'password blocked' ], [ 'userpassword' ], "password $_")
     for '{!}{SSHA}x', '!x';
-  $is->($look->("uid=a,$M", { grayPublicKey => [ 'ssh-rsa A', $_ ] }), 'leaf', 'danger', 2, [ 'key blocked' ], [ 'graypublickey' ], "key $_")
+  $is->($look->("uid=a,$M", { grayPublicKey => [ 'ssh-rsa A', $_ ] }), 'leaf', 'danger', 'ms-5', [ 'key blocked' ], [ 'graypublickey' ], "key $_")
     for '#{!} ssh-rsa B', 'from="0.0.0.0" ssh-rsa B';
-  $is->($look->("cn=a,$O", { umiOvpnAddStatus => $_ }), 'leaf', 'danger', 2, [ 'disabled' ], [ 'umiovpnaddstatus' ], "OpenVPN status $_")
+  $is->($look->("cn=a,$O", { umiOvpnAddStatus => $_ }), 'leaf', 'danger', 'ms-5', [ 'disabled' ], [ 'umiovpnaddstatus' ], "OpenVPN status $_")
     for 'disabled', '0';
-  $is->($look->("cn=a,$O", { umiOvpnAddStatus => 'enabled', umiUserCertificateNotAfter => '20270101000000' }), 'leaf', 'success', 2, [], [], 'valid');
-  $is->($look->("cn=a,$O", { umiUserCertificateNotAfter => '20261229115959' }), 'leaf', 'danger', 2, [ 'expired' ], [ 'umiusercertificatenotafter' ], 'expired certificate');
-  $is->($look->("pgpCertID=1,ou=PGP,$D", { pgpKeyExpireTime => '20200101000000Z' }), 'other', 'danger', 0, [ 'expired' ], [ 'pgpkeyexpiretime' ], 'expired PGP key');
-  $is->($look->("pgpCertID=1,ou=PGP,$D", { pgpKeyExpireTime => 'never' }), 'other', 'secondary', 0, [], [], 'not a time: no state');
-  $is->($look->("cn=m,ou=machines,$D", { grayStatus => 'down' }), 'other', 'danger', 0, [ 'down' ], [ 'graystatus' ], 'machine down');
+  $is->($look->("cn=a,$O", { umiOvpnAddStatus => 'enabled', umiUserCertificateNotAfter => '20270101000000' }), 'leaf', 'success', 'ms-5', [], [], 'valid');
+  $is->($look->("cn=a,$O", { umiUserCertificateNotAfter => '20261229115959' }), 'leaf', 'danger', 'ms-5', [ 'expired' ], [ 'umiusercertificatenotafter' ], 'expired certificate');
+  $is->($look->("pgpCertID=1,ou=PGP,$D", { pgpKeyExpireTime => '20200101000000Z' }), 'other', 'danger', '', [ 'expired' ], [ 'pgpkeyexpiretime' ], 'expired PGP key');
+  $is->($look->("pgpCertID=1,ou=PGP,$D", { pgpKeyExpireTime => 'never' }), 'other', 'secondary', '', [], [], 'not a time: no state');
+  $is->($look->("cn=m,ou=machines,$D", { grayStatus => 'down' }), 'other', 'danger', '', [ 'down' ], [ 'graystatus' ], 'machine down');
   $is->($look->("cn=a,$O", { 'userCertificate;binary' => 'C', umiOvpnAddStatus => 'disabled' }, wrong_ca => sub ($c) { $c eq 'C' }),
-	'leaf', 'danger', 2, [ 'disabled', 'wrong CA' ], [ 'umiovpnaddstatus', 'usercertificate;binary' ], 'two states');
+	'leaf', 'danger', 'ms-5', [ 'disabled', 'wrong CA' ], [ 'umiovpnaddstatus', 'usercertificate;binary' ], 'two states');
 };
 
 subtest 'certificates of one CA or two' => sub {
@@ -96,7 +96,7 @@ sub cards ($path, %f) {
        states => $c->find('.umi-state')->map('all_text')->join(', ')->to_string,
        below  => $b ? $b->{title} : '',
        attrs  => [ grep { $_ ne 'dn' } @{ $c->find('.card-body > .row > .col-3')->map('text')->to_array } ] } )
-  } $t->tx->res->dom->find('#searchresult > .card')->each };
+  } $t->tx->res->dom->find('#searchresult > div > .card')->each };
 }
 sub note_text () { my $n = $t->tx->res->dom->at('#search-note'); $n ? $n->all_text : undef }
 
@@ -152,7 +152,7 @@ sub menu ($user) {
     $t->post_ok('/search/common' => form => { csrf_token => $tok, search_base_case => $E{$_}, search_filter => '(objectClass=*)', search_scope => 'base' })
       ->status_is(200);
     ( $_ => join ' ', map { $_->all_text =~ s/^\s+|\s+$//gr =~ tr/ /_/r }
-      $t->tx->res->dom->find('#searchresult > .card:first-child .dropdown-item button')->each )
+      $t->tx->res->dom->find('#searchresult > div:first-child .dropdown-item button')->each )
   } sort keys %E } );
 }
 

@@ -8,13 +8,13 @@ use Umi::Constants;
 
 # What an entry is. The first match wins.
 #
-#   name          color        indent  DN; $x: see look
+#   name          color        indent     DN; $x: see look
 our @KIND = (
-  [ 'root',       'info',      0,      sub ($x) { qr/^uid=[^,]+,\Q$x->{people}\E$/i } ],
-  [ 'branch',     'warning',   1,      sub ($x) { qr/^authorizedService=/i } ],
-  [ 'leaf',       'success',   2,      sub ($x) { qr/^(?:cn|uid)=[^,]+,authorizedService=/i } ],
-  [ 'history',    'light',     0,      sub ($x) { qr/,\Q$x->{accesslog}\E$/i } ],
-  [ 'other',      'secondary', 0,      sub ($x) { qr/^/ } ],
+  [ 'root',       'info',      '',        sub ($x) { qr/^uid=[^,]+,\Q$x->{people}\E$/i } ],
+  [ 'branch',     'warning',   'ms-4',    sub ($x) { qr/^authorizedService=/i } ],
+  [ 'leaf',       'success',   'ms-5',    sub ($x) { qr/^(?:cn|uid)=[^,]+,authorizedService=/i } ],
+  [ 'history',    'light',     '',        sub ($x) { qr/,\Q$x->{accesslog}\E$/i } ],
+  [ 'other',      'secondary', '',        sub ($x) { qr/^/ } ],
 );
 
 # What is wrong with it. All matches are shown and any of them makes the
@@ -62,8 +62,8 @@ state add a line:
 
   [ 'locked', [qw( pwdAccountLockedTime )], 'fa-lock', sub ($v, $x) { 1 } ],
 
-Colours are those of Bootstrap, icons those of Font Awesome. The icon of
-a service is not here but in ldap.authorizedService.*.icon.
+Colours and indents are those of Bootstrap, icons those of Font Awesome.
+The icon of a service is not here but in ldap.authorizedService.*.icon.
 
 =head1 FUNCTIONS
 
@@ -85,7 +85,7 @@ it:
 Returns
 
   kind          name of the first match in @KIND
-  edge, indent  its colour and indent
+  edge, indent  its colour and indent, a class or ''
   color         danger if there is a state, else the same as edge
   states        [ { text, icon }, ... ]
   rows          { attribute => 1 }, lower case, attributes to mark red

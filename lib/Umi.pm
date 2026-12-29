@@ -42,7 +42,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.23.7';
+our $VERSION = '0.23.10';
 
 has 'cfg' => sub { {} };
 
@@ -306,7 +306,8 @@ sub _startup_session ($self) {
 		h_msg_folded => sub ($c, $item) {
 		  my $m = $c->h_msg($item);
 		  return $m unless ref $m && $m =~ /\bumi-write-report\b/;
-		  return Umi::Html->new( $m =~ s/ class="collapse show"/ class="collapse"/gr
+		  return Umi::Html->new( $m =~ s/ collapse show"/ collapse"/gr
+					 =~ s/"accordion-button /"accordion-button collapsed /gr
 					 =~ s/ aria-expanded="true"/ aria-expanded="false"/gr );
 		});
 

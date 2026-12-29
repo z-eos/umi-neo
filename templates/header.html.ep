@@ -44,7 +44,7 @@
       >
 	<i class="fa-solid fa-fw fa-user-alt ms-1"></i>
       </a>
-      <ul class="dropdown-menu dropdown-menu-end">
+      <ul class="dropdown-menu dropdown-menu-end position-absolute">
 	<li class="text-bg-secondary text-center fw-bold">
 	  % if ($c->is_user_authenticated) {
 	    %= $c->session('uid');

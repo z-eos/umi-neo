@@ -89,7 +89,7 @@
 			    class="btn btn-secondary btn-sm border"
 			    data-bs-toggle="modal" data-bs-target="#modal-objectClass"
 			  % } else {
-			    class="btn btn-secondary btn-sm btn-add element-add"
+			    class="btn btn-secondary btn-sm btn-add z-0 element-add"
 			  % }
 			  id="<%= $id %>" type="button" title="click to add another <%= $a %> field value">
 			  <i class="fa-solid fa-fw <%= $a eq 'objectClass' ? 'fa-circle-plus' : 'fa-clone' %> text-success-emphasis"></i>
@@ -115,7 +115,7 @@
 		% }
 		<span class="input-group-btn">
 		  <!-- Delete Button -->
-		  <button class="btn btn-secondary btn-sm btn-delete element-delete" type="button" title="Click to delete <%= $a %> field">
+		  <button class="btn btn-secondary btn-sm btn-delete z-0 element-delete" type="button" title="Click to delete <%= $a %> field">
 		    <i class="fa-solid fa-fw fa-trash text-danger-emphasis"></i>
 		  </button>
 		</span>

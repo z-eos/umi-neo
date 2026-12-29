@@ -27,7 +27,7 @@ my $l = Umi::Ldap->new($t->app, 'jdoe', 'secret');
 sub card ($r) {
   my $c = Mojo::DOM->new("$r->{message}")->at('.umi-write-report') or return { head => 'no card' };
   my $squish = sub ($e) { $e->all_text =~ s/\s+/ /gr =~ s/^ | $//gr };
-  return { dom => $c, head => $squish->($c->at('.card-header')), open => $c->at('.collapse.show') ? 1 : 0,
+  return { dom => $c, head => $squish->($c->at('.accordion-header')), open => $c->at('.collapse.show') ? 1 : 0,
 	   rows => { map { ( $squish->($_) =~ s/:$//r => html_unescape( $_->next->content ) =~ s/\s+/ /gr =~ s/^ | $//gr ) }
 		     map { $_->next->content( $_->next->content =~ s/<[^>]*>/ /gr ); $_ }
 		     $c->find('.collapse dl:last-child dt')->each } };
@@ -207,7 +207,7 @@ subtest 'on the page: many are folded' => sub {
   };
   is $open->(3), 3, 'three: open';
   is $open->(4), 0, 'four: folded';
-  $t->element_count_is('.umi-write-report .umi-fold[aria-expanded="false"]', 4, '... and the buttons say so');
+  $t->element_count_is('.umi-write-report .accordion-button.collapsed[aria-expanded="false"]', 4, '... and the buttons say so');
 };
 
 done_testing;

@@ -25,49 +25,6 @@ html,body {
     padding: 0 3px 0 0;
 }
 
-.mono {
-    font-family: "Input Mono",Monaco,Menlo,Consolas,monospace,"Courier New";
-    word-break: break-all;
-}
-
-.umi-font-raleway {
-    font-family: Raleway
-}
-
-.umi-search, .umi-search:active {
-    color:  var(--white);
-    text-decoration: none;
-}
-
-.umi-search.btn-link:hover, .umi-search:focus {
-    background-color: var(--white);
-    border-color: var(--white);
-    text-decoration: none;
-}
-
-.umi-search:visited {
-    color: var(--white);
-    background-color: #8080FF;
-    border-color: #8080FF;
-    text-decoration: none;
-}
-
-.umi-search-padding {
-    padding: 8px 12px;
-}
-
-.table-vcenter td {
-    vertical-align: middle!important;
-}
-
-.umi-text-left {
-    text-align: left;
-}
-
-.umi-text-lg {
-    font-size: 1.33em;
-}
-
 .umi-text-sm {
     font-size: .9em;
 }
@@ -76,116 +33,12 @@ html,body {
     font-size: .75em;
 }
 
-.umi-text-smaller {
-    font-size: .7em;
-}
-
 .umi-text-tiny {
     font-size: .6em;
 }
 
-/* cards that tell the result of a write to LDAP; .umi-fold is a .btn,
-   which has a font size of its own */
-.umi-write-report,
-.umi-delete-report,
-.umi-write-report .card-header,
-.umi-delete-report .card-header {
-    font-size: .8rem;
-}
-
-/* chevron of a Bootstrap collapse button: up when open, down when folded */
-.umi-fold .fa-chevron-up {
-    transition: transform .2s;
-}
-
-.umi-fold[aria-expanded="false"] .fa-chevron-up {
-    transform: rotate(180deg);
-}
-
 .umi-text-xxs {
     font-size: .3em;
-}
-
-.umi-opacity05 {
-    opacity: 0.5;
-}
-
-.umi-opacity02 {
-    opacity: 0.2;
-}
-
-.umi-overflow-x-vis {
-    overflow-x: visible;
-}
-
-.umi-d-none {
-    transition: opacity cubic-bezier(1,-0.03,1,-0.09) 700ms;
-    opacity: 0;
-}
-
-.clear {
-    display: block;
-    clear: both;
-}
-
-.umi-margings-fixer.form-horizontal .form-group {
-    margin-left: 0;
-    margin-right: 0;
-}
-
-#searchby {
-    position: relative;
-    display: flex;
-    flex: 1;
-}
-
-
-.json-controls {
-
-}
-
-.json-controls-item {
-    margin: 5px 15px;
-}
-
-.to-root-object {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    /*  margin: 0; */
-}
-
-.inline-group {
-    display: flex;
-    align-items: center;
-}
-
-.inline-item-fluid {
-    flex-grow: 1;
-    width: 0;
-}
-
-.kludge-minus-700px {
-    max-width: calc(100vw - 700px);
-}
-
-.outmost-wrapper {
-    overflow: hidden;
-    height: 100%;
-}
-
-/* 50px is for hight of header */
-.wrapper {
-    display: flex;
-    width: 100%;
-    align-items: stretch;
-    height: calc(100% - 50px);
-}
-
-aside, main {
-    height: 100%;
-    overflow-y: auto;
 }
 
 /* -------------------------------
@@ -194,21 +47,13 @@ aside, main {
 
    ------------------------------- */
 
-
-
 /* -------------------------------
 
    SIDEBAR RIGHT
 
    ------------------------------- */
 
-/* hide what Vue has not filled in yet */
-[v-cloak] { display: none; }
-
 /* LDAP tree */
-.ldap-tree-item {
-    cursor: pointer;
-}
 .ldap-tree-point {
     position: relative;
     padding: 1px 0px 1px;
@@ -223,30 +68,6 @@ ul.ldap-tree {
     padding-right: 0.5em;
     list-style-type: none;
 }
-/* IPAM is deep: do not let the text shrink with each level */
-#ipam-tree ul.ldap-tree {
-    font-size: .98em;
-}
-
- /* ---------------------------------------------------
-
-    FORM: UserAll
-    conditional un/hiding for elements of each service
-
-    --------------------------------------------------- */
-.show-none          .conditional-input                        { display: none; }
-.show-mail          .conditional-input:not(.on-mail)          { display: none; }
-.show-ssh-acc       .conditional-input:not(.on-ssh-acc)       { display: none; }
-.show-comm-acc      .conditional-input:not(.on-comm-acc)      { display: none; }
-.show-dot1x-eap-md5 .conditional-input:not(.on-dot1x-eap-md5) { display: none; }
-.show-dot1x-eap-tls .conditional-input:not(.on-dot1x-eap-tls) { display: none; }
-.show-xmpp          .conditional-input:not(.on-xmpp)          { display: none; }
-.show-web           .conditional-input:not(.on-web)           { display: none; }
-.show-matrix        .conditional-input:not(.on-matrix)        { display: none; }
-.show-gitlab        .conditional-input:not(.on-gitlab)        { display: none; }
-form.new-user.show-simplified       .hide-on-simplified       { display: none; }
-form.new-user:not(.show-simplified) .show-on-simplified       { display: none; }
-
 
 /* -------------------------------
 
@@ -283,70 +104,11 @@ form.new-user:not(.show-simplified) .show-on-simplified       { display: none; }
 .umi-text-gray		 {            color: var(--bs-gray)      !important; }
 .umi-text-gray-dark      {            color: var(--bs-gray-dark) !important; }
 
-.toolbar {
-    padding: 0 0 0 8px;
-}
-
-.username {
-}
-
-@media (max-width: 972px) {
-    .username {
-	display: none;
-    }
-}
-
-.navbar .dropdown-menu {
-    position:absolute;
-}
-
-.umi-btn-close {
-    position: absolute;
-    top: 0.5rem;
-    right: 0.5rem;
-    z-index: 2;
-    background: none;
-    border: none;
-    padding: 0.5rem;
-    color: inherit;
-}
-.umi-btn-close::before {
-    display: none;
-}
-
 @media (min-width: 992px) {
   .input-group > .form-control.umi-left-input {
     flex: 0 0 20%;
   }
 }
-
-/* -------------------------------
-
-   Text::Diff::HTML
-
-   ------------------------------- */
-
-.file span {
-    display: block;
-}
-
-.file .fileheader, .file .hunkheader {
-    color: #888;
-}
-.file .hunk .ctx {
-    background: #eee;
-}
-.file .hunk ins {
-    background: #dfd;
-    text-decoration: none;
-    display: block;
-}
-.file .hunk del {
-    background: #fdd;
-    text-decoration: none;
-    display: block;
-}
-
 
 /* -------------------------------
 
@@ -366,73 +128,9 @@ form.new-user:not(.show-simplified) .show-on-simplified       { display: none; }
 
 /* -------------------------------
 
-   KLUDGE fixes of Select2
-   https://select2.org/
-
-   ------------------------------- */
-
-.select2-dropdown {
-    border-radius: 0;
-}
-.select2-container--default .select2-selection--single {
-    border-radius: 0;
-}
-.select2-container--default .select2-selection--multiple {
-    border-radius: 0;
-}
-.select2-container--default .select2-selection--multiple .select2-selection__choice {
-    border-radius: 0;
-}
-.select2-container--classic .select2-selection--single {
-    border-radius: 0;
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
-}
-.select2-container--classic .select2-selection--multiple {
-    border-radius: 0;
-}
-.select2-container--classic .select2-selection--multiple .select2-selection__choice {
-    border-radius: 0;
-}
-
-/* -------------------------------
-
    LOGIN related
 
    ------------------------------- */
-
-.form-login {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  justify-content: center;
-  padding: 30px;
-}
-
-.form-login .form-control:focus {
-  z-index: 2;
-}
-
-.form-login input[type="text"] {
-  max-width: 350px;
-  margin-bottom: 0px;
-  border-bottom-right-radius: 0;
-  border-bottom-left-radius: 0;
-}
-
-.form-login input[type="password"] {
-  max-width: 350px;
-  margin-bottom: 0px;
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
 
 .row-login {
     max-width: 350px;
@@ -468,21 +166,6 @@ summary::before {
 /* When the details element is open, change the icon */
 details[open] summary::before {
   content: "\f0d7"; /* Example: Font Awesome up arrow (angle-up) */
-}
-
-
-
-/* -------------------------------
-
-   fix issue where the clone/delete button overlaps unfolded
-   <select> element list (original: `.input-group .btn`)
-
-   look public/assets/js/umi-tool-modify.js
-
-   ------------------------------- */
-
-.btn-add, .btn-delete {
-  z-index: 0 !important;
 }
 
 /* -------------------------------

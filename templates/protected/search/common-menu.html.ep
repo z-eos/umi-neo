@@ -4,7 +4,7 @@
 % my @items = Umi::SearchLook::items($e, $kind, $menu, { role => session('role'), project => app->{cfg}->{ldap}->{base}->{project} });
 
 <div class="dropdown float-left">
-  <button class="btn btn-link umi-search" type="button"
+  <button class="btn btn-link" type="button"
 	  id="dropdownMenuActions<%= $i %>" data-bs-toggle="dropdown"
 	  aria-haspopup="true" aria-expanded="false" title="Action Menu">
     <span class="fa-solid fa-bars text-muted"></span>
