@@ -18,7 +18,7 @@
     %= label_for givenName => (class => 'input-group-text') => begin
       First<%=  b(h_req_mark) %>/ Last<%=  b(h_req_mark) %> Names
     % end
-    %= text_field 'givenName', class => 'form-control umi-left-input', id => 'givenName', maxlength => "50", placeholder => 'First name, 1 to 50, UTF-8 characters', title => 'First name, 1 to 50, UTF-8 characters'
+    %= text_field 'givenName', class => 'form-control w-25 flex-grow-0', id => 'givenName', maxlength => "50", placeholder => 'First name, 1 to 50, UTF-8 characters', title => 'First name, 1 to 50, UTF-8 characters'
     %= text_field 'sn', class => 'form-control', id => 'sn', maxlength => "50", placeholder => 'Last name, 1 to 50, UTF-8 characters', title => 'Last name, 1 to 50, UTF-8 characters'
   </div>
 
@@ -35,13 +35,13 @@
 
   <div class="input-group mb-3">
     <span class="input-group-text"><i class="fa-lg fa-solid fa-calendar-plus"></i><%= b(h_req_mark) %></span>
-    %= text_field 'umiUserDateOfEmployment', class => 'form-control', id => 'employment', title => 'Employment date', placeholder => 'yyyy-MM-dd'
+    %= text_field 'umiUserDateOfEmployment', class => 'form-control', id => 'umiUserDateOfEmployment', title => 'Employment date', placeholder => 'yyyy-MM-dd'
     <span class="input-group-text"><i class="fa-regular fa-calendar"></i></span>
   </div>
 
   <div class="input-group mb-3">
     <span class="input-group-text"><i class="fa-solid fa-location-dot"></i><%=  b(h_req_mark) %></span>
-    %= text_field 'l', class => 'form-control umi-left-input', id => 'l', maxlength => "30", placeholder => 'City', title => 'Employee city'
+    %= text_field 'l', class => 'form-control w-25 flex-grow-0', id => 'l', maxlength => "30", placeholder => 'City', title => 'Employee city'
     % my $options = [ ['--- choose COUNTRY ---' => ''],
     %                 map { [ $_ => constant('COUNTRIES')->{$_}->{two} ] } sort(keys(%{constant('COUNTRIES')})) ];
     %= select_field 'umiUserCountryOfResidence' => $options, id => 'umiUserCountryOfResidence', class => 'form-select select2-hosts', title => 'Countries (ISO 3166)'
@@ -82,12 +82,14 @@
 % if ( stash->{'mojo.validation'}->{error} ) {
   <script>
    % while (my ($k, $v) = each %{stash->{'mojo.validation'}->{error}}) {
-     $('#<%= $k %>').addClass('is-invalid').after('<div id="<%= $k %>ValidationFeedback" class="invalid-feedback"></div>');
-     % if (scalar(@$v) == 1) {
-     $('#<%= $k %>ValidationFeedback').text('<%= $v->[0] %>');
-     % } else {
-     $('#<%= $k %>ValidationFeedback').text('is not <%= $v->[0] %>: <%= $v->[2] %>');
-     % }
+     (function() {
+       % my $msg = @$v == 1 ? $v->[0] : "is not $v->[0]: $v->[2]";
+       const msg = <%== Mojo::JSON::encode_json($msg) %>;
+       // below the whole row: between two fields it would split the row
+       const $row = $('#<%= $k %>').addClass('is-invalid').closest('.input-group');
+       if ($row.find('.invalid-feedback').filter((i, e) => e.textContent === msg).length) return;
+       $row.append($('<div class="invalid-feedback"></div>').text(msg));
+     })();
    % }
   </script>
 % }
@@ -122,7 +124,7 @@
      }
    };
 
-   ['birth', 'employment'].forEach(id => {
+   ['birth', 'umiUserDateOfEmployment'].forEach(id => {
      new tempusDominus.TempusDominus(document.getElementById(id), config);
    });
  });

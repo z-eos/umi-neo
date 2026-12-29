@@ -5,6 +5,7 @@ package Umi::Controller::Protected;
 use Mojo::Base 'Mojolicious::Controller', -signatures;
 
 use Umi::Html;
+use Umi::QRText qw( qr_text );
 use Mojo::Util qw(b64_encode dumper trim);
 use Mojo::JSON qw(decode_json encode_json to_json);
 use Mojo::Parameters;
@@ -847,13 +848,56 @@ sub pwdgen ($self) {
 		       ); # layout => undef);
 }
 
-sub qrcode ($self) {
-  my $v = $self->validation;
-  return $self->render(template => 'protected/tool/qrcode') unless $v->has_data;
+=head1 qrcode
 
-  my $p = $self->req->params->to_hash;
-  $self->stash(qrcode_params => $p);
-  return $self->render(template => 'protected/tool/qrcode' => qrcode => $self->h_qrcode($p)); # , layout => undef);
+  GET  /tool/qrcode[?toqr=TEXT&mod=SIZE&ecc=LEVEL]
+  GET  /tool/qrcode?type=TYPE    open the tab of TYPE
+  POST /tool/qrcode
+
+QR code of a text, a vCard, a Wi-Fi network, an email or a phone number.
+The types and their fields are in L<Umi::QRText>. All but the text are
+taken from POST only, so that a Wi-Fi password is not in the address of
+a page and in the access log.
+
+=cut
+
+sub qrcode ($self) {
+  my $v    = $self->validation;
+  my $p    = $self->req->params->to_hash;
+  my $type = $p->{type} // 'text';
+  $type = 'text' unless $type =~ /^(?:text|vcard|wifi|email|phone)\z/;
+
+  # what the form shows; mod is limited: it is the size of the picture
+  my $mod = ( $p->{mod} // '' ) =~ /^(\d{1,2})\z/ && $1 >= 1 && $1 <= 30 ? $1 : 5;
+  $self->stash(type => $type, mod => $mod, fields => {}, content => undef, qrcode => {});
+  my $template = 'protected/tool/qrcode';
+  return $self->render(template => $template)
+    if $self->req->method ne 'POST' && ( $type ne 'text' || ! exists $p->{toqr} );
+
+  # a field sent twice is a list: the last one counts
+  my %f = map { ( $_ => ref $p->{$_} ? $p->{$_}->[-1] : $p->{$_} ) } keys %$p;
+  $v->input(\%f);
+  $self->stash(fields => \%f);
+
+  if ( $type eq 'text' ) {
+    $v->required('toqr', 'not_empty');
+  } elsif ( $type eq 'vcard' ) {
+    $v->required('sn', 'trim', 'not_empty');
+  } elsif ( $type eq 'wifi' ) {
+    $v->required('ssid', 'not_empty');
+    $v->required('encryption')->in(qw( WPA WEP nopass ));
+    $v->required('wifi_password', 'not_empty') if ( $f{encryption} // '' ) ne 'nopass';
+  } elsif ( $type eq 'email' ) {
+    $v->required('mail_to', 'trim', 'not_empty')->like(qr/^[^\s\@,]+\@[^\s\@,]+\z/);
+  } elsif ( $type eq 'phone' ) {
+    $v->required('number', 'trim', 'not_empty')->like(qr/^\+?[\d ().-]*\d[\d ().-]*\z/);
+  }
+  return $self->render(template => $template) if $v->has_error;
+
+  my $text = qr_text($type, \%f);
+  my $ecc  = ( $f{ecc} // '' ) =~ /^([LMQH])\z/ ? $1 : 'M';
+  $self->stash(content => $text, qrcode => $self->h_qrcode({ toqr => $text, mod => $mod, ecc => $ecc }));
+  return $self->render(template => $template);
 }
 
 sub translit ($self) {
@@ -1453,6 +1497,53 @@ sub profile ($self) {
   }
 }
 
+=head1 profile_vcard
+
+  GET /profile/vcard?dn=uid=UID,ou=People,...
+
+vCard of a root account for the window of the search page, JSON:
+
+  vcard   text, see L<Umi::Helpers::Common/h_vcard>
+  qr      its QR code, PNG in Base64
+  file    name for the file
+  error   what went wrong; vcard is there if only qr is not
+
+Any role can ask for it; what is in it is up to the LDAP ACLs, as in
+L</profile>.
+
+=cut
+
+sub profile_vcard ($self) {
+  my $dn   = $self->param('dn') // '';
+  my $base = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
+  return $self->render(json => { error => 'Not a user' }, status => 400)
+    if $dn !~ /^uid=(?:[^,\\]|\\.)+,\Q$base\E$/i;
+
+  # the root account with its mail and xmpp accounts
+  my $arg = { base => $dn, scope => 'sub',
+	      filter => '(objectClass=*)',
+	      attrs => [qw( authorizedService gecos givenName l mail mobile o sn telephoneNumber title uid
+			    umiUserCountryOfResidence umiUserIm )] };
+  my $search = $self->ldap->search($arg);
+  $self->h_log( $self->{app}->h_ldap_err($search, $arg) ) if $search->code;
+  my ( $root, @accounts );
+  foreach my $e ( $search->entries ) {
+    if ( lc $e->dn eq lc $dn ) {
+      $root = { map { ( lc $_ => $e->get_value($_, asref => 1) ) } $e->attributes };
+    } elsif ( $e->dn =~ /^(?:uid|cn)=(?:[^,\\]|\\.)+,authorizedService=/i ) {
+      push @accounts, [ $e->get_value('authorizedService') // '', $e->get_value('uid') ];
+    }
+  }
+  return $self->render(json => { error => 'No such user, or you are not allowed to read it' }, status => 404)
+    unless $root;
+
+  my $vcard = $self->h_vcard($root, @accounts);
+  my $qr    = $self->h_qrcode({ toqr => $vcard, mod => 4 });
+  $self->render(json => { vcard => $vcard, qr => $qr->{qr},
+			  $qr->{qr} ? () : ( error => 'No QR code: the vCard is too long for it' ),
+			  file => ( $root->{uid}->[0] // 'user' ) =~ s/[^\w.\-\@+]/_/gr . '.vcf' });
+}
+
 =head1 profile_new
 
 create a new user account - profile
@@ -1477,18 +1568,21 @@ sub profile_new ($self) {
   my $re_date = qr/^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
   $v->required('givenName')->like($re_name);
   $v->required('sn')->like($re_name);
-  $v->required('title');
+  $v->required('title', 'not_empty');
+  $v->required('mail', 'not_empty');
   $v->required('umiUserDateOfEmployment')->like($re_date);
   ### $v->required('umiUserDateOfBirth')->like($re_date);
-  $v->required('l');
-  $v->required('umiUserGender');
-  $v->required('umiUserCountryOfResidence');
+  $v->required('l', 'not_empty');
+  $v->required('umiUserGender', 'not_empty');
+  $v->required('umiUserCountryOfResidence', 'not_empty');
 
   $v->error(givenName => ['Required, can contain alfanumeric characters and dash, first letter capital']) if $v->error('givenName');
   $v->error(sn => ['Required, can contain alfanumeric characters and dash, first letter capital']) if $v->error('sn');
+  $v->error(title => ['Title is required']) if $v->error('title');
+  $v->error(umiUserDateOfEmployment => ['Employment date is required, yyyy-MM-dd']) if $v->error('umiUserDateOfEmployment');
   $v->error(l => ['City is required']) if $v->error('l');
   $v->error(mail => ['Email is required']) if $v->error('mail');
-  $v->error(umiUserCountryOfResidence => ['Gender is required']) if $v->error('umiUserCountryOfResidence');
+  $v->error(umiUserCountryOfResidence => ['Country is required']) if $v->error('umiUserCountryOfResidence');
   $v->error(umiUserGender => ['Gender is required']) if $v->error('umiUserGender');
 
   my $nf = lc $self->h_translit($p->{givenName});
@@ -1589,8 +1683,8 @@ sub profile_new ($self) {
 
 modification of profile
 
-telephoneNumber and umiUserIm are comma separated lists in the form, and
-all their values are saved as they are in it. Phone numbers are checked
+mail, telephoneNumber and umiUserIm are comma separated lists in the
+form, and all their values are saved as they are in it. Phone numbers are checked
 (L<Umi::Helpers::Common/h_telephonenumber>) unless the field was not
 touched.
 
@@ -1613,6 +1707,7 @@ sub profile_modify ($self) {
 		   givenName
 		   jpegPhoto
 		   l
+		   mail
 		   sn
 		   telephoneNumber
 		   title
@@ -1642,12 +1737,10 @@ sub profile_modify ($self) {
   if ($search->count) {
     $e = $search->entry;
     %$from_ldap = map {
-      if ( $_ eq 'mail' || $_ eq 'jpegPhoto' ) {
+      if ( $_ eq 'jpegPhoto' ) {
 	$_ => $e->get_value($_);
-      } elsif ( $_ eq 'telephoneNumber' || $_ eq 'umiUserIm' ) {
-	#############################################################################
-	# telephoneNumber and umiUserIm attributes values are treated as array refs #
-	#############################################################################
+      } elsif ( $_ eq 'mail' || $_ eq 'telephoneNumber' || $_ eq 'umiUserIm' ) {
+	# all values, as array refs
 	$_ => $e->get_value($_, asref => 1);
       } else {
 	# deprecated $_ => utf8::is_utf8($e->get_value($_)) ? $e->get_value($_) : decode_utf8($e->get_value($_));
@@ -1677,13 +1770,10 @@ sub profile_modify ($self) {
     }
   }
 
-  if ( exists $from_form->{umiUserIm} && $from_form->{umiUserIm} ne '' ) {
-    my @im = split /\s*,\s*/, $from_form->{umiUserIm};
-    @im = grep { $_ ne '' } map { s/[\s]+//gr } @im;
+  foreach my $n (qw( mail umiUserIm )) {
+    next unless length( $from_form->{$n} // '' );
     my %t;
-    $t{$_} = 1 foreach (@im);
-    @im = keys %t;
-    $from_form->{umiUserIm} = \@im;
+    $from_form->{$n} = [ grep { $_ ne '' && ! $t{$_}++ } map { s/\s+//gr } split /,/, $from_form->{$n} ];
   }
 
   $self->stash(from_form => $from_form);
@@ -1697,11 +1787,8 @@ sub profile_modify ($self) {
   unless (keys %$from_form > 1) {
     foreach (@$attrs) {
       next if $_ eq 'jpegPhoto';
-      if ( $_ eq 'telephoneNumber' || $_ eq 'umiUserIm' ) {
-	###############################################################
-	# telephoneNumber and umiUserIm attributes values are stings, #
-	# form field assumes comma delimited string		      #
-	###############################################################
+      if ( $_ eq 'mail' || $_ eq 'telephoneNumber' || $_ eq 'umiUserIm' ) {
+	# the form field is a comma separated list
 	$self->req->params->merge( $_ => join(', ', @{$from_ldap->{$_}}) )
 	  if exists $from_ldap->{$_};
       } elsif ( $_ eq 'umiUserDateOfBirth' || $_ eq 'umiUserDateOfEmployment' || $_ eq 'umiUserDateOfTermination' ) {
@@ -1729,15 +1816,21 @@ sub profile_modify ($self) {
   my $re_date = qr/^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
   $v->required('givenName')->like($re_name);
   $v->required('sn')->like($re_name);
-  $v->required('title');
+  $v->required('title', 'not_empty');
   $v->required('umiUserDateOfEmployment')->like($re_date);
   ### $v->required('umiUserDateOfBirth')->like($re_date);
-  $v->required('umiUserGender');
-  $v->required('l');
-  $v->required('umiUserCountryOfResidence');
+  $v->required('umiUserGender', 'not_empty');
+  $v->required('l', 'not_empty');
+  $v->required('umiUserCountryOfResidence', 'not_empty');
+  $v->required('mail', 'not_empty');
   $v->error( givenName => ['UTF-8 and - characters only'] ) if $v->error('givenName');
   $v->error( sn        => ['UTF-8 and - characters only'] ) if $v->error('sn');
-  $v->error( title     => ['UTF-8 and - characters only'] ) if $v->error('title');
+  $v->error(title => ['Title is required']) if $v->error('title');
+  $v->error(umiUserDateOfEmployment => ['Employment date is required, yyyy-MM-dd']) if $v->error('umiUserDateOfEmployment');
+  $v->error(l => ['City is required']) if $v->error('l');
+  $v->error(mail => ['Email is required']) if $v->error('mail') || ! @{ $from_form->{mail} // [] };
+  $v->error(umiUserCountryOfResidence => ['Country is required']) if $v->error('umiUserCountryOfResidence');
+  $v->error(umiUserGender => ['Gender is required']) if $v->error('umiUserGender');
   $v->error( telephoneNumber => [$phone_err] ) if defined $phone_err;
 
   if ( ! $v->has_error ) {
@@ -1760,7 +1853,7 @@ sub profile_modify ($self) {
     $f{umiUserDateOfTermination} = $self->h_ts_to_generalizedTime($f{umiUserDateOfTermination})
       if exists $f{umiUserDateOfTermination} && $f{umiUserDateOfTermination} ne '';
 
-    # telephoneNumber and umiUserIm are array refs on both sides: a
+    # mail, telephoneNumber and umiUserIm are array refs on both sides: a
     # change replaces all values, an empty list removes the attribute
     my $diff = $self->h_hash_diff( \%l, \%f);
     # $self->h_log($diff);

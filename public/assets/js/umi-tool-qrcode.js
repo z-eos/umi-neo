@@ -1,9 +1,20 @@
- $(document).ready(function () {
-     var slider = document.getElementById("mod");
-     var output = document.getElementById("mod_size");
-     output.innerHTML = slider.value;
+// the page of QR codes
 
-     slider.oninput = function() {
-         output.innerHTML = this.value;
-     }
- });
+// size of a module beside its slider, the same in all tabs
+const sliders = document.querySelectorAll('.umi-qr-mod');
+sliders.forEach((slider) => slider.addEventListener('input', () => sliders.forEach((s) => {
+  s.value = slider.value;
+  s.closest('form').querySelector('output').textContent = slider.value;
+})));
+
+// a network without encryption has no password
+(function() {
+  const encryption = document.getElementById('encryption');
+  const password = document.getElementById('wifi_password');
+  const toggle = () => {
+    password.disabled = encryption.value === 'nopass';
+    password.closest('.row').querySelector('label sup').classList.toggle('d-none', password.disabled);
+  };
+  encryption.addEventListener('change', toggle);
+  toggle();
+})();

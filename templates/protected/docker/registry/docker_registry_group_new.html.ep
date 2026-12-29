@@ -22,7 +22,7 @@
   % param cn => stash->{cn} unless param 'cn';
   <div class="row mb-3">
     %= label_for cn => (class =>  'col-sm-2 col-form-label text-end fw-bold') => begin
-      Name:
+      Name:<%== h_req_mark %>
     % end
     <div class="col-sm-10">
       % if ( defined $dn_to_modify_docker_registry_group )
@@ -54,7 +54,7 @@
   %# h_log stash->{members};
   %# h_log $members;
   <div class="row mb-3" title="member name">
-    %= label_for members => 'members', class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase'
+    %= label_for members => b('members' . h_req_mark), class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase'
     <div class="col-sm-10">
       %= select_field members => $members, id => 'members', class => 'form-select select2', multiple => 'multiple'
     </div>
@@ -66,7 +66,7 @@
   %# h_log stash->{permissions_orig};
   %# h_log $permissions;
   <div class="row mb-3" title="repository permissions">
-    %= label_for permissions => 'permissions', class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase'
+    %= label_for permissions => b('permissions' . h_req_mark), class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase'
     <div class="col-sm-10">
       %= select_field permissions => $permissions, id => 'permissions', class => 'form-select select2', multiple => 'multiple'
     </div>

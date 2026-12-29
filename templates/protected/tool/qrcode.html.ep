@@ -1,62 +1,128 @@
 %# -*- mode: web; eval: (follow-mode); -*-
+
+%# types and fields: Umi::QRText, action qrcode
+
+% my @types = (
+%   { name => 'text', label => 'Text or link', ico => 'fa-align-left', fields => [
+%     { name => 'toqr', label => 'Text', req => 'Text is required', rows => 10, hint => 'Text to QR code' } ] },
+%   { name => 'vcard', label => 'vCard', ico => 'fa-address-card', fields => [
+%     { name => 'givenName', label => 'First name' },
+%     { name => 'sn', label => 'Last name', req => 'Last name is required' },
+%     { name => 'title', label => 'Title' },
+%     { name => 'o', label => 'Organization' },
+%     { name => 'telephoneNumber', label => 'Work phone', hint => 'several: separated by commas' },
+%     { name => 'mobile', label => 'Mobile phone', hint => 'several: separated by commas' },
+%     { name => 'mail', label => 'Email', hint => 'several: separated by commas' },
+%     { name => 'l', label => 'City' },
+%     { name => 'country', label => 'Country' },
+%     { name => 'umiUserIm', label => 'Messengers', rows => 2, hint => 'one per line: https://t.me/name, xmpp://name@example.org' } ] },
+%   { name => 'wifi', label => 'Wi-Fi', ico => 'fa-wifi', fields => [
+%     { name => 'ssid', label => 'Network name', req => 'Network name is required' },
+%     { name => 'encryption', label => 'Encryption', req => 'Encryption is one of the list',
+%       options => [ [ 'WPA/WPA2/WPA3' => 'WPA' ], [ WEP => 'WEP' ], [ none => 'nopass' ] ] },
+%     { name => 'wifi_password', label => 'Password', req => 'Password is required, unless the encryption is "none"' },
+%     { name => 'hidden', label => 'Hidden network', switch => 1 } ] },
+%   { name => 'email', label => 'Email', ico => 'fa-at', fields => [
+%     { name => 'mail_to', label => 'Address', req => 'One email address is required' },
+%     { name => 'subject', label => 'Subject' },
+%     { name => 'body', label => 'Text', rows => 5 } ] },
+%   { name => 'phone', label => 'Phone', ico => 'fa-phone', fields => [
+%     { name => 'number', label => 'Number', req => 'Phone number is required: digits, may start with +', hint => '+380441234567' } ] },
+% );
+
 <h3 class="fw-bold p-5">
   <i class="fas fa-qrcode fa-lg me-3 text-muted"></i>
-  Text to QR-code<small><em class="text-muted font-monospace"></em></small>
+  QR code
 </h3>
 <hr>
 
-% my ($en_blind, $en_seen, $selected);
-% my $par = stash('qrcode_params');
-% my $qrcode = stash('qrcode');
-<!-- <div id="result" class="alert alert-info" role="alert">
-     <i class="fa-solid fa-triangle-exclamation pe-3"></i></i><pre><%#= dumper $qrcode %></pre>
-     </div>     -->
-% if (defined $qrcode && %$qrcode) {
-  <div id="result" class="alert alert-success" role="alert">
-    <div class="row">
-      <div class="col-5 font-monospace">
-	<pre><%= $par->{toqr} %></pre>
-      </div>
-      <div class="col-7 text-center">
-	<img alt="QR for: <%= $par->{toqr} %>" src="data:image/png;base64,<%= $qrcode->{qr} =%>" class="img-thumbnail bg-light">
+% if ( defined $content ) {
+  % if ( $qrcode->{qr} ) {
+    <div id="result" class="alert alert-success" role="alert">
+      <div class="row">
+	<div class="col-md-7">
+	  %# one long line is wrapped, several keep their breaks
+	  <pre class="text-break user-select-all<%= $content =~ /\n/ ? '' : ' text-wrap' %>"><%= $content =%></pre>
+	</div>
+	<div class="col-md-5 text-center">
+	  <img alt="QR code" src="data:image/png;base64,<%= $qrcode->{qr} =%>" class="img-thumbnail bg-light">
+	</div>
       </div>
     </div>
-  </div>
+  % } else {
+    <div id="result" class="alert alert-danger" role="alert">No QR code: the text is too long for it</div>
+  % }
 % }
 
-%= form_for '/tool/qrcode' => {class => "form-horizontal"} => (method => 'POST') => begin
-  %= csrf_field
+<ul class="nav nav-tabs mb-4" role="tablist">
+  % foreach my $t (@types) {
+    % my $on = $t->{name} eq $type;
+    <li class="nav-item" role="presentation">
+      <button type="button" class="nav-link<%= $on ? ' active' : '' %>" id="tab_<%= $t->{name} %>" role="tab"
+	      data-bs-toggle="tab" data-bs-target="#pane_<%= $t->{name} %>"
+	      aria-controls="pane_<%= $t->{name} %>" aria-selected="<%= $on ? 'true' : 'false' %>">
+	<i class="fa-solid <%= $t->{ico} %> me-2"></i><%= $t->{label} %>
+      </button>
+    </li>
+  % }
+</ul>
 
-  <div class="form-group row mt-3">
-    <label class="col text-uppercase text-end fw-bold control-label" for="toqr">Text to QR Code</label>
-    <div class="input-sm col-10">
-      <textarea name="toqr" id="toqr" class="input-sm text-monospace form-control"
-		placeholder="Text to QRCode" rows="15" cols="10"><%= $par->{toqr} =%></textarea>
-    </div>
-  </div>
+<div class="tab-content">
+  % foreach my $t (@types) {
+    % my $on = $t->{name} eq $type;
+    <div class="tab-pane<%= $on ? ' show active' : '' %>" id="pane_<%= $t->{name} %>" role="tabpanel"
+	 aria-labelledby="tab_<%= $t->{name} %>" tabindex="0">
+      <form action="/tool/qrcode" method="POST" autocomplete="off">
+	%= csrf_field
+	<input type="hidden" name="type" value="<%= $t->{name} %>">
 
-  <div class="form-group row mt-3">
-    <label class="col-2 text-end font-weight-bold control-label" for="mod">
-      Module Size: <span id="mod_size" class=""></span>
-    </label>
-    <div class="col-1 text-end font-weight-bold"><span>1</span></div>
-    <div class="col-8">
-      <input id="mod" name="mod" type="range" class="form-range" min="1" max="30" step="1" value="5">
-    </div>
-    <div class="col-1 font-weight-bold"><span>30</span></div>
-  </div>
+	% foreach my $f (@{$t->{fields}}) {
+	  % my $n   = $f->{name};
+	  % my $val = $on ? $fields->{$n} // '' : '';
+	  % my $err = $on && validation->has_error($n);
+	  <div class="row mb-3">
+	    <label class="col-sm-2 col-form-label text-end fw-bold" for="<%= $n %>">
+	      <%= $f->{label} %><% if ( $f->{req} ) { %><%== h_req_mark %><% } %>
+	    </label>
+	    <div class="col-sm-10">
+	      % if ( $f->{options} ) {
+		<select class="form-select<%= $err ? ' is-invalid' : '' %>" id="<%= $n %>" name="<%= $n %>">
+		  % foreach my $o (@{$f->{options}}) {
+		    <option value="<%= $o->[1] %>"<%= $o->[1] eq $val ? ' selected' : '' %>><%= $o->[0] %></option>
+		  % }
+		</select>
+	      % } elsif ( $f->{switch} ) {
+		<div class="form-check form-switch pt-2">
+		  <input type="checkbox" class="form-check-input" id="<%= $n %>" name="<%= $n %>" value="1"<%= $val ? ' checked' : '' %>>
+		</div>
+	      % } elsif ( $f->{rows} ) {
+		<textarea class="form-control<%= $err ? ' is-invalid' : '' %>" id="<%= $n %>" name="<%= $n %>"
+			  rows="<%= $f->{rows} %>" placeholder="<%= $f->{hint} // '' %>">
+<%= $val =%></textarea>
+	      % } else {
+		<input type="text" class="form-control<%= $err ? ' is-invalid' : '' %>" id="<%= $n %>" name="<%= $n %>"
+		       value="<%= $val %>" placeholder="<%= $f->{hint} // '' %>">
+	      % }
+	      % if ( $err ) {
+		<div class="invalid-feedback"><%= $f->{req} %></div>
+	      % }
+	    </div>
+	  </div>
+	% }
 
-  %# = submit_button 'Submit', class => 'btn btn-success font-weight-bold text-uppercase text-end mt-3'
-  <div class="row">
-    <div class="form-group col-3">
-      <div>
+	<div class="row mb-3">
+	  <label class="col-sm-2 text-end fw-bold" for="mod_<%= $t->{name} %>">Module Size: <output><%= $mod %></output></label>
+	  <div class="col-sm-10">
+	    <input type="range" class="form-range umi-qr-mod" id="mod_<%= $t->{name} %>" name="mod" min="1" max="30" step="1" value="<%= $mod %>">
+	  </div>
+	</div>
+
 	<button type="submit" class="btn btn-success fw-bold text-uppercase">
 	  <i class="fa-solid fa-qrcode me-1"></i> generate
 	</button>
-      </div>
+      </form>
     </div>
-  </div>
-
-%end
+  % }
+</div>
 
 <script src="/assets/js/umi-tool-qrcode.js"></script>

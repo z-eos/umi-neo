@@ -20,7 +20,7 @@
   % param ns_cn => stash->{ns_cn} unless param 'ns_cn';
   <div class="row mb-3">
     %= label_for ns_cn => (class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase') => begin
-      <i class="fa-solid fa-compass-drafting fa-lg"></i>
+      <i class="fa-solid fa-compass-drafting fa-lg"></i><%== h_req_mark %>
     % end
     <div class="col-sm-10">
       % if ( defined $dn_to_modify_docker_registry_namespace ) {
@@ -44,7 +44,7 @@
   % param repository => stash->{repositories} unless param 'repositories';
   <div class="row mb-3" title="repository name">
     %= label_for repository => (class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase') => begin
-      <i class="fa-solid fa-fw fa-code-branch fa-lg"></i>
+      <i class="fa-solid fa-fw fa-code-branch fa-lg"></i><%== h_req_mark %>
     % end
     <div class="col-sm-10">
       %= select_field repository => $repositories_orig, id => 'repository', class => 'form-select select2', multiple => 'multiple';
@@ -99,7 +99,7 @@
     <div class="group-block clone-section border bg-body-tertiary p-3 mb-3">
       <div class="row mb-1">
 	%= label_for gr_cn => (class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase') => begin
-	  <i class="fa-solid fa-fw fa-users-viewfinder fa-lg"></i>
+	  <i class="fa-solid fa-fw fa-users-viewfinder fa-lg"></i><%== h_req_mark %>
 	%end
 	<div class="col-sm-10">
 	  % if ( defined $dn_to_modify_docker_registry_namespace ) {
@@ -121,7 +121,7 @@
 
       <div class="row mb-1" title="permissions">
 	%= label_for permissions => (class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase') => begin
-	  <i class="fa-solid fa-fw fa-arrows-turn-to-dots fa-lg"></i>
+	  <i class="fa-solid fa-fw fa-arrows-turn-to-dots fa-lg"></i><%== h_req_mark %>
 	%end
 	<div class="col-sm-10">
 	  %= select_field "permissions[$i]" => $opts_p, id => "permissions[$i]", class => 'form-select select2-permissions', title => 'permissions', multiple => 'multiple';
@@ -130,7 +130,7 @@
 
       <div class="row" title="members">
 	%= label_for memberUid => (class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase') => begin
-	  <i class="fa-solid fa-fw fa-people-group fa-lg"></i>
+	  <i class="fa-solid fa-fw fa-people-group fa-lg"></i><%== h_req_mark %>
 	%end
 	<div class="col-sm-10">
 	  %= select_field "memberUid[$i]" => $opts_m, id => "memberUid[$i]", class => 'form-select select2-members', title => 'members', multiple => 'multiple';
@@ -149,7 +149,7 @@
     <div id="to-clone-meta" class="group-block border bg-body-tertiary p-3 mb-3">
       <div class="row mb-1">
 	%= label_for cn => (class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase') => begin
-	  <i class="fa-solid fa-fw fa-users-viewfinder fa-lg"></i>
+	  <i class="fa-solid fa-fw fa-users-viewfinder fa-lg"></i><%== h_req_mark %>
 	%end
 	<div class="col-sm-10">
 	  %= text_field 'gr_cnMeta', class => 'form-control', placeholder => 'Group name', disabled => 'disabled'
@@ -167,7 +167,7 @@
 
       <div class="row mb-1" title="permissions">
 	%= label_for permissions => (class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase') => begin
-	  <i class="fa-solid fa-fw fa-arrows-turn-to-dots fa-lg"></i>
+	  <i class="fa-solid fa-fw fa-arrows-turn-to-dots fa-lg"></i><%== h_req_mark %>
 	%end
 	<div class="col-sm-10">
 	  %= select_field 'permissionsMeta' => $permissions_orig, class => 'form-select', title => 'permissions', multiple => 'multiple', disabled => 'disabled'
@@ -176,7 +176,7 @@
 
       <div class="row" title="members">
 	%= label_for memberUid => (class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase') => begin
-	  <i class="fa-solid fa-fw fa-people-group fa-lg"></i>
+	  <i class="fa-solid fa-fw fa-people-group fa-lg"></i><%== h_req_mark %>
 	%end
 	<div class="col-sm-10">
 	  %= select_field 'memberUidMeta' => $memberUid_orig, class => 'form-select', title => 'members', multiple => 'multiple', disabled => 'disabled'

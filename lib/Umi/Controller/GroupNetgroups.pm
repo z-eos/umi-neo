@@ -101,10 +101,20 @@ sub new_netgrp ($self) {
     $v->required('cn')->like($re_cn);
     # $self->h_log($v->input);
     $v->error( cn => ['ASCII alnum characters only'] ) if $v->error('cn');
-    $v->required('memberUid[0]');
-    $v->error( 'memberUid[0]' => ['can not be empty'] ) if ! $self->h_is_empty_nested_arr($memberUid);
-    $v->required('hosts[0]');
-    $v->error( 'hosts[0]' => ['can not be empty'] ) if ! $self->h_is_empty_nested_arr($hosts);
+    foreach ( 'memberUid[0]', 'hosts[0]' ) {
+      $v->required($_, 'not_empty');
+      $v->error( $_ => ['can not be empty'] ) if $v->error($_);
+    }
+
+    if ( $v->has_error ) {
+      # nothing is written, the groups chosen are shown again; numbers of
+      # deleted groups are absent from the request
+      my ($m, $h) = map { $p->{$_} // [] } qw( memberUid hosts );
+      my @groups = grep { $m->[$_] || $h->[$_] } 0 .. ( $#$m > $#$h ? $#$m : $#$h );
+      $self->stash( memberUid => [ map { $m->[$_] // [] } @groups ],
+		    hosts => [ map { $h->[$_] // [] } @groups ] ) if @groups;
+      return $self->render(template => 'protected/group/new_netgrp');
+    }
 
     $i = 0;
     foreach my $n (@{$p->{memberUid}}) {

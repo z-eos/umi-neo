@@ -32,8 +32,19 @@
     % next if app->{cfg}->{ldap}->{authorizedService}->{$s}->{disabled} == 1;
     % $f->{$_}++ foreach (@{app->{cfg}->{ldap}->{authorizedService}->{$s}->{data_fields}});
   % }
+  %# required fields, as in Umi::Controller::NewSvc: field => the service that
+  %# requires it, '' is each service with this field
+  % my %required = (
+  %   associatedDomain => '', radiusGroupName => '', userCertificate_binary => '',
+  %   sshKeyFile => 'ssh-acc', sshKeyText => 'ssh-acc',
+  %   map { $_ => 'ovpn' } qw(umiOvpnAddDevOS umiOvpnAddDevType umiOvpnCfgIfconfigPush)
+  % );
   % foreach my $fld (sort(keys(%$f))) {
     % my $fld_label = $fld =~ s/^umiOvpn(?:Cfg|Add)//r;
+    % if ( exists $required{$fld} ) {
+      % my $mark = $fld =~ /^sshKey/ ? h_req_mark(title => 'sshKeyFile or sshKeyText is required, one of them is enough') : h_req_mark;
+      % $fld_label = b(sprintf '%s<span data-required="%s">%s</span>', $fld_label, $required{$fld}, $mark);
+    % }
     % if ( $fld eq 'userPassword' ) {
       <div id="passwordDiv" class="row mb-3 d-none" title="" data-field="<%= $fld %>">
 	<!-- <div class="input-group mb-3 d-none" data-field="<%# = $fld %>"> -->
@@ -50,7 +61,7 @@
     % {
       % my $options = [ ['--- choose 1 from ' . scalar @$domains . ' domains ---' => ''], map { [ $_ => $_ ] } @$domains ];
       <div id="<%= $fld %>Div" class="row my-3 d-none" title="" data-field="<%= $fld %>">
-	%= label_for $fld => $fld, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
+	%= label_for $fld => $fld_label, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
 	<div class="col-sm-9">
 	  %== select_field $fld => $options, id => $fld, class => 'custom-select form-select w-100 select2'
 	</div>
@@ -60,7 +71,7 @@
     % {
       % my $options = [ ['--- choose RADIUS group ---' => ''], map { [ $rad_groups->{$_} => $_ ] } keys(%$rad_groups) ];
       <div id="<%= $fld %>Div" class="row my-3 d-none" title="" data-field="<%= $fld %>">
-	%= label_for $fld => $fld, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
+	%= label_for $fld => $fld_label, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
 	<div class="col-sm-9">
 	  %= select_field $fld => $options, id => $fld, class => 'custom-select form-select'
 	</div>
@@ -70,7 +81,7 @@
     % {
       % my $options = [ ['--- choose RADIUS profile ---' => ''], map { [ $rad_profiles->{$_} => $_ ] } keys(%$rad_profiles) ];
       <div id="<%= $fld %>Div" class="row my-3 d-none" title="" data-field="<%= $fld %>">
-	%= label_for $fld => $fld, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
+	%= label_for $fld => $fld_label, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
 	<div class="col-sm-9">
 	  %= select_field $fld => $options, id => $fld, class => 'custom-select form-select'
 	</div>
@@ -217,6 +228,10 @@
        if (field) {
 	 field.classList.remove('d-none');
 	 field.querySelector('input, select, textarea').disabled = false;
+
+	 // The "required" mark is shown for the service that requires the field
+	 const mark = field.querySelector('[data-required]');
+	 if (mark) mark.classList.toggle('d-none', !['', selectedService].includes(mark.dataset.required));
 
 	 // If the field contains a Select2 widget that has not yet been initialized, initialize it
 	 const selectEl = field.querySelector('select.select2');

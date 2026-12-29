@@ -5,9 +5,10 @@ package Umi::Helpers::Common;
 use Mojo::Base 'Mojolicious::Plugin';
 
 use Umi::Html;
+use Umi::VCard qw(vcard);
 use Mojo::Util qw( b64_encode b64_decode encode decode url_escape xml_escape );
 
-use Umi::Constants qw(RE TRANSLIT);
+use Umi::Constants qw(COUNTRIES RE TRANSLIT);
 
 use Crypt::HSXKPasswd;
 use Crypt::X509 ();
@@ -31,8 +32,6 @@ use Try::Tiny;
 use URI::Escape;
 
 
-use Text::vCard::Addressbook;
-use vCard::AddressBook;
 
 
 sub register {
@@ -2453,7 +2452,7 @@ strings inside C<onclick>.
 
 		  my $qr_button = '';
 		  $qr_button = '<a href="/tool/qrcode?toqr='
-		    . url_escape($qrcode)
+		    . url_escape(encode 'UTF-8', $qrcode)
 		    . '&mod=5" class="btn btn-secondary btn-sm"><i class="fa-solid fa-qrcode"></i></a>'
 		    if length($qrcode);
 
@@ -3364,59 +3363,60 @@ as for an existing entry.
 
 =head2 h_vcard
 
-  my $vcards_str = $c->h_vcard($entries);
+  my $vcf = $c->h_vcard($attrs, @accounts);
 
-Generates a vCard address book string from LDAP search entries returned by C<as_struct>.
+vCard of a root account, see L<Umi::VCard>. I<$attrs> are its attributes
+as in C<as_struct>, I<@accounts> its service accounts:
 
-=over 4
+  [ 'mail@example.org', 'ann@example.org' ], ...   authorizedService, uid
 
-=item B<Inputs>: C<$entries> (HashRef) - LDAP search entries hash reference from C<as_struct>.
-
-=item B<Returns>: String - Concatenated vCard format text string.
-
-=back
+Those of mail are added to its addresses, those of xmpp to its
+messengers, the rest is ignored. The organization is the name of the
+entry in C<o>.
 
 =cut
 
   $app->helper( h_vcard => sub {
-		  my ($self,$entries) = @_;
-		  # $self->h_log($entries );
+		  my ($self, $attrs, @accounts) = @_;
+		  my $all = sub { my $n = shift; [ map { $self->h_decode_text($_) } @{ $attrs->{$n} // [] } ] };
+		  my $one = sub { my $n = shift; $all->($n)->[0] // '' };
 
-		  my $abook = vCard::AddressBook->new();
-
-		  foreach my $dn (sort keys %$entries) {
-		    my %h;
-		    my $e = $entries->{$dn};
-
-		    # set: an attribute present with a non-empty first value
-		    my $set = sub { my $n = shift; ref($e->{$n}) eq q(ARRAY) && ($e->{$n}->[0] // q()) ne q() };
-		    $h{full_name}    = $e->{gecos}->[0] if $set->('gecos');
-		    $h{given_names}  = $e->{givenname}  if $set->('givenname');
-		    $h{family_names} = $e->{sn}         if $set->('sn');
-		    $h{title}        = $e->{title}->[0] if $set->('title');
-		    # otherwise warning '... uninitialized value ... vCard.pm line 112' occures
-		    $h{photo} = '';
-
-		    if (exists $e->{mail}) {
-		      for (@{$e->{mail}}) {
-			next if $_ eq '';
-			push @{$h{email_addresses}}, { type => ['work'], address =>$_ };
-		      }
-		    }
-
-		    if (exists $e->{telephonenumber}) {
-		      for (@{$e->{telephonenumber}}) {
-			next if $_ eq '';
-			push @{$h{phones}}, { type => ['work'], number =>$_ };
-		      }
-		    }
-
-		    my $vcard = $abook->add_vcard();$vcard->load_hashref(\%h);
-		    # $self->h_log($vcard->as_string );
-		    # $self->h_log( \%h );
+		  my %account = ( mail => [], xmpp => [] );
+		  foreach (@accounts) {
+		    my ($svc, $domain) = split /@/, $_->[0], 2;
+		    my $uid = $_->[1];
+		    next unless exists $account{$svc} && length($uid // '');
+		    push @{$account{$svc}}, $uid =~ /@/ ? $uid : "$uid\@$domain";
 		  }
 
-		  return $abook->as_string;
+		  my %country = map { ( COUNTRIES->{$_}->{two} => $_ ) } keys %{+COUNTRIES};
+		  my $c = $one->('umiusercountryofresidence');
+
+		  return vcard({ given   => $one->('givenname'),
+				 family  => $one->('sn'),
+				 name    => $one->('gecos') || $one->('uid'),
+				 title   => $one->('title'),
+				 org     => $self->_vcard_org($one->('o')),
+				 city    => $one->('l'),
+				 country => $country{uc $c} // $c,
+				 phone   => $all->('telephonenumber'),
+				 mobile  => $all->('mobile'),
+				 mail    => [ @{$all->('mail')}, @{$account{mail}} ],
+				 im      => [ @{$all->('umiuserim')}, map { "xmpp:$_" } @{$account{xmpp}} ] });
+		});
+
+  # name of the organization: o of a root account is the DN of its entry
+  $app->helper( _vcard_org => sub {
+		  my ($self, $o) = @_;
+		  return $o if $o !~ /=/;
+		  return $self->stash->{'umi.vcard_org'}->{$o} //= do {
+		    my $arg = { base => $o, scope => 'base', attrs => [qw( physicalDeliveryOfficeName o ou )] };
+		    my $search = $self->ldap->search($arg);
+		    $self->h_log( $app->h_ldap_err($search, $arg) ) if $search->code;
+		    my $e = $search->entry;
+		    my ($name) = $e ? grep { length } map { $e->get_value($_) // '' } qw( physicalDeliveryOfficeName o ou ) : ();
+		    $self->h_decode_text($name // '');
+		  };
 		});
 
   ### END OF REGISTER --------------------------------------------------------------------------------------------

@@ -228,7 +228,7 @@ subtest 'one dialog of each kind (R16)' => sub {
   search('/search/common', search_base_case => $X, search_filter => '(cn=*a)');
   ok @{ dns() } > 1, 'several entries';
   my $dom = $t->tx->res->dom;
-  is_deeply [ map { $_->{id} } $dom->find('.modal')->each ], [ map { "modal_$_" } qw( fire delete block moddn ldif ) ], 'the dialogs';
+  is_deeply [ map { $_->{id} } $dom->find('.modal')->each ], [ map { "modal_$_" } qw( fire delete block moddn ldif vCard ) ], 'the dialogs';
   is_deeply [ map { ( exists $_->{disabled} ? '' : 'on ' ) . $_->{value} } $dom->find('.modal button[type=submit]')->each ], [ ('') x 5 ],
     'the acting buttons have no DN and are off';
   my @item = $dom->find('button[data-bs-toggle=modal]')->each;
@@ -298,7 +298,7 @@ subtest 'pages (B106)' => sub {
   is $count->(), 23, '... the number of all entries';
   is $range->(), '1 to 5, page 1 of 5', '... what is shown';
   is $t->tx->res->dom->find('.pagination')->size, 2, '... links above and below';
-  is $t->tx->res->dom->at('.pagination')->find('button:not([disabled])')->map('text')->map( sub { s/\s+//gr } )->grep( qr/\d/ )->join(' '),
+  is $t->tx->res->dom->at('.pagination')->find('button:not([disabled]) > .ratio')->map('all_text')->map( sub { s/\s+//gr } )->grep( qr/\d/ )->join(' '),
     '1 2 3', '... to the near pages';
   ok ! $go->('previous page'), '... nothing before it';
   my $read = grep { $_->[1] =~ /^cn=m/ } @{ fake_ldap->calls('search') };

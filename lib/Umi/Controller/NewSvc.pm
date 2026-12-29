@@ -138,6 +138,8 @@ sub newsvc ($self) {
     $v->error( umiOvpnAddDevOS => [ 'OS of device is expected.' ] ) unless exists $p->{umiOvpnAddDevOS};
     $v->error( umiOvpnAddDevType => [ 'Type of device is expected.' ] ) unless exists $p->{umiOvpnAddDevType};
   } elsif ( $p->{authorizedService} =~ /^dot1x-eap-.*/ ) {
+    $v->error( userCertificate_binary => [ 'Certificate is mandatory.' ] )
+      if $p->{authorizedService} eq 'dot1x-eap-tls' && ! exists $p->{'userCertificate;binary'};
     $v->error( radiusGroupName => [ 'radiusGroupName is mandatory' ] ) unless exists $p->{radiusGroupName};
     $v->error( radiusProfileDn => [ 'neither radiusGroupName no radiusGroupName are provided, at least first one is expected' ] )
       unless exists $p->{radiusGroupName} || exists $p->{radiusProfileDn};

@@ -26,7 +26,7 @@ sub submit ($path, %f) {
 }
 
 my %person = ( givenName => 'Big', sn => 'Boss', title => 'CEO', l => 'Kyiv', umiUserDateOfEmployment => '2020-01-01',
-	       umiUserGender => 1, umiUserCountryOfResidence => 'UA' );
+	       umiUserGender => 1, umiUserCountryOfResidence => 'UA', mail => 'boss@example.org' );
 my @forms = (
   [ '/tool/modify',     dn_to_modify  => $N ],
   [ '/tool/modify',     dn_to_modify  => $N, title => 'x', l => 'y' ],

@@ -42,7 +42,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.23.10';
+our $VERSION = '0.23.17';
 
 has 'cfg' => sub { {} };
 
@@ -573,6 +573,10 @@ sub _startup_routes ($self) {
     ->post('/profile/modify')
     ->requires(is_role => ['admin,coadmin,hr', {cmp => 'or'}])
     ->to('protected#profile_modify');
+
+  $protected_root
+    ->get( '/profile/vcard')
+    ->to('protected#profile_vcard');
 
   # profile lists are for every employee, like POST /profile; what each
   # one sees is up to the LDAP ACLs (Umi binds as the logged-in user)
