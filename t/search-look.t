@@ -129,18 +129,10 @@ subtest 'advanced is the same' => sub {
 };
 
 subtest 'many root accounts' => sub {
-  my @f = ('/search/common', search_base_case => $P, search_filter => '(&(uid=*)(uidNumber<=10100))', search_scope => 'one');
-  my $c = cards(@f);
-  my $n = keys %$c;
-  is note_text(), undef, "$n root accounts: no note";
+  my $c = cards('/search/common', search_base_case => $P, search_filter => '(&(uid=*)(uidNumber<=10100))', search_scope => 'one');
+  is note_text(), undef, keys(%$c) . ' root accounts: no note';
   is $c->{$J}->{below}, '1 problem below', '... what is below is read';
-
-  local $Umi::SearchLook::BELOW_MAX = $n - 1;
-  $c = cards(@f);
-  is note_text(), 'More than ' . ( $n - 1 ) . ' root accounts: problems below them are not checked.', 'over the limit: a note';
-  is $c->{$J}->{below}, '', '... and it is not read';
   is $c->{"uid=plain,$P"}->{states}, 'account blocked', '... blocked accounts are shown';
-  ok ! ( grep { $_->[1] =~ /^uid=/ } @{ fake_ldap->calls('search') } ), '... without a search for each';
 };
 
 done_testing;

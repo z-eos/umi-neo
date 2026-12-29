@@ -108,6 +108,10 @@ or, instead of the two:
   ldap_subtree    DN, show it and everything below it
   dn_to_history   DN, show its changes from the access log
 
+The result is shown in pages of ui.page.search.pagination_size entries,
+100 by default; I<page> is the number of the one to show. The access log
+starts with the newest entry.
+
 I<search_scope> is C<sub> by default. With I<no_layout> only the result
 is rendered. A wrong filter or MAC address is not searched; it, an LDAP error and an
 incomplete result are reported above the list.
@@ -264,13 +268,51 @@ sub search_common  ($self) {
   $search_arg = { base => $base,
 		  filter => $filter4search,
 		  scope => $scope };
-  return $self->_render_result('protected/search/common', $p, $search_arg, undef, $problem)
-    if defined $problem;
+  my $found = defined $problem ? { problem => $problem } : $self->_find($search_arg);
+  $found->{problem} //= $trouble;
+  return $self->_render_result('protected/search/common', $p, $search_arg, $found);
+}
 
-  $search = $ldap->search( $search_arg );
-  $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-  return $self->_render_result('protected/search/common', $p, $search_arg, $search,
-			       $self->_search_problem($ldap, $search, $search_arg) // $trouble);
+# One page of what $search_arg finds, in the order of the attributes
+# @$order_by, else of the DNs, the access log from the newest. Only the DNs
+# are read of all entries, the rest of those on the page. Returns
+#   entries      those of the page
+#   total        number of all
+#   page, pages  number of this page and of pages
+#   from, to     number of the first and of the last entry of the page
+#   problem      see _search_problem
+sub _find ($self, $search_arg, $order_by = []) {
+  my $cf   = $self->{app}->{cfg};
+  my $ldap = $self->ldap;
+
+  my $arg    = { %$search_arg, attrs => @$order_by ? $order_by : [ '1.1' ] };
+  my $search = $ldap->search($arg);
+  $self->h_log( $self->{app}->h_ldap_err($search, $arg) ) if $search->code;
+  my $problem = $self->_search_problem($ldap, $search, $search_arg);
+  my @all = $search->sorted;
+  @all = reverse @all if $search_arg->{base} =~ /(?:^|,)\Q$cf->{ldap}->{accesslog}\E$/i;
+  my @dn = map { $_->dn } _order($order_by, @all);
+
+  my $size = $cf->{ui}->{page}->{search}->{pagination_size} // '';
+  $size = 100 if $size !~ /^[1-9]\d*$/;
+  my $pages = int( ( @dn + $size - 1 ) / $size ) || 1;
+  my $page  = $self->param('page') // '';
+  $page = 1 if $page !~ /^[1-9]\d{0,8}$/;
+  $page = $pages if $page > $pages;	# fewer than before, e.g. some are deleted
+  my $from = ( $page - 1 ) * $size;
+  my $to   = $from + $size > @dn ? @dn : $from + $size;
+
+  my @arg = map { { base => $_, scope => 'base', attrs => $search_arg->{attrs} } } @dn[ $from .. $to - 1 ];
+  my @m   = map { $ldap->search($_) } @arg;	# all are sent before the first answer is waited for
+  my @entries;
+  while ( my ($i, $m) = each @m ) {
+    push @entries, $m->entries;
+    next if ! $m->code || $m->code == LDAP_NO_SUCH_OBJECT;	# deleted meanwhile
+    $self->h_log( $self->{app}->h_ldap_err($m, $arg[$i]) );
+    $problem //= $self->_search_problem($ldap, $m, { %{$arg[$i]}, filter => $search_arg->{filter} });
+  }
+  return { entries => \@entries, total => scalar @dn, page => $page, pages => $pages,
+	   from => $from + 1, to => $to, problem => $problem };
 }
 
 # entries in the order of the attributes @by, numbers as numbers and those
@@ -291,9 +333,9 @@ sub _order ($by, @entries) {
   } @entries;
 }
 
-# show the result $search of a search, for search_common and advanced
-sub _render_result ($self, $template, $p, $search_arg, $search, $problem, $order_by = []) {
-  my @entries = $search ? _order( $order_by, $search->sorted ) : ();
+# show what _find found, for search_common and advanced
+sub _render_result ($self, $template, $p, $search_arg, $found) {
+  my @entries = @{ $found->{entries} // [] };
   my ($looks, $note) = $self->_looks(@entries);
 
   my %groups;			# gidNumber => cn
@@ -305,15 +347,19 @@ sub _render_result ($self, $template, $p, $search_arg, $search, $problem, $order
     %groups = map { $_->get_value('gidNumber') => $_->get_value('cn') } $s->entries;
   }
 
-  # this search, for Umi::Controller::Protected/_back_to_search
-  my $back = $template =~ s{.*/}{}r . '?' . $self->req->params->clone->remove('csrf_token')->to_string;
+  # this search again, as a page of its own: for the page links and for
+  # Umi::Controller::Protected/_back_to_search
+  my $name  = $template =~ s{.*/}{}r;
+  my $again = $self->req->params->clone->remove('csrf_token')->remove('no_layout');
 
   return $self->render( template => $template,
 			( exists $p->{no_layout} ? ( layout => undef ) : () ),
 			search_common_params => $p,
-			search_back    => $back,
+			search_back    => "$name?" . $again->to_string,
+			search_again   => { path => "/search/$name", fields => $again->clone->remove('page')->pairs },
 			search_arg     => $search_arg,
-			search_problem => $problem,
+			search_found   => $found,
+			search_problem => $found->{problem},
 			search_note    => $note,
 			looks          => $looks,
 			groups         => \%groups,
@@ -345,11 +391,6 @@ sub _looks ($self, @entries) {
     $root{$r} = 2 if $e->dn eq $r || $e->dn =~ /^authorizedService=/i;
   }
   my @read = grep { $root{$_} == 2 } sort keys %root;
-  my $note;
-  if ( @read > $Umi::SearchLook::BELOW_MAX ) {
-    $note = sprintf('More than %d root accounts: problems below them are not checked.', $Umi::SearchLook::BELOW_MAX);
-    @read = ();
-  }
 
   # which root accounts are blocked, in batches of 50
   my %blocked;
@@ -392,7 +433,8 @@ sub _looks ($self, @entries) {
     next unless @{ ( $look{$e->dn} // $look->($e) )->{states} };
     $below{$dn}++ while $dn =~ s/^(?:[^,\\]|\\.)+,//s;
   }
-  $note //= 'Not all entries below the root accounts could be read: some problems may be missing.'
+  my $note;
+  $note = 'Not all entries below the root accounts could be read: some problems may be missing.'
     if grep { $_->code } @m;
   $look{$_}->{below} = $below{lc $_} // 0 foreach grep { $look{$_}->{kind} =~ /^(?:root|branch)$/ } keys %look;
 
@@ -429,7 +471,8 @@ result.
   search_scope    sub, children, one or base
   show_attr       attributes to show, comma separated; all by default
   order_by        attributes to sort by, comma separated; by DN by default
-  search_results  show no more entries than this. The server stops there,
+  page            number of the page, see search_common
+  search_results  find no more entries than this. The server stops there,
                   so they are its first ones, not the first in order;
                   empty or 0 for all
 
@@ -491,26 +534,21 @@ sub advanced ($self) {
   } unless defined $filter && length($filter) > 0;
   ###} unless exists $p->{search_filter} && length($p->{search_filter}) > 0;
 
-  return $self->_render_result('protected/search/advanced', $p, $search_arg, undef,
-			       { status => 'danger',
-				 text => Umi::Html->fmt('Search Results: <mark>%s</mark> is not a number, nothing is searched.', $limit) })
+  return $self->_render_result('protected/search/advanced', $p, $search_arg, {
+    problem => { status => 'danger',
+		 text => Umi::Html->fmt('Search Results: <mark>%s</mark> is not a number, nothing is searched.', $limit) } })
     if $limit !~ /^\d+$/;
 
-  # attributes the look and the order need are read too, but not shown
+  # attributes the look needs are read too, but not shown
   my %arg = %$search_arg;
   if ( $arg{attrs} && ! grep { $_ eq '*' } @{$arg{attrs}} ) {
     my %asked = map { lc( s/;.*//r ) => 1 } @{$arg{attrs}};
-    my @more  = grep { ! $asked{ lc( s/;.*//r ) }++ }
-      @order_by, Umi::SearchLook::attrs();
+    my @more  = grep { ! $asked{ lc( s/;.*//r ) }++ } Umi::SearchLook::attrs();
     $arg{attrs} = [ @{$arg{attrs}}, @more ];
     $self->stash( hide_attrs => { map { lc($_) => 1 } @more } );
   }
 
-  my $search = $ldap->search( \%arg );
-  $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-
-  return $self->_render_result('protected/search/advanced', $p, $search_arg, $search,
-			       $self->_search_problem($ldap, $search, $search_arg), \@order_by);
+  return $self->_render_result('protected/search/advanced', $p, $search_arg, $self->_find(\%arg, \@order_by));
 }
 
 =head1 search_projects

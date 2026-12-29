@@ -6,10 +6,6 @@ use Mojo::Base -strict, -signatures;
 
 use Umi::Constants;
 
-# above this number of root accounts on a page, what is below them is not
-# read: one more LDAP search for each
-our $BELOW_MAX = 50;
-
 # What an entry is. The first match wins.
 #
 #   name          color        indent  DN; $x: see look

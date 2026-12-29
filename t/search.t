@@ -3,7 +3,8 @@
 # the search field: filters as typed (B89), LDAP errors on the page
 # (B88), a DN without a filter (B91), the searches of the menu (B90),
 # by ip, jid, mac (B97, B98), limit, order and history (B93),
-# the copy buttons (B92), the way back after an action (B95)
+# the copy buttons (B92), the way back after an action (B95),
+# pages (B106), the advanced form (B107)
 
 use Mojo::Base -strict, -signatures;
 
@@ -220,6 +221,81 @@ subtest 'after an action: the same search (B95)' => sub {
   }
   $t->post_ok('/delete' => form => { csrf_token => $tok, search_back => $_, delete_dn => "cn=beta,$X" })->status_is(302)
     ->header_is( Location => '/search/common' ) foreach '//example.com/?x', 'https://example.com/', '';
+};
+
+subtest 'pages (B106)' => sub {
+  my $X = "ou=many,$D";
+  $S->{dir}->{$X} = { objectClass => 'top' };
+  $S->{dir}->{ sprintf 'cn=m%02d,%s', $_, $X } = { objectClass => 'top', cn => sprintf('m%02d', $_), uidNumber => 100 - $_ } foreach 1 .. 23;
+  my $cf = $t->app->{cfg}->{ui}->{page}->{search};
+  local $cf->{pagination_size} = 5;
+  my @f = ( search_base_case => $X, search_filter => '(cn=m*)' );
+  my $range = sub { my $e = $t->tx->res->dom->at('#search-page'); $e ? $e->text : undef };
+  my $count = sub { $t->tx->res->dom->at('h3 > span')->text };
+  my $names = sub { join ' ', map { /^cn=([^,]+)/ } @{ dns() } };
+  # the form of the links above the list, sent with one of its buttons
+  my $go = sub ($title) {
+    my $form = $t->tx->res->dom->at('form:has(.pagination)');
+    my $b    = $form->at(qq{button[title="$title"]});
+    return 0 if ! $b || exists $b->{disabled};
+    $t->post_ok( $form->{action} => form => { ( map { $_->{name} => $_->{value} } $form->find('input')->each ), page => $b->{value} } )->status_is(200);
+  };
+
+  search('/search/common', @f);
+  is $names->(), 'm01 m02 m03 m04 m05', 'first page';
+  is $count->(), 23, '... the number of all entries';
+  is $range->(), '1 to 5, page 1 of 5', '... what is shown';
+  is $t->tx->res->dom->find('.pagination')->size, 2, '... links above and below';
+  is $t->tx->res->dom->at('.pagination')->find('button:not([disabled])')->map('text')->map( sub { s/\s+//gr } )->grep( qr/\d/ )->join(' '),
+    '1 2 3', '... to the near pages';
+  ok ! $go->('previous page'), '... nothing before it';
+  my $read = grep { $_->[1] =~ /^cn=m/ } @{ fake_ldap->calls('search') };
+  is $read, 5, '... only its entries are read';
+
+  $go->('next page');
+  is $names->(), 'm06 m07 m08 m09 m10', 'next page';
+  $go->('last page: 5');
+  is $names->(), 'm21 m22 m23', 'last page';
+  is $range->(), '21 to 23, page 5 of 5', '... what is shown';
+  ok ! $go->('next page'), '... nothing after it';
+
+  my $form = $t->tx->res->dom->find('#searchresult form[action="/delete"]')->first;
+  my $back = $form->at('[name=search_back]')->{value};
+  $t->post_ok('/delete' => form => { csrf_token => $tok, search_back => $back, delete_dn => "cn=m21,$X" })->status_is(302);
+  $t->get_ok( $t->tx->res->headers->location )->status_is(200);
+  is $range->(), '21 to 23, page 5 of 5', 'after an action: the same page';
+
+  foreach ( [ 99, 5 ], [ 0, 1 ], [ 'x', 1 ], [ '', 1 ] ) {
+    search('/search/common', @f, page => $_->[0]);
+    like $range->(), qr/page $_->[1] of 5/, "page '$_->[0]': $_->[1]";
+  }
+  search('/search/advanced', base_dn => $X, search_filter => '(cn=m*)', search_scope => 'sub', order_by => 'uidNumber', page => 2);
+  is $names->(), 'm18 m17 m16 m15 m14', 'advanced: the order is that of all entries';
+  $go->('next page');
+  is $names->(), 'm13 m12 m11 m10 m09', '... on the next page too';
+  search('/search/advanced', base_dn => $X, search_filter => '(cn=m*)', search_scope => 'sub', search_results => 7);
+  is $range->(), '1 to 5, page 1 of 2', 'Search Results limits all pages';
+
+  search('/search/common', @f, no_layout => 1);
+  ok ! $t->tx->res->dom->at('form:has(.pagination) [name=no_layout]'), 'from the trees: the next page has the layout';
+  unlike $t->tx->res->dom->at('[name=search_back]')->{value}, qr/no_layout/, '... and the page after an action';
+
+  foreach ( undef, 0, 'x' ) {
+    local $cf->{pagination_size} = $_;
+    search('/search/common', @f);
+    is scalar @{ dns() }, 23, 'pagination_size ' . ( $_ // 'not set' ) . ': 100';
+    is $range->(), undef, '... one page has no links';
+  }
+  $S->{dir}->{"reqStart=2026010100000${_}Z,cn=accesslog"} = { objectClass => 'auditModify', reqDN => $X, reqResult => 0 } foreach 1 .. 7;
+  search('/search/common', dn_to_history => $X);
+  is_deeply [ map { /^reqStart=(\d+)/ } @{ dns() } ], [ map { "2026010100000$_" } 7, 6, 5, 4, 3 ], 'history: the newest first';
+};
+
+subtest 'the advanced form (B107)' => sub {
+  search('/search/advanced', base_dn => $P, search_filter => '(uid=boss)', search_scope => 'sub');
+  my $b = $t->tx->res->body;
+  my ($form, $js, $res) = map { index $b, $_ } 'name="search_history"', 'toggleSearchHistoryVisibility()', 'id="searchresult"';
+  ok $form < $js && $js < $res, 'its script is between the form and the result';
 };
 
 done_testing;
