@@ -25,22 +25,6 @@ html,body {
     padding: 0 3px 0 0;
 }
 
-.mono {
-    font-family: "Input Mono",Monaco,Menlo,Consolas,monospace,"Courier New";
-    word-break: break-all;
-}
-
-.umi-search, .umi-search:active {
-    color:  var(--white);
-    text-decoration: none;
-}
-
-.umi-search.btn-link:hover, .umi-search:focus {
-    background-color: var(--white);
-    border-color: var(--white);
-    text-decoration: none;
-}
-
 .umi-text-sm {
     font-size: .9em;
 }
@@ -57,17 +41,6 @@ html,body {
     font-size: .3em;
 }
 
-#searchby {
-    position: relative;
-    display: flex;
-    flex: 1;
-}
-
-aside, main {
-    height: 100%;
-    overflow-y: auto;
-}
-
 /* -------------------------------
 
    SIDEBAR LEFT
@@ -81,9 +54,6 @@ aside, main {
    ------------------------------- */
 
 /* LDAP tree */
-.ldap-tree-item {
-    cursor: pointer;
-}
 .ldap-tree-point {
     position: relative;
     padding: 1px 0px 1px;
@@ -134,24 +104,6 @@ ul.ldap-tree {
 .umi-text-gray		 {            color: var(--bs-gray)      !important; }
 .umi-text-gray-dark      {            color: var(--bs-gray-dark) !important; }
 
-.navbar .dropdown-menu {
-    position:absolute;
-}
-
-.umi-btn-close {
-    position: absolute;
-    top: 0.5rem;
-    right: 0.5rem;
-    z-index: 2;
-    background: none;
-    border: none;
-    padding: 0.5rem;
-    color: inherit;
-}
-.umi-btn-close::before {
-    display: none;
-}
-
 @media (min-width: 992px) {
   .input-group > .form-control.umi-left-input {
     flex: 0 0 20%;
@@ -179,23 +131,6 @@ ul.ldap-tree {
    LOGIN related
 
    ------------------------------- */
-
-.form-login {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  flex-direction: column;
-  justify-content: center;
-  padding: 30px;
-}
-
-.form-login .form-control:focus {
-  z-index: 2;
-}
 
 .row-login {
     max-width: 350px;
@@ -231,19 +166,6 @@ summary::before {
 /* When the details element is open, change the icon */
 details[open] summary::before {
   content: "\f0d7"; /* Example: Font Awesome up arrow (angle-up) */
-}
-
-/* -------------------------------
-
-   fix issue where the clone/delete button overlaps unfolded
-   <select> element list (original: `.input-group .btn`)
-
-   look public/assets/js/umi-tool-modify.js
-
-   ------------------------------- */
-
-.btn-add, .btn-delete {
-  z-index: 0 !important;
 }
 
 /* -------------------------------

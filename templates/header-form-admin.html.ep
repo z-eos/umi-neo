@@ -1,6 +1,6 @@
 %# -*- mode: web; eval: (follow-mode) -*-
 % my $par = stash('search_common_params');
-<form class="injectable-form d-flex"
+<form class="injectable-form d-flex flex-fill"
       role="form"
       id="searchby"
       method="POST"

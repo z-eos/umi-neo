@@ -8,7 +8,7 @@
    - Settings panel
 -->
 <aside id="aside" class="flex-shrink-0 collapse show">
-  <nav id="sidebar-right" class="float-right" data-uid="<%= session('uid') %>">
+  <nav id="sidebar-right" class="h-100 overflow-y-auto" data-uid="<%= session('uid') %>">
     <!-- === *** TAB NAVIGATION BUTTONS *** === -->
     <ul class="nav nav-underline nav-fill mt-2" id="asideNav" role="tablist">
 
@@ -42,7 +42,7 @@
 	<li>
 	  <div class="ldap-tree-point"> <!-- d-flex align-items-start"> -->
 	    <!-- Expand/collapse controls for folders -->
-	    <div class="umi-text-xs me-1 fa-fw flex-shrink-0" v-if="isFolder"
+	    <div class="umi-text-xs me-1 fa-fw flex-shrink-0" role="button" v-if="isFolder"
 		 @click.exact="toggleItem"
 		 @click.ctrl.exact="toggleTree">
 	      <i class="fa-solid fa-arrows-rotate fa-spin" v-if="busy"></i>
@@ -52,7 +52,7 @@
 	    <!-- No icon for leaf nodes, only its place -->
 	    <div class="umi-text-xs me-1 fa-fw flex-shrink-0" v-else></div>
 	    <!-- Item name, bold if open -->
-	    <div :class="{'fw-bold': item.isOpen, '': !item.isOpen}"
+	    <div role="button" :class="{'fw-bold': item.isOpen, '': !item.isOpen}"
 		 @click.exact="showItem(0)"
 		 @click.ctrl.exact="showItem(1)">
 	      {{ item.name }}
@@ -60,7 +60,7 @@
 	  </div>
 	  <!-- Recursively render child items when folder is open -->
 	  <ul class="font-monospace ldap-tree navbar-nav-scroll" v-if="isFolder && item.isOpen">
-	    <ldap-tree-item class="ldap-tree-item"
+	    <ldap-tree-item
 			    v-for="child in item.children"
 			    :key="child.dn"
 			    :item="child">
@@ -129,7 +129,7 @@
 	  <li class="text-danger mb-2" role="alert" v-if="state.error" v-text="state.error"></li>
 
 	  <!-- Root Vue component that renders the entire LDAP tree -->
-	  <ldap-tree-item class="ldap-tree-item" v-if="tree.dn" :item="tree">
+	  <ldap-tree-item v-if="tree.dn" :item="tree">
 	  </ldap-tree-item>
 
 	</ul>
@@ -204,7 +204,7 @@
 	    <li>
 	      <div class="ldap-tree-point" @mouseenter="resolveThis">
 		<!-- Expand/collapse controls, a leaf has only their place -->
-		<div class="umi-text-xs me-1 fa-fw flex-shrink-0" v-if="isFolder"
+		<div class="umi-text-xs me-1 fa-fw flex-shrink-0" role="button" v-if="isFolder"
 		     @click.exact="toggle(false)"
 		     @click.ctrl.exact="toggle(true)">
 		  <i class="fa-solid fa-arrows-rotate fa-spin" v-if="busy"></i>
@@ -214,7 +214,7 @@
 		<div class="umi-text-xs me-1 fa-fw flex-shrink-0" v-else></div>
 
 		<!-- Address or network, brighter than the labels if in use -->
-		<div class="text-nowrap" :title="title"
+		<div class="text-nowrap" role="button" :title="title"
 		     :class="[ dnsClass, { 'fw-bold': ipaitem.isOpen, 'text-body': !dnsClass && (ipaitem.used || ipaitem.owners?.length), 'text-info-emphasis': ipaitem.type === 'free', 'opacity-50': ipaitem.type === 'gap' || ipaitem.type === 'edge' } ]"
 		     @click.exact="click"
 		     @click.ctrl.exact="ctrlClick">{{ ipaitem.name }}</div>
@@ -233,7 +233,7 @@
 
 	      <!-- Rows below it -->
 	      <ul class="font-monospace list-unstyled ps-3 pe-2" v-if="ipaitem.isOpen && ipaitem.children">
-		<ipam-tree-item class="ldap-tree-item"
+		<ipam-tree-item
 				v-for="child in ipaitem.children"
 				:key="child.type + child.name"
 				:ipaitem="child">
@@ -253,7 +253,7 @@
 	    <li class="text-danger mb-1" role="alert" v-if="state.error" v-text="state.error"></li>
 	    <li v-if="ipamtree.children && !ipamtree.children.length" v-text="'no addresses in LDAP'"></li>
 
-	    <ipam-tree-item class="ldap-tree-item"
+	    <ipam-tree-item
 			    v-for="child in ipamtree.children"
 			    :key="child.type + child.name"
 			    :ipaitem="child">

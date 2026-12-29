@@ -200,7 +200,7 @@
 		<td id="№"></td>
 		<td id="LName"><%= h_decode_text $v->{sn}->[0] %></td>
 		<td id="FName"><%= h_decode_text $v->{givenname}->[0] %></td>
-		<td id="ST" class="mono"><%= $card_col eq 'danger' ? 'yes' : 'no' %></td>
+		<td id="ST" class="font-monospace"><%= $card_col eq 'danger' ? 'yes' : 'no' %></td>
 		<td id="Email"><%= exists $v->{mail} ? h_html('<a ' . $a_class . ' href="mailto:%s">%s</a>', ($v->{mail}->[0]) x 2) : 'unavailable' %></td>
 		<td id="UID"><%= h_html('<a ' . $a_class . ' href="/profile/%s">%s</a>', ($v->{uid}->[0]) x 2) %></td>
 		<td id="Projects">

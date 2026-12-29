@@ -76,14 +76,14 @@
 	<div class="input-group input-group entry-removable entry-at-least-one">
 	  <span class="input-group-btn">
 	    <!-- Clone Button -->
-	    <button class="btn btn-secondary btn btn-add element-add" type="button" title="click to add another host">
+	    <button class="btn btn-secondary btn btn-add z-0 element-add" type="button" title="click to add another host">
 	      <i class="fa-solid fa-fw fa-clone text-success-emphasis"></i>
 	    </button>
 	  </span>
 	  <input type="text" name="sudoCommand" class="form-control" value="<%= $_ %>" placeholder="/path/to/* or /path/bin/tool">
 	  <span class="input-group-btn">
 	    <!-- Delete Button -->
-	    <button class="btn btn-secondary btn btn-delete element-delete" type="button" title="Click to delete host">
+	    <button class="btn btn-secondary btn btn-delete z-0 element-delete" type="button" title="Click to delete host">
 	      <i class="fa-solid fa-fw fa-trash text-danger-emphasis"></i>
 	    </button>
 	  </span>
@@ -100,14 +100,14 @@
 	<div class="input-group input-group entry-removable entry-at-least-one">
 	  <span class="input-group-btn">
 	    <!-- Clone Button -->
-	    <button class="btn btn-secondary btn btn-add element-add" type="button" title="click to add another host">
+	    <button class="btn btn-secondary btn btn-add z-0 element-add" type="button" title="click to add another host">
 	      <i class="fa-solid fa-fw fa-clone text-success-emphasis"></i>
 	    </button>
 	  </span>
 	  <input type="text" name="sudoOption" class="form-control" value="<%= $_ %>">
 	  <span class="input-group-btn">
 	    <!-- Delete Button -->
-	    <button class="btn btn-secondary btn btn-delete element-delete" type="button" title="Click to delete host">
+	    <button class="btn btn-secondary btn btn-delete z-0 element-delete" type="button" title="Click to delete host">
 	      <i class="fa-solid fa-fw fa-trash text-danger-emphasis"></i>
 	    </button>
 	  </span>
