@@ -52,16 +52,16 @@
   </button>
 
   % if ( is_role 'admin' ) {
-  % my %query = (
-  %   base_dn       => $search_arg->{base},
-  %   search_filter => $search_arg->{filter},
-  %   search_scope  => $search_arg->{scope} // 'sub',
-  % );
-  % $query{show_attr} = join(',', @{$search_arg->{attrs}}) if $search_arg->{attrs};
-  % my $endpoint_url  = url_for('get_searchresult_ldif')->query(%query)->to_abs;
+    % my %query = (
+    %   base_dn       => $search_arg->{base},
+    %   search_filter => $search_arg->{filter},
+    %   search_scope  => $search_arg->{scope} // 'sub',
+    % );
+    % $query{show_attr} = join(',', @{$search_arg->{attrs}}) if $search_arg->{attrs};
+    % my $endpoint_url  = url_for('get_searchresult_ldif')->query(%query)->to_abs;
 
-  %== h_btn_cp_from_url   url => $endpoint_url, title => 'Copy LDIF of this search to clipboard';
-  %== h_btn_save_from_url url => $endpoint_url, title => 'Save LDIF of this search to a text file';
+    %== h_btn_cp_from_url   url => $endpoint_url, title => 'Copy LDIF of this search to clipboard';
+    %== h_btn_save_from_url url => $endpoint_url, title => 'Save LDIF of this search to a text file';
   % }
 
 </div>
@@ -76,7 +76,9 @@
 
   % for my $e ( @$entries ) {
 
-    %# colour, indent and badges: see the tables in Umi::SearchLook
+    %# ################################################################
+    %# # colour, indent and badges: see the tables in Umi::SearchLook #
+    %# ################################################################
     % my $look  = $looks->{$e->dn};
     % my $col   = $look->{color};
     % my @attrs = grep { ! $hide->{lc $_} } sort $e->attributes;
@@ -87,9 +89,9 @@
     % my $root_usr_dn = h_get_root_dn $e->dn;
     % $root_usr_dn = '' if ! defined $root_usr_dn;
 
-    %# ########################################################################
-    %# #                               NEW CARD                               #
-    %# ########################################################################
+    %# #####################################################################
+    %# #                            NEW CARD                               #
+    %# #####################################################################
     <div class="card border border-<%= $col %>-subtle my-1" id="card-<%= $i %>" data-kind="<%= $look->{kind} %>"
 	 style="border-left: 6px solid var(--bs-<%= $look->{edge} %>) !important">
 
