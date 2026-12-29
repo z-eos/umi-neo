@@ -46,7 +46,7 @@
   <div id="<%= $fld %>Div" class="row my-3 search-history d-none" title="" data-field="<%= $fld %>">
     %= label_for $fld => $fld, class => 'col-sm-3 fw-bold text-end'
     <div class="col-sm-9">
-      %= text_field $fld, class => 'form-control', id => $fld, placeholder => 'reqEntryUUID=a14f0795-6ab6-4b73-8510-40a6c6baa49e', title => 'reqEntryUUID'
+      %= text_field $fld, class => 'form-control', id => $fld, placeholder => 'a14f0795-6ab6-4b73-8510-40a6c6baa49e', title => 'The entryUUID of the entry that was changed.'
     </div>
   </div>
 
@@ -136,7 +136,7 @@
   <div id="<%= $fld %>Div" class="row my-3" title="" data-field="<%= $fld %>">
     %= label_for $fld => 'Search Results', class => 'col-sm-3 fw-bold text-end'
     <div class="col-sm-9">
-      %= text_field $fld, class => 'form-control', id => $fld, placeholder => '50', title => 'A sizelimit that restricts the maximum number of entries to be returned as a result of the search. A value of 0, means that no restriction is requested.'
+      %= text_field $fld, class => 'form-control', id => $fld, placeholder => '50', title => 'A sizelimit that restricts the maximum number of entries to be returned as a result of the search. The server stops there, before the entries are sorted. A value of 0, means that no restriction is requested.'
     </div>
   </div>
 

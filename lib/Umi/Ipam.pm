@@ -420,6 +420,27 @@ sub filter ($self, $cidr) {
   return sprintf '(|%s)', join '', map { sprintf '(entryDN=%s)', escape_filter_value($_) } sort keys %dn;
 }
 
+=head1 FUNCTIONS
+
+=head2 overlap
+
+  $bool = Umi::Ipam::overlap($value, $cidr);
+
+Has I<$value> of C<umiOvpnCfgIroute>, a network with its netmask or an
+address, any address of I<$cidr>? The default route has none.
+
+=cut
+
+sub overlap ($value, $cidr) {
+  my ($ip, $mask) = split ' ', $value;
+  return 0 if ($ip // '') !~ /^$IP$/;
+  my $p = ($mask // '') =~ /^$IP$/ ? _prefix($mask) : 32;
+  return 0 if ! $p;
+  my ($from)      = _cidr("$ip/$p");
+  my ($first, $q) = _cidr($cidr) or return 0;
+  return $from < $first + _size($q) && $first < $from + _size($p) ? 1 : 0;
+}
+
 =head1 AUTHORS
 
 Sergey Poznyakoff: idea and main code of Umi::Noder, the tree of LDAP

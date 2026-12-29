@@ -2,13 +2,14 @@
 % use Mojo::Util qw(xml_escape);
 %# use POSIX qw(strftime);
 %# use Time::Piece;
-% my $now = localtime;
 % my $i = 0;
 % my $j = 0;
 % my $attr_val_class = "";
 % my $count = @$entries;
 <div class="row w-100 <%= app->{cfg}->{ui}->{page}->{header}->{css} %>">
-  <div class="col-xs-6 col-sm-6 col-md-4 col-lg-3 px-0">
+  %# the title has the width it needs, base and filter the rest or, if it is
+  %# less than 20rem, the next line
+  <div class="col-auto ps-0 pe-4">
     <h3 class="fw-bold text-nowrap">
       % if ( exists  $search_common_params->{dn_to_history} ) {
 	<i class="text-info fa-solid <%= app->{cfg}->{ui}->{menu}->{history}->{ico} . ' ' .  app->{cfg}->{ui}->{menu}->{history}->{col} %> me-3"></i>
@@ -20,13 +21,21 @@
       % }
     </h3>
   </div>
-  <div class="col-xs-6 col-sm-6 col-md-8 col-lg-9 px-0">
-    <ul class="fa-ul list-unstyled font-monospace text-secondary umi-text-xs">
+  <div class="col px-0" style="min-width: 20rem">
+    <ul class="fa-ul list-unstyled font-monospace text-secondary umi-text-xs text-break">
       <li><span class="fa-li"><i class="fa-solid fa-database" title="base"></i></span> <%= $search_arg->{base}   %></li>
       <li><span class="fa-li"><i class="fa-solid fa-filter" title="filter"></i></span> <%= $search_arg->{filter} %></li>
     </ul>
   </div>
 </div>
+
+% if ( my $problem = stash('search_problem') ) {
+<div id="search-problem" class="alert alert-<%= $problem->{status} %>" role="alert"><%= $problem->{text} %></div>
+% }
+
+% if ( my $note = stash('search_note') ) {
+<div id="search-note" class="umi-text-xs text-secondary mb-2"><i class="fa-solid fa-circle-info me-1"></i><%= $note %></div>
+% }
 
 <div class="btn-group mb-2" role="group">
   <button id="toggleAllBtn"
@@ -45,16 +54,16 @@
   </button>
 
   % if ( is_role 'admin' ) {
-  % my %query = (
-  %   base_dn       => $search_arg->{base},
-  %   search_filter => $search_arg->{filter},
-  %   search_scope  => $search_arg->{scope} // 'sub',
-  % );
-  % $query{show_attr} = join(',', @{$search_arg->{attrs}}) if $search_arg->{attrs};
-  % my $endpoint_url  = url_for('get_searchresult_ldif')->query(%query)->to_abs;
+    % my %query = (
+    %   base_dn       => $search_arg->{base},
+    %   search_filter => $search_arg->{filter},
+    %   search_scope  => $search_arg->{scope} // 'sub',
+    % );
+    % $query{show_attr} = join(',', @{$search_arg->{attrs}}) if $search_arg->{attrs};
+    % my $endpoint_url  = url_for('get_searchresult_ldif')->query(%query)->to_abs;
 
-  %== h_btn_cp_from_url   url => $endpoint_url, title => 'Copy LDIF of this search to clipboard';
-  %== h_btn_save_from_url url => $endpoint_url, title => 'Save LDIF of this search to a text file';
+    %== h_btn_cp_from_url   url => $endpoint_url, title => 'Copy LDIF of this search to clipboard';
+    %== h_btn_save_from_url url => $endpoint_url, title => 'Save LDIF of this search to a text file';
   % }
 
 </div>
@@ -62,38 +71,19 @@
 %# vh-100 is important, without it dropwown are not shown for collapsed rows
 <div id="searchresult" class="container-fluid px-0 pb-3">
 
-  % my ($col, $cn, $ct, $mn, $mt);
-  % my $mps = '';
+  % my ($cn, $ct, $mn, $mt);
+  % my $hide = stash('hide_attrs') // {};
   % my $acclog = app->{cfg}->{ldap}->{accesslog};
   % my $re = qr/^.*$acclog$/;
 
   % for my $e ( @$entries ) {
 
-    % my ($ci, $server_sn, $attr);
-    % foreach my $attr ( ('userCertificate;binary', 'cACertificate;binary') ) {
-      % if ( $e->exists($attr) ) {
-	% $ci = $self->h_cert_info({ cert => $e->get_value($attr), ts => "%Y%m%d%H%M%S", });
-	% $server_sn = exists $e_meta->{svc}->{ovpn}->{$e->get_value('authorizedService')}
-	%   ? $e_meta->{svc}->{ovpn}->{$e->get_value('authorizedService')}->{server}->{'AKI keyid'}
-	%   : '';
-      % }
-    % }
-
-    %#  #######################################################################################
-    %#  #                          set the card's background color                            #
-    %#  #######################################################################################
-    % if ( $e_info->{$e->dn}->{disabled}
-    %      || ( defined $ci && defined $server_sn && $server_sn ne $ci->{'AKI keyid'} )
-    %      || ( $e->exists('grayStatus') && $e->get_value('grayStatus') eq 'down' )
-    %    ) {
-      % $col = 'danger';
-    % } else {
-      % $col = h_dn_color($e);
-      % if ( $col eq 'warning' ) {  $mps = ' ms-3'; }
-      % elsif ($col eq 'success') { $mps = ' ms-4 ps-1'; }
-      % else { $mps = ''; }
-    % }
-    %# $col .= '-subtle';
+    %# ################################################################
+    %# # colour, indent and badges: see the tables in Umi::SearchLook #
+    %# ################################################################
+    % my $look  = $looks->{$e->dn};
+    % my $col   = $look->{color};
+    % my @attrs = grep { ! $hide->{lc $_} } sort $e->attributes;
 
     % my @dn_ico = ($e->dn =~ /authorizedService=([^,]+)\@/g);
 
@@ -101,12 +91,13 @@
     % my $root_usr_dn = h_get_root_dn $e->dn;
     % $root_usr_dn = '' if ! defined $root_usr_dn;
 
-    %# ########################################################################
-    %# #                               NEW CARD                               #
-    %# ########################################################################
-    <div class="card border border-<%= $col %>-subtle my-1" id="card-<%= $i %>">
+    %# #####################################################################
+    %# #                            NEW CARD                               #
+    %# #####################################################################
+    <div class="card border border-<%= $col %>-subtle my-1" id="card-<%= $i %>" data-kind="<%= $look->{kind} %>"
+	 style="border-left: 6px solid var(--bs-<%= $look->{edge} %>) !important">
 
-      <div class="card-header bg-<%= $col %>-subtle p-0 m-0 fs-6">
+      <div class="card-header bg-<%= $col %>-subtle p-0 m-0 fs-6 d-flex flex-wrap align-items-center">
 	<div class="btn-group z-10" role="group">
 	  %# COLLAPSE CARET
 	  <button class="btn border-0<%= ' collapsed' if scalar @$entries > 1 %>" type="button"
@@ -142,21 +133,11 @@
 	  %= form_for '/search/common' => (class => "injectable-form", method => 'POST') => begin
 	    %= csrf_field
 	  %= hidden_field 'ldap_subtree' => $e->dn
-	    <button type="submit" class="btn px-0 fw-bold border-0" title="Click to get branch object subtree">
+	    <button type="submit" class="btn px-0 fw-bold border-0 text-<%= $col %>-emphasis" title="Click to get branch object subtree"
+		    style="margin-left: <%= 1.2 * $look->{indent} %>rem">
 	      % if ( scalar @dn_ico ) {
-		% if ( ($e->exists('userPassword') && $e->get_value('userPassword') =~ /^(?:!|\{!\})/) ||
-		% ($e->exists('umiOvpnAddStatus') &&
-		%  ($e->get_value('umiOvpnAddStatus') eq 'disabled' ||
-		%   $e->get_value('umiOvpnAddStatus') eq '0' ) )
-		% ) {
-		  <%== '<span class="' . $mps . ' me-2">' %>
-		    <i class="fa-solid fa-triangle-exclamation text-danger" title="disabled by admin"></i>
-		    <%== '<i class="' . app->{cfg}->{ldap}->{authorizedService}->{$dn_ico[0]}->{icon} . '"></i>' %>
-		  </span>
-		% } else {
-		  <%# == '<i class="' . app->{cfg}->{ui}->{ico}->{usvc}->{$dn_ico[0]} . $mps . ' me-2"></i>' %>
-		  <%== '<i class="' . app->{cfg}->{ldap}->{authorizedService}->{$dn_ico[0]}->{icon} . $mps . ' me-2"></i>' %>
-		% }
+	      % my $svc = app->{cfg}->{ldap}->{authorizedService}->{$dn_ico[0]} // {};
+	      <i class="<%= $svc->{icon} // app->{cfg}->{ui}->{icon}->{stub} %> me-2"></i>
 	      % } elsif ( $e->exists('reqType') )
 	      % {
 		% my $reqType = $e->get_value('reqType');
@@ -169,6 +150,9 @@
 		% } elsif ( $reqType eq 'delete' )
 		% {
 		  <i class="fa-solid fa-circle-xmark fa-xs me-2 text-danger"></i>
+		% } elsif ( $reqType eq 'modrdn' )
+		% {
+		  <i class="fa-solid fa-recycle fa-xs me-2 text-info"></i>
 		% }
 	      % } else {
 	      % }
@@ -176,12 +160,19 @@
 	    </button>
 	  % end
 	</div>
-	% if ( ! $e->exists('reqType') && $e->attributes > 0 ) {
+	% for my $state (@{$look->{states}}) {
+	  <span class="badge text-bg-danger ms-2 align-middle umi-state"><i class="fa-solid <%= $state->{icon} %> me-1"></i><%= $state->{text} %></span>
+	% }
+	% if ( $look->{below} && ! @{$look->{states}} ) {
+	  <i class="fa-solid fa-triangle-exclamation text-danger ms-3 align-middle umi-below"
+	     title="<%= $look->{below} %> <%= $look->{below} == 1 ? 'problem' : 'problems' %> below"></i>
+	% }
+	% if ( ! $e->exists('reqType') && @attrs ) {
 	  % $ct = $e->exists('createTimestamp') ? substr($e->get_value('createTimestamp'), 0, -7) : 'na';
 	  % $cn = $e->exists('creatorsName')    ? h_get_root_uid_val($e->get_value('creatorsName')) // substr($e->get_value('creatorsName'), 0, 7) : 'na';
 	  % $mt = $e->exists('modifyTimestamp') ? substr($e->get_value('modifyTimestamp'), 0, -7) : 'na';
 	  % $mn = $e->exists('modifiersName')   ? h_get_root_uid_val($e->get_value('modifiersName')) // substr($e->get_value('modifiersName'), 0, 7) : 'na';
-	  <ul class="list-unstyled fa-ul umi-text-tiny font-monospace float-end m-0 pe-2 pt-1">
+	  <ul class="list-unstyled fa-ul umi-text-tiny font-monospace ms-auto mb-0 ps-4 pe-2 pt-1">
 	    <li title="created GMT: <%= $ct %> by <%= $cn %>">
 	      <span class="fa-li"><i class="fa-solid fa-hourglass-start fa-sm"></i></span><%= $ct %> <%= length($cn) >= 7 ? substr($cn, 0, 7) . "\x{2026}" : $cn %>
 	    </li>
@@ -204,30 +195,13 @@
 	  %# BODY OF OBJECT
 	  % my @attr_break = @{app->{cfg}->{ui}->{page}->{search}->{attr}->{break}};
 	  % my @attr_wrap = @{app->{cfg}->{ui}->{page}->{search}->{attr}->{wrap}};
-	  % for my $attr (sort( $e->attributes )) {
+	  % for my $attr (@attrs) {
 	    % next if $attr eq 'createTimestamp' || $attr eq 'creatorsName' || $attr eq 'modifyTimestamp' || $attr eq 'modifiersName';
 
-	    %#  #########################################################################################################
-	    %#  #                              set the attribute's <div> background color                               #
-	    %#  #########################################################################################################
-	    % my $row_color = '';
-	    % if ( ( $attr eq 'umiOvpnAddStatus' && ( $e->get_value($attr) eq 'disabled' || $e->get_value($attr) eq '0' ) )
-	    %      || ( $attr eq 'umiUserCertificateNotAfter' && $now > Time::Piece->strptime($e->get_value($attr), '%Y%m%d%H%M%S') )
-	    %      || ( $attr eq 'pgpKeyExpireTime' && $now > Time::Piece->strptime($e->get_value($attr), '%Y%m%d%H%M%SZ') )
-	    %      || ( $attr =~ /^(?:ssh|gray)PublicKey$/ && grep { /^(?:#\{!\}|from="0\.0\.0\.0") / } @{$e->get_value($attr, asref => 1)} )
-	    %      || ( $attr eq 'grayStatus' && $e->get_value($attr) eq 'down' )
-	    %    )
-	    % {
-	      % $row_color = 'text-bg-danger';
-	    % } elsif ( defined $ci && defined $server_sn && $server_sn ne $ci->{'AKI keyid'} && ($attr eq 'userCertificate;binary' || $attr eq 'cACertificate;binary'))
-	    %#  # set background to 'danger' if authorityKeyIdentifier for client and server certificates doesn't match #
-	    % {
-	      % $row_color = 'text-bg-danger" title="&#x1F4E2;&#x1F4E2;&#x1F4E2; inconsistent PKI &#x1F4E2;&#x1F4E2;&#x1F4E2;';
-	    % }
-
+	    % my $row_color = $look->{rows}->{lc $attr} ? 'text-bg-danger' : '';
 	    % $row_color .= ' text-secondary text-opacity-50' if $attr =~ /^entry/;
 
-	    <div class="row <%== $row_color %>">
+	    <div class="row <%= $row_color %>">
 	      <div class="col-3 text-end fw-bold fs-6 text-truncate"><%= $attr %></div>
 	      <div class="col-9">
 
@@ -240,7 +214,7 @@
 
 		  % } elsif ( $attr eq 'gidNumber' )
 		  % {
-		    <a href="/search/common?search_filter=gidNumber=<%= $attr_val %>&search_base_case=<%= app->{cfg}->{ldap}->{base}->{group} %>"
+		    <a href="/search/common?search_filter=(gidNumber=<%= $attr_val %>)&search_base_case=<%= app->{cfg}->{ldap}->{base}->{group} %>"
 		       class="btn btn-link btn-sm px-0<%= ' text-danger fw-bold'
 						      if $attr_val eq app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber} %>"
 		    >
@@ -268,7 +242,7 @@
 		    % } else {
 		      % $text_pre = ' text-wrap';
 		    % }
-		    %== h_btns_cp_save_from_element( $attr, $attr . '.txt', undef, 'mb-2' );
+		    %== h_btns_cp_save_from_element( "value-$j", $attr . '.txt', undef, 'mb-2' );
 		    % my $attr_val_processed = $attr_val;
 		    % if ( $attr eq 'umiUserBackup' ) {
 		      % use IO::Uncompress::Gunzip qw(gunzip $GunzipError) ;
@@ -276,11 +250,11 @@
 		      % my $decoded = Mojo::Util::b64_decode( $attr_val );
 		      % gunzip \$decoded => \$attr_val_processed;
 		    % }
-		    <pre class="user-select-all<%= $text_pre %> umi-text-tiny" id="<%= $attr %>""><%= $attr_val_processed %></pre>
+		    <pre class="user-select-all<%= $text_pre %> umi-text-tiny" id="value-<%= $j %>"><%= $attr_val_processed %></pre>
 
 		  % } elsif ($attr eq 'userCertificate;binary' || $attr eq 'cACertificate;binary')
 		  % {
-		    % $ci = $self->h_cert_info({ cert => $attr_val, ts => "%Y%m%d%H%M%S", });
+		    % my $ci = $self->h_cert_info({ cert => $attr_val, ts => "%Y%m%d%H%M%S", });
 		    <div class="col-12 font-monospace">
 		      <small class="float-left">
 			<dl class="row umi-text-tiny mt-2">
@@ -355,7 +329,6 @@
     %= include 'protected/search/common-modals', dn => $e->dn, i => $i if $e->dn !~ /$re/
 
     % $i++;
-    % $mps = '';
   % }
 </div>
 

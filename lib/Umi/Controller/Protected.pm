@@ -7,6 +7,7 @@ use Mojo::Base 'Mojolicious::Controller', -signatures;
 use Umi::Html;
 use Mojo::Util qw(b64_encode dumper trim);
 use Mojo::JSON qw(decode_json encode_json to_json);
+use Mojo::Parameters;
 
 use Mojolicious::Validator;
 
@@ -104,6 +105,14 @@ sub manage_chi ($self) {
   return $self->render(template => 'protected/home');
 }
 
+# after an action on a search result: the same search again. search_back is
+# its page and query, common?... or advanced?...; without it, the home page
+sub _back_to_search ($self) {
+  my ($page, $query) = ( $self->param('search_back') // '' ) =~ /^(common|advanced)\?(.*)/s;
+  return $self->redirect_to( $self->url_for( ($page // '') eq 'advanced' ? 'advanced' : 'search_common' )
+			     ->query( Mojo::Parameters->new($query // '') ) );
+}
+
 sub delete ($self) {
   my %debug;
   my $p = $self->req->params->to_hash;
@@ -143,12 +152,7 @@ sub delete ($self) {
   $self->h_flash_debug(\%debug);	# for the page after the redirect
 
   ### alas, this redirect by nature performs a GET request
-  return $self
-    ->redirect_to($self->url_for('search_common')
-		  ->query( search_base_case => $p->{search_base_case},
-			   search_filter => $p->{search_filter},
-			   ldap_subtree => $p->{ldap_subtree} )
-		 );
+  return $self->_back_to_search;
 
 }
 
@@ -167,12 +171,7 @@ sub moddn ($self) {
   $self->h_flash_debug({ $msg->{status} => [ $msg->{message} ] });	# for the page after the redirect
 
   ### alas, this redirect by nature performs a GET request
-  return $self
-    ->redirect_to($self->url_for('search_common')
-		  ->query( search_base_case => $par->{search_base_case},
-			   search_filter => $par->{search_filter},
-			   ldap_subtree => $par->{ldap_subtree} )
-		 );
+  return $self->_back_to_search;
 }
 
 =head1 fire
@@ -205,12 +204,7 @@ sub fire ($self) {
     #################################################################
     # alas, no POST, this redirect by nature performs a GET request #
     #################################################################
-    return $self
-      ->redirect_to($self->url_for('search_common')
-		    ->query( search_base_case => $p->{search_base_case},
-			     search_filter => $p->{search_filter},
-			     ldap_subtree => $p->{ldap_subtree} )
-		   );
+    return $self->_back_to_search;
   };
 
   my $search_arg = { base => $p->{fire_dn},
@@ -371,12 +365,7 @@ sub block ($self) {
   push @{$debug{ok}}, Umi::Html->fmt('<mark>%s</mark> is blocked already.', $p->{block_dn}) if $found && ! %debug;
 
   $self->h_flash_debug(\%debug);	# for the page after the redirect
-  return $self
-    ->redirect_to($self->url_for('search_common')
-		  ->query( search_base_case => $p->{search_base_case},
-			   search_filter => $p->{search_filter},
-			   ldap_subtree => $p->{ldap_subtree} )
-		 );
+  return $self->_back_to_search;
 
 
 #   # is this user in block group?

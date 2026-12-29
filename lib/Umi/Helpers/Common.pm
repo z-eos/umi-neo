@@ -633,7 +633,7 @@ Normalizes various MAC address formats (MAC-48, Cisco, bare hex) into bare hex o
 		  my $re3 = $re->{mac}->{plain};
 
 		  # $self->h_log($args);
-		  if ( $mac =~ /^$re1$/ || $mac =~ /^$re2$/ ) {
+		  if ( $mac =~ /^(?:$re3)$/ || $mac =~ /^$re1$/ || $mac =~ /^$re2$/ ) {
 		    my $normalized = lc($mac);
 		    $normalized =~ s/[-:\.]//g;
 		    if ($dlm ne '') {
@@ -641,8 +641,6 @@ Normalizes various MAC address formats (MAC-48, Cisco, bare hex) into bare hex o
 		    }
 		    # $self->h_log($normalized);
 		    return { mac => $normalized, error => undef };
-		  } elsif ( $mac =~ /^$re3$/ ) {
-		    return { mac => lc($mac), error => undef };
 		  } else {
 		    return { mac => undef,
 			     error => 'incorrect MAC address format, expected MAC-48 (IEEE canonical), EUI-48 (hyphen form), Cisco or Bare/Plain hexadecimal' };

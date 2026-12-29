@@ -204,6 +204,9 @@ sub compare ($self, $dn, %o) {
 sub search ($self, %o) {
   my $S = \%Test::Umi::FakeLDAP::S;
   push @{$S->{calls}}, [ search => $o{base}, $o{filter}, $o{scope} ];
+  # Net::LDAP answers a wrong filter itself, without asking the server
+  return Test::Umi::FakeLDAP::Msg->new(89, 'Bad filter (fake)')
+    if defined $o{filter} && ! Net::LDAP::Filter->new($o{filter});
   return Test::Umi::FakeLDAP::Msg->new($S->{fail_code} // 1, 'search error (fake)')
     if $S->{fail} && $o{base} =~ $S->{fail};
   return Test::Umi::FakeLDAP::Msg->new(32, 'no such object (fake)')
@@ -211,7 +214,11 @@ sub search ($self, %o) {
   # a test-defined directory, searched for real (scope, filter, attrs)
   # when the base is one of its entries or above one
   if ( my @e = _dir_search($S->{dir}, %o) ) {
-    return Test::Umi::FakeLDAP::Search->new(@{$e[0]});
+    my @found = @{$e[0]};
+    my $over  = $o{sizelimit} && @found > $o{sizelimit};
+    my $found = Test::Umi::FakeLDAP::Search->new( $over ? @found[ 0 .. $o{sizelimit} - 1 ] : @found );
+    $found->{code} = 4 if $over;	# LDAP_SIZELIMIT_EXCEEDED, with entries
+    return $found;
   }
   my @e;
   # scope base on a known entry; user entries are known by their DN too
@@ -266,6 +273,7 @@ sub server_error ($self) { $self->{server_error} // '' }
 sub count      ($self) { 0 }
 sub entries    ($self) { () }
 sub entry      ($self, $i = 0) { undef }
+sub sorted     ($self, @a) { () }
 
 package Test::Umi::FakeLDAP::Search;
 

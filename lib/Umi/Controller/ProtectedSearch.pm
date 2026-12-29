@@ -5,11 +5,114 @@ package Umi::Controller::Search;
 use Mojo::Base 'Mojolicious::Controller', -signatures;
 use Mojo::Util qw(b64_encode dumper);
 
-use Net::LDAP::Constant qw( LDAP_NO_SUCH_OBJECT );
+use Net::LDAP::Constant qw( LDAP_NO_SUCH_OBJECT LDAP_SIZELIMIT_EXCEEDED LDAP_TIMELIMIT_EXCEEDED LDAP_ADMIN_LIMIT_EXCEEDED );
+use Net::LDAP::Filter;
 use Net::LDAP::Util qw( escape_dn_value escape_filter_value );
 use Umi::Helpers::SearchResult;
+use Umi::Constants qw( RE );
+use Umi::Html;
+use Umi::Ipam;
+use Umi::SearchLook;
 
 use Encode qw(decode_utf8);
+use POSIX qw(strftime);
+
+# why the result $search is empty or not complete, for the search page:
+# { status, text }, or undef if it is neither
+sub _search_problem ($self, $ldap, $search, $search_arg) {
+  my $code = $search->code or return undef;
+  my ($base, $filter) = @$search_arg{qw( base filter )};
+  return $self->_not_a_filter($filter) unless Net::LDAP::Filter->new($filter);
+  my %limit = map { $_ => 1 } LDAP_SIZELIMIT_EXCEEDED, LDAP_TIMELIMIT_EXCEEDED, LDAP_ADMIN_LIMIT_EXCEEDED;
+  return { status => 'info',
+	   text => Umi::Html->fmt('The list is not complete: no more than %s entries were asked for.', $search_arg->{sizelimit}) }
+    if $code == LDAP_SIZELIMIT_EXCEEDED && $search_arg->{sizelimit} && $search->count >= $search_arg->{sizelimit};
+  return { status => 'warning',
+	   text => 'The list is not complete: the LDAP server stopped at its limit. Please narrow the search.' }
+    if $limit{$code};
+  return { status => 'warning',
+	   text => Umi::Html->fmt('No entry <mark>%s</mark> to search in: it does not exist, or you are not allowed to read it.', $base // '') }
+    if $code == LDAP_NO_SUCH_OBJECT;
+  return { status => 'danger', text => $ldap->err($search, 0, $base)->{html} };
+}
+
+# what is wrong with a filter typed in the search field, undef if nothing
+sub _filter_problem ($self, $filter) {
+  return undef if $filter =~ /^\s*\(/ && Net::LDAP::Filter->new($filter);
+  my $problem = $self->_not_a_filter($filter);
+  $problem->{text} = Umi::Html->fmt('%s Did you mean <mark>(%s)</mark>?', $problem->{text}, $filter)
+    if $filter !~ /^\s*\(/ && Net::LDAP::Filter->new("($filter)");
+  return $problem;
+}
+
+sub _not_a_filter ($self, $filter) {
+  return { status => 'danger',
+	   text => Umi::Html->fmt('<mark>%s</mark> is not an LDAP filter, nothing is searched.', $filter) };
+}
+
+# the filter of "by ip", without its outer parentheses, for
+#   10.0.1.1                  an address: its entries, and the iroute
+#                             networks it is in
+#   10.0.1, 10.0.1., 10.0.1.* a network of whole octets: the same for all
+#                             its addresses
+# anything else (IPv6, a host name) is a value to compare with. And what
+# went wrong when LDAP was asked, see _search_problem
+sub _by_ip ($self, $value) {
+  my ($net) = $value =~ /^((?:\d{1,3}\.){0,2}\d{1,3})(?:\.\*?)?$/;
+  my $n = $net ? split /\./, $net : 4;
+  my $ip = join '.', $net // $value, (0) x (4 - $n);
+  return "|(dhcpStatements=fixed-address $value)(ipHostNumber=$value)" if $ip !~ /^${\ RE->{ip}}$/;
+
+  # a netmask can only be compared here, and ipHostNumber has no SUBSTR
+  # rule: get the values and ask for those that match
+  my @attrs = ( 'umiOvpnCfgIroute', $net ? 'ipHostNumber' : () );
+  my $arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{dc}, attrs => \@attrs,
+	      filter => sprintf('(|%s)', join '', map { "($_=*)" } @attrs) };
+  my $ldap   = $self->ldap;
+  my $search = $ldap->search($arg);
+  $self->h_log( $self->{app}->h_ldap_err($search, $arg) ) if $search->code;
+  my %match;
+  foreach my $e ($search->entries) {
+    foreach my $attr (@attrs) {
+      $match{ sprintf '(%s=%s)', $attr, escape_filter_value($_) } = 1
+	foreach grep { Umi::Ipam::overlap( $attr eq 'ipHostNumber' ? s{/.*}{}r : $_, "$ip/" . 8 * $n ) }
+	        @{ $e->get_value($attr, asref => 1) // [] };
+    }
+  }
+  # umiOvpnCfgIfconfigPush: address of the client and of the other end
+  my @value = $net
+    ? map { "($_)" } "dhcpStatements=fixed-address $net.*", "umiOvpnCfgIfconfigPush=$net.*", "umiOvpnCfgIfconfigPush=* $net.*"
+    : map { "($_)" } "dhcpStatements=fixed-address $ip", "ipHostNumber=$ip",
+                     map { "umiOvpnCfgIfconfigPush=$_" } $ip, "$ip *", "* $ip";
+  return ( '|' . join('', @value, sort keys %match), $self->_search_problem($ldap, $search, $arg) );
+}
+
+=head1 search_common
+
+  GET|POST /search/common
+
+Search and show the entries found. I<search_base_case> tells what
+I<search_filter> is:
+
+  search_by_*     a value to look for, * allowed, but for:
+    search_by_ip    an IPv4 address, or a network as 10.0.1 or 10.0.1.*;
+                    finds the iroute networks they are in too
+    search_by_mac   a whole MAC address
+  search_global   an LDAP filter (RFC 4515) with its parentheses,
+                  searched from ldap.base.dc
+  a DN            the same, searched from this DN; without a
+                  search_filter all entries are shown
+
+or, instead of the two:
+
+  ldap_subtree    DN, show it and everything below it
+  dn_to_history   DN, show its changes from the access log
+
+I<search_scope> is C<sub> by default. With I<no_layout> only the result
+is rendered. A wrong filter or MAC address is not searched; it, an LDAP error and an
+incomplete result are reported above the list.
+
+=cut
 
 sub search_common  ($self) {
   my (
@@ -21,12 +124,13 @@ sub search_common  ($self) {
       $filter_translitall,
       $ldap,
       $p,
-      $return,
+      $problem,
       $scope,
       $search,
       $search_arg,
       $sizelimit,
       $sort_order,
+      $trouble,		# of a search made for the filter
      );
 
   # $self->h_log($self->req->params->pairs);
@@ -37,8 +141,10 @@ sub search_common  ($self) {
   return $self->render( template => 'protected/home' )
     unless ( exists $p->{search_filter} && $p->{search_filter} ne '')
     || exists $p->{no_layout}
-    || exists $p->{ldap_subtree}
-    || exists $p->{dn_to_history} ;
+    || length( $p->{ldap_subtree}  // '' )
+    || length( $p->{dn_to_history} // '' )
+    # a DN alone: the entry itself, e.g. the server buttons of a profile
+    || ( ! exists $p->{search_filter} && ( $p->{search_base_case} // '' ) =~ /=/ );
 
   if ($self->session('debug')) {
     $self->stash( debug => $self->session('debug') );
@@ -46,7 +152,6 @@ sub search_common  ($self) {
     delete $self->session->{debug};
   }
 
-  $p->{params_orig} = $self->req->params->to_hash;
   $sort_order = 'reverse';
   $filter_armor = '';
 
@@ -75,14 +180,11 @@ sub search_common  ($self) {
     $base   = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_jid' ) {
-    $filter = sprintf("&(authorizedService=xmpp@*)(uid=*%s*)", $filter_meta);
+    $filter = sprintf("&(authorizedService=xmpp@*)(uid=%s)", $filter_meta =~ /\*/ ? $filter_meta : "*$filter_meta*");
     $base   = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_ip' ) {
-    my @narr = split(/\./, $filter_meta);
-    pop @narr if scalar @narr == 4;
-    $filter = sprintf("|(dhcpStatements=fixed-address %s)(umiOvpnCfgIfconfigPush=%s*)(umiOvpnCfgIroute=%s.*)(ipHostNumber=%s*)",
-		      $filter_meta, $filter_meta, join('.', @narr), $filter_meta);
+    ($filter, $trouble) = $self->_by_ip($filter_meta);
     $base   = $self->{app}->{cfg}->{ldap}->{base}->{dc};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_pgp' ) {
@@ -92,15 +194,14 @@ sub search_common  ($self) {
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_mac' ) {
     my $mac = $self->h_macnorm({ mac => $filter_meta });
-    push @{$return->{error}}, 'incorrect MAC address'
-      if ! $mac;
-    my $mac_norm = $self->h_macnorm({ mac => $filter_meta });
-    my $mac_norm_dlm = $self->h_macnorm({ mac => $filter_meta, dlm => ':' });
-    $filter = sprintf("|(dhcpHWAddress=ethernet %s)(&(uid=%s)(authorizedService=dot1x*))(&(cn=%s)(authorizedService=dot1x*))(hwMac=%s)",
-		      $mac_norm_dlm->{mac},
-		      $mac_norm->{mac},
-		      $mac_norm->{mac},
-		      $mac_norm->{mac} );
+    $problem = { status => 'danger',
+		 text => Umi::Html->fmt('<mark>%s</mark> is not a MAC address, nothing is searched. It can be written as 00:11:22:33:44:55, 00-11-22-33-44-55, 0011.2233.4455 or 001122334455.', $filter_meta) }
+      if $mac->{error};
+    my $mac_dlm = $self->h_macnorm({ mac => $filter_meta, dlm => ':' });
+    $filter = $problem ? $filter_meta : sprintf("|(dhcpHWAddress=ethernet %s)(&(uid=%s)(authorizedService=dot1x*))(&(cn=%s)(authorizedService=dot1x*))",
+		      $mac_dlm->{mac},
+		      $mac->{mac},
+		      $mac->{mac} );
     $base   = $self->{app}->{cfg}->{ldap}->{base}->{dc};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_name' ) {
@@ -145,9 +246,13 @@ sub search_common  ($self) {
 
   $scope = $p->{search_scope} // 'sub';
 
-  $filter4search = $filter_armor eq '' ? sprintf("(%s)", $filter ) : sprintf("&(%s)(|%s)",
-									     $filter,
-									     $filter_armor );
+  # a filter as typed has its parentheses, those built above have not
+  my $typed = $filter eq ( $p->{search_filter} // '' ) && ( $p->{search_base_case} // '' ) !~ /^search_by_/;
+  $problem //= $self->_filter_problem($filter) if $typed;
+
+  $filter4search = $typed              ? $filter
+    : $filter_armor eq '' ? sprintf("(%s)", $filter )
+    : sprintf("&(%s)(|%s)", $filter, $filter_armor );
 
   # $p->{'filter'} = '(' . $filter . ')';
   $p->{'filter'} = $filter =~ /^\(/ ? $filter : '(' . $filter . ')';
@@ -159,79 +264,184 @@ sub search_common  ($self) {
   $search_arg = { base => $base,
 		  filter => $filter4search,
 		  scope => $scope };
+  return $self->_render_result('protected/search/common', $p, $search_arg, undef, $problem)
+    if defined $problem;
+
   $search = $ldap->search( $search_arg );
   $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-  # my @dn_s = map { $_->dn } $search->sorted;
-  # $self->h_log(\@dn_s);
-
-  # hash to keep aux data like disabled state of the root object for branch/leaf
-  my $e_info;
-  my $e_meta = {};
-  foreach ($search->entries) {
-    $e_info->{$_->dn}->{root_dn} = $self->h_get_root_dn($_->dn) if ! exists $e_info->{$_->dn}->{root_dn};
-    $e_info->{$_->dn}->{disabled} = 0;
-
-    $e_meta->{svc}->{ovpn}->{$_->get_value('authorizedService')}->{num}++ if $_->exists('umiUserCertificateSn');
-
-    if ( defined $e_info->{$_->dn}->{root_dn} && $e_info->{$_->dn}->{root_dn} eq $_->dn ) {
-      $e_info->{$_->dn}->{disabled} = 1
-	if $_->get_value('gidNumber') eq $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
-    } else {
-      my $e_tmp = $ldap->search( { base => $e_info->{$_->dn}->{root_dn}, scope => 'base' } );
-      my $e_tmp_entry = $e_tmp->entry;
-      $e_info->{$_->dn}->{disabled} = 1
-	if defined $e_tmp_entry && $e_tmp_entry->exists('gidNumber') && $e_tmp_entry->get_value('gidNumber') eq $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
-    }
-  }
-  # $self->h_log($e_meta->{svc}->{ovpn});
-
-  if ( exists $e_meta->{svc}->{ovpn} ) {
-    foreach (keys %{$e_meta->{svc}->{ovpn}} ) {
-      if ( ! exists $e_meta->{svc}->{ovpn}->{$_}->{server} ) {
-
-	my $crt_search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{ovpn},
-			       filter => sprintf('(authorizedService=%s)', $_) };
-	my $crt_search = $ldap->search( $crt_search_arg );
-	$self->h_log( $self->{app}->h_ldap_err($crt_search, $crt_search_arg) ) if $crt_search->code;
-	if ( $crt_search->count > 0 ) {
-	  my $e = $crt_search->entry;
-	  # $self->h_log($e);
-
-	  my $crt = $ldap->get_cert( $e->dn );
-	  # $self->h_log($crt);
-	  $e_meta->{svc}->{ovpn}->{$_}->{server} = $crt->[0]
-	    if defined $crt->[0] && ref($crt->[0]) eq 'HASH';
-	}
-      }
-    }
-  }
-  # $self->h_log($e_meta);
-
-  my @entries = $search->sorted;
-  $self->stash( search_common_params => $p,
-		search_arg => $search_arg,
-		e_info => $e_info,
-		e_meta => $e_meta );
-
-  my @search_sorted = $search->sorted;
-
-  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{group},
-		  filter => '(cn=*)', scope => 'one', attrs => [qw(cn gidNumber)] };
-  $search = $ldap->search( $search_arg );
-  $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-  my %groups = map { $_->get_value('gidNumber') => $_->get_value('cn') } $search->entries;
-
-  $self->stash(groups => \%groups);
-
-  if ( exists $p->{no_layout} ) {
-    $self->render( template => 'protected/search/common',
-		   layout => undef,
-		   entries => \@search_sorted );
-  } else {
-    $self->render( template => 'protected/search/common',
-		   entries => \@search_sorted );
-  }
+  return $self->_render_result('protected/search/common', $p, $search_arg, $search,
+			       $self->_search_problem($ldap, $search, $search_arg) // $trouble);
 }
+
+# entries in the order of the attributes @by, numbers as numbers and those
+# without a value last; the same are left in the order of their DNs
+sub _order ($by, @entries) {
+  return @entries if ! @$by;
+  my %key = map { my $e = $_; $e->dn => [ map { scalar $e->get_value($_) } @$by ] } @entries;
+  my $cmp = sub ($x, $y) {
+    return defined $y <=> defined $x if ! defined $x || ! defined $y;
+    return $x <=> $y if $x =~ /^\d+$/ && $y =~ /^\d+$/;
+    return fc $x cmp fc $y;
+  };
+  return sort {
+    my ($x, $y) = @key{ $a->dn, $b->dn };
+    my $r = 0;
+    foreach ( 0 .. $#$by ) { last if $r = $cmp->($x->[$_], $y->[$_]) }
+    $r;
+  } @entries;
+}
+
+# show the result $search of a search, for search_common and advanced
+sub _render_result ($self, $template, $p, $search_arg, $search, $problem, $order_by = []) {
+  my @entries = $search ? _order( $order_by, $search->sorted ) : ();
+  my ($looks, $note) = $self->_looks(@entries);
+
+  my %groups;			# gidNumber => cn
+  if ( grep { $_->exists('gidNumber') } @entries ) {
+    my $arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{group},
+		filter => '(cn=*)', scope => 'one', attrs => [qw(cn gidNumber)] };
+    my $s = $self->ldap->search($arg);
+    $self->h_log( $self->{app}->h_ldap_err($s, $arg) ) if $s->code;
+    %groups = map { $_->get_value('gidNumber') => $_->get_value('cn') } $s->entries;
+  }
+
+  # this search, for Umi::Controller::Protected/_back_to_search
+  my $back = $template =~ s{.*/}{}r . '?' . $self->req->params->clone->remove('csrf_token')->to_string;
+
+  return $self->render( template => $template,
+			( exists $p->{no_layout} ? ( layout => undef ) : () ),
+			search_common_params => $p,
+			search_back    => $back,
+			search_arg     => $search_arg,
+			search_problem => $problem,
+			search_note    => $note,
+			looks          => $looks,
+			groups         => \%groups,
+			entries        => \@entries );
+}
+
+# Umi::SearchLook/look of each entry by DN, and a note for the page. In
+# addition, for a root account or a service branch
+#   below   number of entries with a problem below it
+sub _looks ($self, @entries) {
+  my $cf   = $self->{app}->{cfg}->{ldap};
+  my $ldap = $self->ldap;
+  my %x = ( people      => $cf->{base}->{acc_root},
+	    accesslog   => $cf->{accesslog},
+	    blocked_gid => $cf->{defaults}->{group}->{blocked}->{gidnumber},
+	    now         => strftime('%Y%m%d%H%M%S', gmtime) );
+  my $search = sub ($arg) {
+    my $m = $ldap->search($arg);
+    return sub {		# the answer is waited for only here
+      $self->h_log( $self->{app}->h_ldap_err($m, $arg) ) if $m->code;
+      return $m;
+    };
+  };
+
+  my %root;			# root account => 1, or 2 if to be read with all below it
+  foreach my $e (@entries) {
+    my $r = $self->h_get_root_dn($e->dn) // next;
+    $root{$r} //= 1;
+    $root{$r} = 2 if $e->dn eq $r || $e->dn =~ /^authorizedService=/i;
+  }
+  my @read = grep { $root{$_} == 2 } sort keys %root;
+  my $note;
+  if ( @read > $Umi::SearchLook::BELOW_MAX ) {
+    $note = sprintf('More than %d root accounts: problems below them are not checked.', $Umi::SearchLook::BELOW_MAX);
+    @read = ();
+  }
+
+  # which root accounts are blocked, in batches of 50
+  my %blocked;
+  my @uids = map { $self->h_get_root_uid_val($_) } sort keys %root;
+  while ( my @chunk = splice @uids, 0, 50 ) {
+    my $m = $search->({ base => $x{people}, scope => 'one', attrs => [ 'uid' ],
+			filter => sprintf('(&(gidNumber=%s)(|%s))', $x{blocked_gid},
+					  join '', map { sprintf '(uid=%s)', $self->_dn_to_filter($_) } @chunk) })->();
+    $blocked{lc $_->dn} = 1 foreach $m->entries;
+  }
+
+  # certificate of the OpenVPN server, by authorizedService
+  my %server;
+  my $server = sub ($svc) {
+    return $server{$svc} if exists $server{$svc};
+    my $e = $search->({ base => $cf->{base}->{ovpn}, filter => sprintf('(authorizedService=%s)', escape_filter_value($svc)),
+			attrs => [ 'userCertificate;binary' ] })->()->entry;
+    return $server{$svc} = $e && $e->exists('userCertificate;binary')
+      ? $self->h_cert_info({ cert => $e->get_value('userCertificate;binary') }) : undef;
+  };
+  my $look = sub ($e) {
+    my $wrong_ca;
+    if ( $e->dn =~ /,authorizedService=(ovpn@[^,]+)/i ) {
+      my $svc = $1;
+      $wrong_ca = sub ($cert) { _other_ca($server->($svc), $self->h_cert_info({ cert => $cert })) };
+    }
+    return Umi::SearchLook::look($e, { %x, wrong_ca => $wrong_ca,
+				       blocked => $blocked{ lc( $self->h_get_root_dn($e->dn) // '' ) } });
+  };
+
+  my %look = map { $_->dn => $look->($_) } @entries;
+
+  # count each problem for everything above it
+  my @wait = map { $search->({ base => $_, scope => 'sub', attrs => [ Umi::SearchLook::attrs() ] }) } @read;
+  my @m    = map { $_->() } @wait;
+  my (%below, %seen);
+  foreach my $e ( @entries, map { $_->entries } @m ) {
+    my $dn = lc $e->dn;
+    next if $seen{$dn}++;
+    next unless @{ ( $look{$e->dn} // $look->($e) )->{states} };
+    $below{$dn}++ while $dn =~ s/^(?:[^,\\]|\\.)+,//s;
+  }
+  $note //= 'Not all entries below the root accounts could be read: some problems may be missing.'
+    if grep { $_->code } @m;
+  $look{$_}->{below} = $below{lc $_} // 0 foreach grep { $look{$_}->{kind} =~ /^(?:root|branch)$/ } keys %look;
+
+  return (\%look, $note);
+}
+
+# RDN value as it is in a DN, to be used in a filter
+sub _dn_to_filter ($self, $v) {
+  return escape_filter_value( $v =~ s/\\([0-9a-f]{2}|.)/length $1 == 2 ? chr hex $1 : $1/gier );
+}
+
+# are two certificates (h_cert_info) from different CAs: by the serial
+# number of the CA, or by its key if a certificate does not have the first.
+# h_cert_info calls the serial number 'AKI keyid' and the key 'AKI serial',
+# and has a hash instead of a value that is missing
+sub _other_ca ($one, $two) {
+  foreach my $k ('AKI keyid', 'AKI serial') {
+    my ($a, $b) = map { ( $_ // {} )->{$k} } $one, $two;
+    next if grep { ! defined || ref } $a, $b;
+    return $a ne $b;
+  }
+  return 0;
+}
+
+=head1 advanced
+
+  GET|POST /search/advanced
+
+The form of the advanced search and, if there is what to search for, its
+result.
+
+  search_filter   an LDAP filter
+  base_dn         DN to search from, ldap.base.dc by default
+  search_scope    sub, children, one or base
+  show_attr       attributes to show, comma separated; all by default
+  order_by        attributes to sort by, comma separated; by DN by default
+  search_results  show no more entries than this. The server stops there,
+                  so they are its first ones, not the first in order;
+                  empty or 0 for all
+
+With I<search_history> the access log is searched. Instead of the first
+three it takes values of its attributes, * allowed, any one or several:
+
+  reqAuthzID reqDn reqEnd reqEntryUUID reqMessage reqMod reqOld
+  reqResult reqStart reqType
+
+=cut
+
+my @HISTORY = qw( reqAuthzID reqDn reqEnd reqEntryUUID reqMessage reqMod reqOld reqResult reqStart reqType );
 
 sub advanced ($self) {
   my $p = $self->h_compact($self->req->params->to_hash);
@@ -243,27 +453,20 @@ sub advanced ($self) {
     return $self->render(template => 'protected/search/advanced');
   # } unless $v->has_data;
   # return $self->render( template => 'protected/search/advanced' )
-  } unless exists $p->{search_filter}
-    || exists $p->{base_dn}
-    || exists $p->{reqDn}
-    || exists $p->{reqMod}
-    || exists $p->{reqOld}
-    || exists $p->{reqEntryUUID} ;
+  } unless grep { exists $p->{$_} } qw( search_filter base_dn ), @HISTORY;
 
   my ( $base, @filter_arr, $filter, $scope, $sort_order );
 
   if ( defined $p->{search_history} && $p->{search_history} eq '1' ) {
     $base = $self->{app}->{cfg}->{ldap}->{accesslog};
 
-    @filter_arr = map
-      { exists $p->{$_} ? "($_=$p->{$_})" : () }
-      qw(reqAuthzID reqDn reqEnd reqEntryUUI reqMessage reqMod reqOld reqResult reqStart reqType);
+    @filter_arr = map { exists $p->{$_} ? "($_=$p->{$_})" : () } @HISTORY;
 
     $filter =
       @filter_arr > 1 ? '(&' . join('', @filter_arr) . ')'
       : @filter_arr == 1
       ?                  $filter_arr[0]
-      :                  '(abc stub)';
+      :                  undef;
 
     $scope = 'sub';
   } else {
@@ -276,6 +479,9 @@ sub advanced ($self) {
 
   my $search_arg = { base => $base, filter => $filter, scope => $scope };
   $search_arg->{attrs} = $self->h_csv_to_arr($p->{show_attr}) if exists $p->{show_attr};
+  my $limit = $p->{search_results} // 0;
+  $search_arg->{sizelimit} = $limit if $limit =~ /^[1-9]\d*$/;
+  my @order_by = grep { length } @{ $self->h_csv_to_arr($p->{order_by} // '') };
   $self->h_log( $search_arg );
 
   do {
@@ -285,41 +491,26 @@ sub advanced ($self) {
   } unless defined $filter && length($filter) > 0;
   ###} unless exists $p->{search_filter} && length($p->{search_filter}) > 0;
 
-  my $search = $ldap->search( $search_arg );
+  return $self->_render_result('protected/search/advanced', $p, $search_arg, undef,
+			       { status => 'danger',
+				 text => Umi::Html->fmt('Search Results: <mark>%s</mark> is not a number, nothing is searched.', $limit) })
+    if $limit !~ /^\d+$/;
+
+  # attributes the look and the order need are read too, but not shown
+  my %arg = %$search_arg;
+  if ( $arg{attrs} && ! grep { $_ eq '*' } @{$arg{attrs}} ) {
+    my %asked = map { lc( s/;.*//r ) => 1 } @{$arg{attrs}};
+    my @more  = grep { ! $asked{ lc( s/;.*//r ) }++ }
+      @order_by, Umi::SearchLook::attrs();
+    $arg{attrs} = [ @{$arg{attrs}}, @more ];
+    $self->stash( hide_attrs => { map { lc($_) => 1 } @more } );
+  }
+
+  my $search = $ldap->search( \%arg );
   $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
 
-  # hash to keep aux data like disabled state of the root object for branch/leaf
-  my $e_info;
-  foreach ($search->entries) {
-    $e_info->{$_->dn}->{root_dn} = $self->h_get_root_dn($_->dn) if ! exists $e_info->{$_->dn}->{root_dn};
-    $e_info->{$_->dn}->{disabled} = 0;
-    if ( defined $e_info->{$_->dn}->{root_dn} && $e_info->{$_->dn}->{root_dn} eq $_->dn ) {
-      $e_info->{$_->dn}->{disabled} = 1 if $_->exists('gidNumber')
-	&& $_->get_value('gidNumber') eq $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
-    } else {
-      my $e_tmp = $ldap->search( { base => $e_info->{$_->dn}->{root_dn}, scope => 'base' } );
-      my $e_tmp_entry = $e_tmp->entry;
-      $e_info->{$_->dn}->{disabled} = 1 if defined $e_tmp_entry && $e_tmp_entry->exists('gidNumber')
-	&& $e_tmp_entry->get_value('gidNumber') eq $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
-    }
-  }
-
-  $self->stash( search_common_params => $p,
-		search_arg => $search_arg,
-		e_info => $e_info,
-		e_meta => {},
-		groups => {} );
-
-  my @entries = $search->sorted;
-  if ( exists $p->{no_layout} ) {
-    $self->render( template => 'protected/search/advanced',
-		   layout => undef,
-		   entries => [ $search->sorted ] );
-  } else {
-    $self->render( template => 'protected/search/advanced',
-		   entries => [ $search->sorted ]);
-  }
-
+  return $self->_render_result('protected/search/advanced', $p, $search_arg, $search,
+			       $self->_search_problem($ldap, $search, $search_arg), \@order_by);
 }
 
 =head1 search_projects

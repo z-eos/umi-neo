@@ -67,7 +67,7 @@ subtest 'search result' => sub {
   foreach ( [ '{SSHA}x', 0 ], [ '!{SSHA}x', 1 ], [ '{!}{SSHA}x', 1 ] ) {
     my ($pwd, $n) = @$_;
     $S->{dir}->{$M}->{userPassword} = $pwd;
-    $t->get_ok('/search/common' => form => { search_base_case => $M, search_filter => 'uid=*' })->status_is(200)
+    $t->get_ok('/search/common' => form => { search_base_case => $M, search_filter => '(uid=*)' })->status_is(200)
       ->element_count_is('i[title="password is blocked"]', $n, $pwd);
   }
 };
@@ -163,7 +163,7 @@ subtest 'own account (B64)' => sub {
 subtest 'search result: blocked keys' => sub {
   foreach ( [ $K, 0 ], [ "#{!} $K", 1 ], [ qq{from="0.0.0.0" $K}, 1 ] ) {
     my $a = account('ssh-acc@.x.org', 'uid=s', uid => 's', sshPublicKey => [ 'ssh-rsa AAAAB3 first', $_->[0] ]);
-    $t->get_ok('/search/common' => form => { search_base_case => $a, search_filter => 'uid=*' })->status_is(200);
+    $t->get_ok('/search/common' => form => { search_base_case => $a, search_filter => '(uid=*)' })->status_is(200);
     is $t->tx->res->dom->find('.row.text-bg-danger')->grep(sub { $_->all_text =~ /sshPublicKey/ })->size, $_->[1], $_->[0];
   }
 };

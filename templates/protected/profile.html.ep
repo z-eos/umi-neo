@@ -251,15 +251,15 @@
 		<dd class="col-11">
 		  <details>
 		    <summary>servers</summary>
-		    <form role="form" id="searchMachine" method="POST" action="/search/common"><%= csrf_field %>
-		      <input type="hidden" name="search_base_case" class="search_base_case" value="">
+		    <form role="form" method="POST" action="/search/common"><%= csrf_field %>
+		      <input type="hidden" name="search_base_case" value="">
 		      % foreach (sort(@{$servers->{$dn}})) {
 			<span title="<%== $server_alive->{$dn}->{$_} ? '' : 'absent in machines (probably old stuff)' %>">
 			  <button type="submit"
 				  class="btn btn-<%= $server_alive->{$dn}->{$_} ? 'secondary' : 'danger disabled' %> btn-sm mb-1"
 				  style="--bs-btn-font-size: .75rem;"
 				  data-filter="<%= 'cn=' . $_ . ',' . $search_base_case %>"
-				  onClick="$('.search_base_case').val($(this).data('filter')); $('#searchMachine').submit();">
+				  onClick="this.form.elements.search_base_case.value = this.dataset.filter;">
 			    <%= $_ %>
 			  </button>
 			</span>
