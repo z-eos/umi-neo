@@ -17,7 +17,7 @@
 
 %= form_for '/tool/keygen/ssh' => (class => "injectable-form form-horizontal", method => 'GET') => begin
   <div class="form-group row mt-4">
-    <label class="col text-end fw-bold required control-label" for="keyType">Type</label>
+    <label class="col text-end fw-bold control-label" for="keyType">Type<%== h_req_mark %></label>
     <div class="input-sm col-9">
       % my $options =  [
       %      ['Ed25519 (elliptic curve algorithm)' => 'Ed25519'],

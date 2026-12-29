@@ -13,18 +13,6 @@ html,body {
   border-radius: 0 !important;
 }
 
-/* templates/protected/tool/keygen/ssh.html.ep */
-.required:after {
-    content: "\f06a";
-    font-family: "Font Awesome 5 Free";
-    font-size: 70%;
-    font-weight: 900;
-    color: var(--danger);
-    vertical-align: top;
-    margin: 0px 0px 0px 3px;
-    padding: 0 3px 0 0;
-}
-
 .umi-text-xs {
     font-size: .75em;
 }
