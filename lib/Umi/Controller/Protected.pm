@@ -5,6 +5,7 @@ package Umi::Controller::Protected;
 use Mojo::Base 'Mojolicious::Controller', -signatures;
 
 use Umi::Html;
+use Umi::QRText qw( qr_text );
 use Mojo::Util qw(b64_encode dumper trim);
 use Mojo::JSON qw(decode_json encode_json to_json);
 use Mojo::Parameters;
@@ -847,13 +848,56 @@ sub pwdgen ($self) {
 		       ); # layout => undef);
 }
 
-sub qrcode ($self) {
-  my $v = $self->validation;
-  return $self->render(template => 'protected/tool/qrcode') unless $v->has_data;
+=head1 qrcode
 
-  my $p = $self->req->params->to_hash;
-  $self->stash(qrcode_params => $p);
-  return $self->render(template => 'protected/tool/qrcode' => qrcode => $self->h_qrcode($p)); # , layout => undef);
+  GET  /tool/qrcode[?toqr=TEXT&mod=SIZE&ecc=LEVEL]
+  GET  /tool/qrcode?type=TYPE    open the tab of TYPE
+  POST /tool/qrcode
+
+QR code of a text, a vCard, a Wi-Fi network, an email or a phone number.
+The types and their fields are in L<Umi::QRText>. All but the text are
+taken from POST only, so that a Wi-Fi password is not in the address of
+a page and in the access log.
+
+=cut
+
+sub qrcode ($self) {
+  my $v    = $self->validation;
+  my $p    = $self->req->params->to_hash;
+  my $type = $p->{type} // 'text';
+  $type = 'text' unless $type =~ /^(?:text|vcard|wifi|email|phone)\z/;
+
+  # what the form shows; mod is limited: it is the size of the picture
+  my $mod = ( $p->{mod} // '' ) =~ /^(\d{1,2})\z/ && $1 >= 1 && $1 <= 30 ? $1 : 5;
+  $self->stash(type => $type, mod => $mod, fields => {}, content => undef, qrcode => {});
+  my $template = 'protected/tool/qrcode';
+  return $self->render(template => $template)
+    if $self->req->method ne 'POST' && ( $type ne 'text' || ! exists $p->{toqr} );
+
+  # a field sent twice is a list: the last one counts
+  my %f = map { ( $_ => ref $p->{$_} ? $p->{$_}->[-1] : $p->{$_} ) } keys %$p;
+  $v->input(\%f);
+  $self->stash(fields => \%f);
+
+  if ( $type eq 'text' ) {
+    $v->required('toqr', 'not_empty');
+  } elsif ( $type eq 'vcard' ) {
+    $v->required('sn', 'trim', 'not_empty');
+  } elsif ( $type eq 'wifi' ) {
+    $v->required('ssid', 'not_empty');
+    $v->required('encryption')->in(qw( WPA WEP nopass ));
+    $v->required('wifi_password', 'not_empty') if ( $f{encryption} // '' ) ne 'nopass';
+  } elsif ( $type eq 'email' ) {
+    $v->required('mail_to', 'trim', 'not_empty')->like(qr/^[^\s\@,]+\@[^\s\@,]+\z/);
+  } elsif ( $type eq 'phone' ) {
+    $v->required('number', 'trim', 'not_empty')->like(qr/^\+?[\d ().-]*\d[\d ().-]*\z/);
+  }
+  return $self->render(template => $template) if $v->has_error;
+
+  my $text = qr_text($type, \%f);
+  my $ecc  = ( $f{ecc} // '' ) =~ /^([LMQH])\z/ ? $1 : 'M';
+  $self->stash(content => $text, qrcode => $self->h_qrcode({ toqr => $text, mod => $mod, ecc => $ecc }));
+  return $self->render(template => $template);
 }
 
 sub translit ($self) {

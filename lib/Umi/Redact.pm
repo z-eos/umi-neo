@@ -38,7 +38,8 @@ searched in turn;
 
 in text: password hashes (C<{SSHA}...>), PEM and PGP private keys, LDIF
 lines of a password, C<attr: userPassword = ...> as logged for a new
-service, and the password in a message of Umi.
+service, the password in a message of Umi, and the one in the text of a
+Wi-Fi QR code.
 
 =back
 
@@ -99,6 +100,7 @@ sub _text ($s) {
   $n += $t =~ s/^(\w*password|umiUserBackup)(::?)(?! *<)[^\n]*(?:\n [^\n]*)*/$1$2 $MASK/gim;
   $n += $t =~ s/^(attr: \w*password\d* = ).*/$1$MASK/is;
   $n += $t =~ s/(password:? *<span[^>]*>)[^<]*/$1$MASK/gi;
+  $n += $t =~ s/(\bWIFI:(?:(?:\\.|[^\\])*?;)?P:)(?:\\.|[^\\;])*/$1$MASK/gs;
   return $n ? $t : $s;
 }
 

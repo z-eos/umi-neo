@@ -2452,7 +2452,7 @@ strings inside C<onclick>.
 
 		  my $qr_button = '';
 		  $qr_button = '<a href="/tool/qrcode?toqr='
-		    . url_escape($qrcode)
+		    . url_escape(encode 'UTF-8', $qrcode)
 		    . '&mod=5" class="btn btn-secondary btn-sm"><i class="fa-solid fa-qrcode"></i></a>'
 		    if length($qrcode);
 
