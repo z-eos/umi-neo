@@ -84,24 +84,6 @@ html,body {
     font-size: .6em;
 }
 
-/* cards that tell the result of a write to LDAP; .umi-fold is a .btn,
-   which has a font size of its own */
-.umi-write-report,
-.umi-delete-report,
-.umi-write-report .card-header,
-.umi-delete-report .card-header {
-    font-size: .8rem;
-}
-
-/* chevron of a Bootstrap collapse button: up when open, down when folded */
-.umi-fold .fa-chevron-up {
-    transition: transform .2s;
-}
-
-.umi-fold[aria-expanded="false"] .fa-chevron-up {
-    transform: rotate(180deg);
-}
-
 .umi-text-xxs {
     font-size: .3em;
 }
@@ -202,9 +184,6 @@ aside, main {
 
    ------------------------------- */
 
-/* hide what Vue has not filled in yet */
-[v-cloak] { display: none; }
-
 /* LDAP tree */
 .ldap-tree-item {
     cursor: pointer;
@@ -222,10 +201,6 @@ ul.ldap-tree {
     padding-left: 1em;
     padding-right: 0.5em;
     list-style-type: none;
-}
-/* IPAM is deep: do not let the text shrink with each level */
-#ipam-tree ul.ldap-tree {
-    font-size: .98em;
 }
 
  /* ---------------------------------------------------

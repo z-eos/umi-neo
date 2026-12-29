@@ -415,25 +415,36 @@ sub _delete_report {
 
   my $card = sub ($color, $icon, $header, $list, $open) {
     my $target = $id . '-' . lc($header) =~ s/ /-/gr;
-    my $label  = Umi::Html->fmt( '<span class="me-auto"><i class="fa-solid %s me-2"></i><b>%s</b> <span class="badge rounded-pill text-bg-%s ms-1">%s</span></span>',
+    my $label  = Umi::Html->fmt( '<i class="fa-solid %s me-2"></i><b>%s</b> <span class="badge rounded-pill text-bg-%s ms-1">%s</span>',
 				 $icon, $header, $color, scalar @$list );
-    return Umi::Html->fmt( '<div class="card border-%s-subtle mb-2">%s<div id="%s" class="collapse%s"><ul class="list-group list-group-flush">%s</ul></div></div>',
-			   $color,
-			   _fold($target, $open, "card-header btn d-flex align-items-center text-start rounded-0 bg-$color-subtle text-$color-emphasis", $label),
-			   $target, $open ? ' show' : '',
-			   Umi::Html->new( join '', map { $row->($_, $header eq 'NOT DELETED') } @$list ) );
+    return _accordion( $color, $target, $open, $label,
+		       Umi::Html->fmt( '<ul class="list-group list-group-flush">%s</ul>',
+				       Umi::Html->new( join '', map { $row->($_, $header eq 'NOT DELETED') } @$list ) ) );
   };
 
-  return Umi::Html->fmt( '<div class="umi-delete-report"><p class="mb-2">%s <b class="font-monospace">%s</b></p>%s%s%s</div>',
+  return Umi::Html->fmt( '<div class="umi-delete-report fs-6"><p class="mb-2">%s <b class="font-monospace">%s</b></p>%s%s%s</div>',
 			 $scope eq 'sub' ? 'Recursive delete of' : 'Delete of all entries below', $dn,
 			 @$not_deleted ? $card->('danger', 'fa-circle-xmark', 'NOT DELETED', $not_deleted, 1) : '',
 			 $card->('success', 'fa-circle-check', 'DELETED', $deleted, ! @$not_deleted),
 			 @$gone ? $card->('warning', 'fa-circle-question', 'ALREADY GONE', $gone, 1) : '' );
 }
 
+# a Bootstrap accordion of one item: $label in $color and, if there is a
+# $body, a button that folds it, the element $target
+sub _accordion ($color, $target, $open, $label, $body = undef) {
+  my $class = "bg-$color-subtle text-$color-emphasis px-3 py-2";
+  $label = Umi::Html->fmt('<span class="small text-break">%s</span>', $label);
+  return Umi::Html->fmt( '<div class="accordion small mb-2"><div class="accordion-item border-%s-subtle">%s</div></div>', $color,
+			 defined $body
+			 ? Umi::Html->fmt( '<div class="accordion-header">%s</div><div id="%s" class="accordion-collapse collapse%s">%s</div>',
+					   _fold($target, $open, 'accordion-button ' . ( $open ? '' : 'collapsed ' ) . $class, $label),
+					   $target, $open ? ' show' : '', $body )
+			 : Umi::Html->fmt('<div class="accordion-header fs-6 %s">%s</div>', $class, $label) );
+}
+
 # button that folds the element $target
 sub _fold ($target, $open, $class, $label) {
-  return Umi::Html->fmt( '<button type="button" class="%s umi-fold" data-bs-toggle="collapse" data-bs-target="#%s" aria-expanded="%s" aria-controls="%s">%s<i class="fa-solid fa-chevron-up ms-2 small"></i></button>',
+  return Umi::Html->fmt( '<button type="button" class="%s" data-bs-toggle="collapse" data-bs-target="#%s" aria-expanded="%s" aria-controls="%s">%s</button>',
 			 $class, $target, $open ? 'true' : 'false', $target, $label );
 }
 
@@ -459,13 +470,12 @@ sub _card ($self, $what, $dn, $rows, $err = undef) {
   state $n = 0;
   my $id = sprintf('umi-write-%d-%d', $$, ++$n);	# collapse target, unique on the page
   my $color = $err ? 'danger' : $what eq 'NOT TRIED' ? 'warning' : 'success';
-  my $label = Umi::Html->fmt( '<span class="me-auto text-break"><i class="fa-solid %s me-2"></i><b>%s</b> <span class="font-monospace small ms-1">%s</span>%s</span>',
+  my $label = Umi::Html->fmt( '<i class="fa-solid %s me-2"></i><b>%s</b> <span class="font-monospace small ms-1">%s</span>%s',
 			      { danger => 'fa-circle-xmark', warning => 'fa-circle-question', success => 'fa-circle-check' }->{$color}, $what, $dn,
 			      $err ? Umi::Html->fmt(' <span class="badge text-bg-danger ms-1">%s</span>', $err->{desc})
 			      : @$rows ? Umi::Html->fmt(' <span class="badge rounded-pill text-bg-%s ms-1">%s</span>', $color, scalar @$rows)
 			      : '' );
-  my $class = "card-header d-flex align-items-center text-start rounded-0 bg-$color-subtle text-$color-emphasis";
-  return Umi::Html->fmt( '<div class="umi-write-report card border-%s-subtle mb-2"><div class="%s">%s</div></div>', $color, $class, $label )
+  return Umi::Html->fmt( '<div class="umi-write-report fs-6">%s</div>', _accordion($color, $id, 0, $label) )
     if ! $err && ! @$rows;
 
   my $list = @$rows
@@ -476,9 +486,10 @@ sub _card ($self, $what, $dn, $rows, $err = undef) {
 		      } @$rows ) )
     : '';
   my $open = $err || $what ne 'ADDED';
-  return Umi::Html->fmt( '<div class="umi-write-report card border-%s-subtle mb-2">%s<div id="%s" class="collapse%s"><div class="card-body py-2">%s%s</div></div></div>',
-			 $color, _fold($id, $open, "btn $class", $label), $id, $open ? ' show' : '',
-			 $err ? $self->_err_details($err) : '', $list );
+  return Umi::Html->fmt( '<div class="umi-write-report fs-6">%s</div>',
+			 _accordion( $color, $id, $open, $label,
+				     Umi::Html->fmt( '<div class="accordion-body px-3 py-2">%s%s</div>',
+						     $err ? $self->_err_details($err) : '', $list ) ) );
 }
 
 # values of the attributes in $changes before the change, lc attribute =>

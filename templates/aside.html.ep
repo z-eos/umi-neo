@@ -126,7 +126,7 @@
 	      <i class="fa-solid fa-arrows-rotate" :class="{ 'fa-spin': loading }"></i>
 	    </button>
 	  </li>
-	  <li class="text-danger mb-2" role="alert" v-if="state.error" v-cloak>{{ state.error }}</li>
+	  <li class="text-danger mb-2" role="alert" v-if="state.error" v-text="state.error"></li>
 
 	  <!-- Root Vue component that renders the entire LDAP tree -->
 	  <ldap-tree-item class="ldap-tree-item" v-if="tree.dn" :item="tree">
@@ -232,7 +232,7 @@
 	      </div>
 
 	      <!-- Rows below it -->
-	      <ul class="font-monospace ldap-tree" v-if="ipaitem.isOpen && ipaitem.children">
+	      <ul class="font-monospace list-unstyled ps-3 pe-2" v-if="ipaitem.isOpen && ipaitem.children">
 		<ipam-tree-item class="ldap-tree-item"
 				v-for="child in ipaitem.children"
 				:key="child.type + child.name"
@@ -250,8 +250,8 @@
 		<i class="fa-solid fa-arrows-rotate" :class="{ 'fa-spin': loading }"></i>
 	      </button>
 	    </li>
-	    <li class="text-danger mb-1" role="alert" v-if="state.error" v-cloak>{{ state.error }}</li>
-	    <li v-if="ipamtree.children && !ipamtree.children.length" v-cloak>no addresses in LDAP</li>
+	    <li class="text-danger mb-1" role="alert" v-if="state.error" v-text="state.error"></li>
+	    <li v-if="ipamtree.children && !ipamtree.children.length" v-text="'no addresses in LDAP'"></li>
 
 	    <ipam-tree-item class="ldap-tree-item"
 			    v-for="child in ipamtree.children"
