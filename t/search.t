@@ -2,7 +2,8 @@
 #
 # the search field: filters as typed (B89), LDAP errors on the page
 # (B88), a DN without a filter (B91), the searches of the menu (B90),
-# by ip, jid, mac (B97, B98), limit, order and history (B93)
+# by ip, jid, mac (B97, B98), limit, order and history (B93),
+# the copy buttons (B92), the way back after an action (B95)
 
 use Mojo::Base -strict, -signatures;
 
@@ -184,6 +185,41 @@ subtest 'advanced: limit, order, history (B93)' => sub {
   }
   search('/search/advanced', search_history => 1, search_scope => 'sub');
   ok ! $t->tx->res->dom->at('#searchresult'), 'no field: the form only';
+};
+
+subtest 'copy and download take their own value (B92)' => sub {
+  my $K = "ou=Keys,ou=PGP,$D";
+  search('/search/common', search_base_case => $K, search_filter => '(pgpKey=*)');
+  my $dom = $t->tx->res->dom;
+  my @pre = $dom->find('#searchresult pre')->each;
+  ok @pre > 1, 'several values: ' . scalar @pre;
+  my %n; $n{ $_->{id} }++ foreach @pre;
+  is scalar( grep { $_ > 1 } values %n ), 0, 'each has its own id';
+  is_deeply [ map { $_->parent->find('#' . $_->{id})->size && $_->previous->at('button')->{onclick} } @pre ],
+    [ map { "copyToClipboard('#$_->{id}')" } @pre ], 'the buttons before it use this id';
+};
+
+subtest 'after an action: the same search (B95)' => sub {
+  my $X = "ou=sort,$D";
+  my %go = ( '/search/common'   => { search_base_case => $X, search_filter => '(cn=*a)' },
+	     '/search/advanced' => { base_dn => $X, search_filter => '(|(cn=beta)(cn=gamma)(cn=a b&c))', search_scope => 'one', order_by => 'uidNumber' } );
+  my %act = ( '/block' => 'block_dn', '/fire' => 'fire_dn', '/delete' => 'delete_dn', '/tool/moddn' => 'src_dn' );
+  foreach my $path (sort keys %go) {
+    search($path, %{$go{$path}});
+    my $list  = dns();
+    my @forms = $t->tx->res->dom->find('#searchresult form')->grep( sub { $act{ $_->{action} // '' } } )->each;
+    ok @$list && @forms, "$path: entries with dialogs";
+    foreach my $a (sort keys %act) {
+      my ($form) = grep { $_->{action} eq $a } @forms;
+      my $back = $form->at('[name=search_back]')->{value};
+      unlike $back, qr/csrf/, "$a: no token in it";
+      $t->post_ok($a => form => { csrf_token => $tok, search_back => $back, $act{$a} => 'cn=beta,' . $X, newrdn => 'cn=b' })->status_is(302);
+      $t->get_ok( $t->tx->res->headers->location )->status_is(200);
+      is_deeply dns(), $list, '... the same list';
+    }
+  }
+  $t->post_ok('/delete' => form => { csrf_token => $tok, search_back => $_, delete_dn => "cn=beta,$X" })->status_is(302)
+    ->header_is( Location => '/search/common' ) foreach '//example.com/?x', 'https://example.com/', '';
 };
 
 done_testing;

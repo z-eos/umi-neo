@@ -152,7 +152,6 @@ sub search_common  ($self) {
     delete $self->session->{debug};
   }
 
-  $p->{params_orig} = $self->req->params->to_hash;
   $sort_order = 'reverse';
   $filter_armor = '';
 
@@ -306,9 +305,13 @@ sub _render_result ($self, $template, $p, $search_arg, $search, $problem, $order
     %groups = map { $_->get_value('gidNumber') => $_->get_value('cn') } $s->entries;
   }
 
+  # this search, for Umi::Controller::Protected/_back_to_search
+  my $back = $template =~ s{.*/}{}r . '?' . $self->req->params->clone->remove('csrf_token')->to_string;
+
   return $self->render( template => $template,
 			( exists $p->{no_layout} ? ( layout => undef ) : () ),
 			search_common_params => $p,
+			search_back    => $back,
 			search_arg     => $search_arg,
 			search_problem => $problem,
 			search_note    => $note,
@@ -498,7 +501,7 @@ sub advanced ($self) {
   if ( $arg{attrs} && ! grep { $_ eq '*' } @{$arg{attrs}} ) {
     my %asked = map { lc( s/;.*//r ) => 1 } @{$arg{attrs}};
     my @more  = grep { ! $asked{ lc( s/;.*//r ) }++ }
-      @order_by, $base ne $self->{app}->{cfg}->{ldap}->{accesslog} ? Umi::SearchLook::attrs() : ();
+      @order_by, Umi::SearchLook::attrs();
     $arg{attrs} = [ @{$arg{attrs}}, @more ];
     $self->stash( hide_attrs => { map { lc($_) => 1 } @more } );
   }

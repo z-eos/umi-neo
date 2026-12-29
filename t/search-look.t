@@ -29,7 +29,10 @@ subtest 'tables' => sub {
   $is->($look->($M), 'branch', 'warning', 1, [], [], 'service branch');
   $is->($look->("uid=a,$M", { userPassword => '{SSHA}x' }), 'leaf', 'success', 2, [], [], 'service account');
   $is->($look->("cn=a,$O"), 'leaf', 'success', 2, [], [], '... with cn');
-  $is->($look->('reqStart=1,cn=accesslog', { grayStatus => 'down' }), 'history', 'light', 0, [], [], 'access log: no states');
+  $is->($look->('reqStart=1,cn=accesslog', { reqResult => $_ }), 'history', 'light', 0, [], [], "access log: result $_") for 0, 6;
+  $is->($look->('reqStart=1,cn=accesslog', { reqResult => $_->[0] }), 'history', 'danger', 0, [ $_->[1] ], [ 'reqresult' ],
+	"access log: result $_->[0] (B102)")
+    for [ 1, 'LDAP_OPERATIONS_ERROR' ], [ 50, 'LDAP_INSUFFICIENT_ACCESS' ], [ 12345, 'LDAP error 12345' ];
   $is->($look->("cn=m,ou=machines,$D"), 'other', 'secondary', 0, [], [], 'anything else');
 
   my $l = $look->("uid=u,$P", { gidNumber => 10198 }, blocked => 1);

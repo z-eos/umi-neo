@@ -21,10 +21,7 @@
       <div class="modal-body">
 	%= form_for '/' . $it => (class => "", method => 'POST') => begin
 	  %= csrf_field
-	  % my $po = $search_common_params->{params_orig};
-	  %= hidden_field search_base_case => $po->{search_base_case}
-	  %= hidden_field search_filter => $po->{search_filter}
-	  %= hidden_field ldap_subtree => $po->{ldap_subtree}
+	  %= hidden_field search_back => $search_back
 
 	  <div class="">
 	    %= label_for 'modal_' . $it . '_descr' . $i => 'Description', class => 'form-label'
@@ -57,10 +54,7 @@
       </div>
       <div class="modal-body">
 	<form role="form" method="POST" action="/<%= $it %>"><%= csrf_field %>
-	  % my $po = $search_common_params->{params_orig};
-	  %= hidden_field search_base_case => $po->{search_base_case}
-	  %= hidden_field search_filter => $po->{search_filter}
-	  %= hidden_field ldap_subtree => $po->{ldap_subtree}
+	  %= hidden_field search_back => $search_back
 
 	  <div class="form-check">
 	    <input type="checkbox" class="form-check-input" role="switch"
@@ -98,10 +92,7 @@
 	  </div>
 	  %= form_for '/block' => (class => "", method => 'POST') => begin
 	    %= csrf_field
-	    % my $po = $search_common_params->{params_orig};
-	    %= hidden_field search_base_case => $po->{search_base_case}
-	    %= hidden_field search_filter => $po->{search_filter}
-	    %= hidden_field ldap_subtree => $po->{ldap_subtree}
+	    %= hidden_field search_back => $search_back
 
 	    <div class="modal-footer">
 	      <div class="btn-group float-end">
@@ -132,9 +123,7 @@
       %= form_for '/tool/moddn' => (class => "", method => 'POST') => begin
         %= csrf_field
 	<div class="modal-body">
-	  %= hidden_field search_base_case => $po->{search_base_case}
-	  %= hidden_field search_filter => $po->{search_filter}
-	  %= hidden_field ldap_subtree => $po->{ldap_subtree}
+	  %= hidden_field search_back => $search_back
 	  <div class="input-group">
 	    <span class="input-group-text text-right text-uppercase fw-bold" for="newRdn">
 	      <abbr title="A new RDN to assign to the DN">new rdn:</abbr>

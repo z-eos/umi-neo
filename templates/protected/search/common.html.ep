@@ -7,7 +7,9 @@
 % my $attr_val_class = "";
 % my $count = @$entries;
 <div class="row w-100 <%= app->{cfg}->{ui}->{page}->{header}->{css} %>">
-  <div class="col-xs-6 col-sm-6 col-md-4 col-lg-3 px-0">
+  %# the title has the width it needs, base and filter the rest or, if it is
+  %# less than 20rem, the next line
+  <div class="col-auto ps-0 pe-4">
     <h3 class="fw-bold text-nowrap">
       % if ( exists  $search_common_params->{dn_to_history} ) {
 	<i class="text-info fa-solid <%= app->{cfg}->{ui}->{menu}->{history}->{ico} . ' ' .  app->{cfg}->{ui}->{menu}->{history}->{col} %> me-3"></i>
@@ -19,8 +21,8 @@
       % }
     </h3>
   </div>
-  <div class="col-xs-6 col-sm-6 col-md-8 col-lg-9 px-0">
-    <ul class="fa-ul list-unstyled font-monospace text-secondary umi-text-xs">
+  <div class="col px-0" style="min-width: 20rem">
+    <ul class="fa-ul list-unstyled font-monospace text-secondary umi-text-xs text-break">
       <li><span class="fa-li"><i class="fa-solid fa-database" title="base"></i></span> <%= $search_arg->{base}   %></li>
       <li><span class="fa-li"><i class="fa-solid fa-filter" title="filter"></i></span> <%= $search_arg->{filter} %></li>
     </ul>
@@ -95,7 +97,7 @@
     <div class="card border border-<%= $col %>-subtle my-1" id="card-<%= $i %>" data-kind="<%= $look->{kind} %>"
 	 style="border-left: 6px solid var(--bs-<%= $look->{edge} %>) !important">
 
-      <div class="card-header bg-<%= $col %>-subtle p-0 m-0 fs-6">
+      <div class="card-header bg-<%= $col %>-subtle p-0 m-0 fs-6 d-flex flex-wrap align-items-center">
 	<div class="btn-group z-10" role="group">
 	  %# COLLAPSE CARET
 	  <button class="btn border-0<%= ' collapsed' if scalar @$entries > 1 %>" type="button"
@@ -170,7 +172,7 @@
 	  % $cn = $e->exists('creatorsName')    ? h_get_root_uid_val($e->get_value('creatorsName')) // substr($e->get_value('creatorsName'), 0, 7) : 'na';
 	  % $mt = $e->exists('modifyTimestamp') ? substr($e->get_value('modifyTimestamp'), 0, -7) : 'na';
 	  % $mn = $e->exists('modifiersName')   ? h_get_root_uid_val($e->get_value('modifiersName')) // substr($e->get_value('modifiersName'), 0, 7) : 'na';
-	  <ul class="list-unstyled fa-ul umi-text-tiny font-monospace float-end m-0 pe-2 pt-1">
+	  <ul class="list-unstyled fa-ul umi-text-tiny font-monospace ms-auto mb-0 ps-4 pe-2 pt-1">
 	    <li title="created GMT: <%= $ct %> by <%= $cn %>">
 	      <span class="fa-li"><i class="fa-solid fa-hourglass-start fa-sm"></i></span><%= $ct %> <%= length($cn) >= 7 ? substr($cn, 0, 7) . "\x{2026}" : $cn %>
 	    </li>
@@ -240,7 +242,7 @@
 		    % } else {
 		      % $text_pre = ' text-wrap';
 		    % }
-		    %== h_btns_cp_save_from_element( $attr, $attr . '.txt', undef, 'mb-2' );
+		    %== h_btns_cp_save_from_element( "value-$j", $attr . '.txt', undef, 'mb-2' );
 		    % my $attr_val_processed = $attr_val;
 		    % if ( $attr eq 'umiUserBackup' ) {
 		      % use IO::Uncompress::Gunzip qw(gunzip $GunzipError) ;
@@ -248,7 +250,7 @@
 		      % my $decoded = Mojo::Util::b64_decode( $attr_val );
 		      % gunzip \$decoded => \$attr_val_processed;
 		    % }
-		    <pre class="user-select-all<%= $text_pre %> umi-text-tiny" id="<%= $attr %>""><%= $attr_val_processed %></pre>
+		    <pre class="user-select-all<%= $text_pre %> umi-text-tiny" id="value-<%= $j %>"><%= $attr_val_processed %></pre>
 
 		  % } elsif ($attr eq 'userCertificate;binary' || $attr eq 'cACertificate;binary')
 		  % {

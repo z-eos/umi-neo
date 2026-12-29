@@ -4,6 +4,8 @@ package Umi::SearchLook;
 
 use Mojo::Base -strict, -signatures;
 
+use Umi::Constants;
+
 # above this number of root accounts on a page, what is below them is not
 # read: one more LDAP search for each
 our $BELOW_MAX = 50;
@@ -21,7 +23,7 @@ our @KIND = (
 
 # What is wrong with it. All matches are shown and any of them makes the
 # card red. The test gets each value of each attribute; the rows of those
-# that match are red too.
+# that match are red too. The text can be a sub too, it gets the value.
 #
 #   text                attributes                           icon
 #   test, $v: value, $x: see look
@@ -40,6 +42,10 @@ our @STATE = (
     sub ($v, $x) { $x->{wrong_ca} && $x->{wrong_ca}->($v) } ],
   [ 'down',             [qw( grayStatus )],                  'fa-plug-circle-xmark',
     sub ($v, $x) { $v eq 'down' } ],
+  # an operation in the access log; compare answers 5 or 6, a SASL bind 14
+  [ sub ($v) { ( Umi::Constants->LDAP->{PROTOCOL}->{$v} // "LDAP error $v" ) =~ s/^\d+ - //r },
+                        [qw( reqResult )],                   'fa-circle-exclamation',
+    sub ($v, $x) { $v !~ /^(?:0|5|6|14)$/ } ],
 );
 
 =head1 NAME
@@ -99,15 +105,15 @@ sub look ($e, $x) {
   $x = { %$x, account => scalar $dn =~ /(?:^|,)\Q$x->{people}\E$/i };
 
   my (@states, %rows);
-  if ( $kind->[0] ne 'history' ) {
-    foreach my $s (@STATE) {
-      my ($text, $attrs, $icon, $test) = @$s;
-      my @hit = grep { grep { $test->($_, $x) } @{ $e->get_value($_, asref => 1) // [] } } @$attrs;
-      # a blocked root account blocks everything below it
-      next unless @hit || $text eq 'account blocked' && $x->{blocked};
-      push @states, { text => $text, icon => $icon };
-      $rows{lc $_} = 1 foreach @hit;
-    }
+  foreach my $s (@STATE) {
+    my ($text, $attrs, $icon, $test) = @$s;
+    my $value;			# the first that matches
+    my @hit = grep { my @v = grep { $test->($_, $x) } @{ $e->get_value($_, asref => 1) // [] };
+		     $value //= $v[0]; scalar @v } @$attrs;
+    # a blocked root account blocks everything below it
+    next unless @hit || $text eq 'account blocked' && $x->{blocked};
+    push @states, { text => ref $text ? $text->($value) : $text, icon => $icon };
+    $rows{lc $_} = 1 foreach @hit;
   }
   return { kind   => $kind->[0],
 	   edge   => $kind->[1],
