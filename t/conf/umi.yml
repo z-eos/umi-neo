@@ -674,6 +674,8 @@ ui:
         debug: circle-info
 
     search:
+      # number of entries on one page of a search result, 100 if not set
+      pagination_size: 100
       # object attributes render in templates/protected/search/common
       attr:
         # attr-value-assignee of bootstrap class text-break (value of those

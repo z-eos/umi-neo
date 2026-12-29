@@ -5,7 +5,8 @@
 % my $i = 0;
 % my $j = 0;
 % my $attr_val_class = "";
-% my $count = @$entries;
+% my $found = stash('search_found');
+% my $count = $found->{total} // 0;
 <div class="row w-100 <%= app->{cfg}->{ui}->{page}->{header}->{css} %>">
   %# the title has the width it needs, base and filter the rest or, if it is
   %# less than 20rem, the next line
@@ -20,6 +21,9 @@
 	Search Results: <span class="umi-text-tiny align-middle"><%= $count %></span>
       % }
     </h3>
+    % if ( ($found->{pages} // 1) > 1 ) {
+      <div id="search-page" class="umi-text-xs text-secondary"><%= $found->{from} %> to <%= $found->{to} %>, page <%= $found->{page} %> of <%= $found->{pages} %></div>
+    % }
   </div>
   <div class="col px-0" style="min-width: 20rem">
     <ul class="fa-ul list-unstyled font-monospace text-secondary umi-text-xs text-break">
@@ -37,6 +41,7 @@
 <div id="search-note" class="umi-text-xs text-secondary mb-2"><i class="fa-solid fa-circle-info me-1"></i><%= $note %></div>
 % }
 
+<div class="d-flex flex-wrap justify-content-between align-items-start">
 <div class="btn-group mb-2" role="group">
   <button id="toggleAllBtn"
 	  accesskey="t"
@@ -66,6 +71,9 @@
     %== h_btn_save_from_url url => $endpoint_url, title => 'Save LDIF of this search to a text file';
   % }
 
+</div>
+
+%= include 'protected/search/common-pages'
 </div>
 
 %# vh-100 is important, without it dropwown are not shown for collapsed rows
@@ -100,9 +108,9 @@
       <div class="card-header bg-<%= $col %>-subtle p-0 m-0 fs-6 d-flex flex-wrap align-items-center">
 	<div class="btn-group z-10" role="group">
 	  %# COLLAPSE CARET
-	  <button class="btn border-0<%= ' collapsed' if scalar @$entries > 1 %>" type="button"
+	  <button class="btn border-0<%= ' collapsed' if $count > 1 %>" type="button"
 		  data-bs-toggle="collapse" data-bs-target="#collapse-<%= $i %>"
-		  aria-expanded="<%= scalar @$entries > 1 ? 'false' : 'true' %>" aria-controls="collapse-<%= $i %>">
+		  aria-expanded="<%= $count > 1 ? 'false' : 'true' %>" aria-controls="collapse-<%= $i %>">
 	    <i class="fa-solid fa-caret-right"></i>
 	  </button>
 	  %# BURGER MENU
@@ -184,7 +192,7 @@
 
       </div>
 
-      <div class="collapse<%= ' show' if scalar @$entries == 1 %>" id="collapse-<%= $i %>">
+      <div class="collapse<%= ' show' if $count == 1 %>" id="collapse-<%= $i %>">
 	<div class="card card-body">
 
 	  <div class="row">
@@ -330,6 +338,10 @@
 
     % $i++;
   % }
+</div>
+
+<div class="d-flex justify-content-end">
+%= include 'protected/search/common-pages'
 </div>
 
 <script>

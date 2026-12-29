@@ -152,17 +152,13 @@
 
 % end
 
-% if ( defined stash('entries') ) {
-  <hr class="mt-4">
-  %= include 'protected/search/common';
-% }
-
 <script>
  /* The logic depends on each field (including the switch container) having
     a data-field attribute — this makes the scope of toggling predictable.  */
 
- // Wait until the entire DOM has loaded before running the script.
- document.addEventListener('DOMContentLoaded', function () {
+ // It stands right after the form and runs at once: the result below may
+ // be long, and the form must not wait for it.
+ (function () {
 
    // Get a reference to the checkbox (the Bootstrap checkbox).
    const switchEl = document.getElementById('search_history');
@@ -204,5 +200,10 @@
 
    // Add event listener to react when the user toggles the checkbox.
    switchEl.addEventListener('change', toggleSearchHistoryVisibility);
- });
+ })();
 </script>
+
+% if ( defined stash('entries') ) {
+  <hr class="mt-4">
+  %= include 'protected/search/common';
+% }
