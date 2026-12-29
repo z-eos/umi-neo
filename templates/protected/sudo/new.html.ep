@@ -14,7 +14,7 @@
   %= csrf_field
 
   <div class="row mb-3">
-    %= label_for cn => 'CN', class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase', title => stash->{schema}->{cn}->{desc}
+    %= label_for cn => b('CN' . h_req_mark), class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase', title => stash->{schema}->{cn}->{desc}
     <div class="col-sm-10">
       %= text_field 'cn', class => 'form-control', id => 'cn', placeholder => 'Group name'
     </div>
@@ -35,14 +35,14 @@
   </div>
 
   <div id="sudoUser-container" class="row mb-3" title="">
-    %= label_for sudoUser => 'User', class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase', title =>  stash->{schema}->{sudoUser}->{desc}
+    %= label_for sudoUser => b('User' . h_req_mark(title => 'User or Group is required, one of them is enough')), class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase', title =>  stash->{schema}->{sudoUser}->{desc}
     <div class="col-sm-10">
       %= select_field sudoUser => stash->{sudoUser}, id => 'sudoUser', class => 'form-select select2'
     </div>
   </div>
 
   <div id="groups-container" class="row mb-3" title="">
-    %= label_for groups => 'Group', class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase', title => stash->{schema}->{memberUid}->{desc}
+    %= label_for groups => b('Group' . h_req_mark(title => 'User or Group is required, one of them is enough')), class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase', title => stash->{schema}->{memberUid}->{desc}
     <div class="col-sm-10">
       %= select_field groups => stash->{groups}, id => 'groups', class => 'form-select select2'
     </div>

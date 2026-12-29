@@ -1478,17 +1478,18 @@ sub profile_new ($self) {
   $v->required('givenName')->like($re_name);
   $v->required('sn')->like($re_name);
   $v->required('title');
+  $v->required('mail', 'not_empty');
   $v->required('umiUserDateOfEmployment')->like($re_date);
   ### $v->required('umiUserDateOfBirth')->like($re_date);
   $v->required('l');
   $v->required('umiUserGender');
-  $v->required('umiUserCountryOfResidence');
+  $v->required('umiUserCountryOfResidence', 'not_empty');
 
   $v->error(givenName => ['Required, can contain alfanumeric characters and dash, first letter capital']) if $v->error('givenName');
   $v->error(sn => ['Required, can contain alfanumeric characters and dash, first letter capital']) if $v->error('sn');
   $v->error(l => ['City is required']) if $v->error('l');
   $v->error(mail => ['Email is required']) if $v->error('mail');
-  $v->error(umiUserCountryOfResidence => ['Gender is required']) if $v->error('umiUserCountryOfResidence');
+  $v->error(umiUserCountryOfResidence => ['Country is required']) if $v->error('umiUserCountryOfResidence');
   $v->error(umiUserGender => ['Gender is required']) if $v->error('umiUserGender');
 
   my $nf = lc $self->h_translit($p->{givenName});

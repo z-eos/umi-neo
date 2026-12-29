@@ -17,7 +17,7 @@
 
   % param cn => stash->{cn} unless param 'cn';
   <div class="row mb-3">
-    %= label_for cn => 'CN', class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase'
+    %= label_for cn => b('CN' . h_req_mark), class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase'
     <div class="col-sm-10">
       % if ( defined $dn_to_modify_netgr )
       % {
@@ -87,7 +87,7 @@
     <div class="my-2 pb-2 <%== $class %>">
       <div class="row mb-1" title="">
 	%# = label_for hosts => 'Host', class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase'
-	<label class="col-sm-2 col-form-label text-end fw-bold text-uppercase" for="hosts" title="hosts"><i class="fa-solid fa-computer"></i></label>
+	<label class="col-sm-2 col-form-label text-end fw-bold text-uppercase" for="hosts" title="hosts"><i class="fa-solid fa-computer"></i><%== h_req_mark if $i == 0 %></label>
 	<div class="col-sm-10">
 	  %= select_field 'hosts[' . $i . ']' => $opts_h, id => 'hosts[' . $i . ']', class => 'form-select select2-hosts', title => 'hosts', multiple => 'multiple'
 	</div>
@@ -95,7 +95,7 @@
 
       <div class="row" title="">
 	%# = label_for memberUid => 'Member', class => 'col-sm-2 col-form-label text-end fw-bold text-uppercase'
-	<label class="col-sm-2 col-form-label text-end fw-bold text-uppercase" for="memberUid" title="members"><i class="fa-solid fa-people-group"></i></label>
+	<label class="col-sm-2 col-form-label text-end fw-bold text-uppercase" for="memberUid" title="members"><i class="fa-solid fa-people-group"></i><%== h_req_mark if $i == 0 %></label>
 	<div class="col-sm-10">
 	  %= select_field 'memberUid[' . $i . ']' => $opts_m, id => 'memberUid[' . $i . ']', class => 'form-select select2', title => 'members', multiple => 'multiple'
 	</div>
