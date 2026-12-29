@@ -156,9 +156,8 @@ sub search_common  ($self) {
       if ! $mac;
     my $mac_norm = $self->h_macnorm({ mac => $filter_meta });
     my $mac_norm_dlm = $self->h_macnorm({ mac => $filter_meta, dlm => ':' });
-    $filter = sprintf("|(dhcpHWAddress=ethernet %s)(&(uid=%s)(authorizedService=dot1x*))(&(cn=%s)(authorizedService=dot1x*))(hwMac=%s)",
+    $filter = sprintf("|(dhcpHWAddress=ethernet %s)(&(uid=%s)(authorizedService=dot1x*))(&(cn=%s)(authorizedService=dot1x*))",
 		      $mac_norm_dlm->{mac},
-		      $mac_norm->{mac},
 		      $mac_norm->{mac},
 		      $mac_norm->{mac} );
     $base   = $self->{app}->{cfg}->{ldap}->{base}->{dc};

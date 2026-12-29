@@ -60,6 +60,11 @@ subtest '"by" searches take a value' => sub {
     common($by, '00:11:22:33:44:55');
     ok ! ( grep { $_->[1] eq $by } @{ fake_ldap->calls('search') } ), "$by: in a real base";
   }
+
+  common('search_by_mac', '00:11:22:33:44:55');
+  my ($f) = grep { /dhcpHWAddress/ } @{ sent() };
+  is $f, '(|(dhcpHWAddress=ethernet 00:11:22:33:44:55)(&(uid=001122334455)(authorizedService=dot1x*))(&(cn=001122334455)(authorizedService=dot1x*)))',
+    'by mac: DHCP and dot1x only (B105)';
 };
 
 subtest 'LDAP errors (B88)' => sub {
