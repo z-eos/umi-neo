@@ -298,7 +298,7 @@ subtest 'pages (B106)' => sub {
   is $count->(), 23, '... the number of all entries';
   is $range->(), '1 to 5, page 1 of 5', '... what is shown';
   is $t->tx->res->dom->find('.pagination')->size, 2, '... links above and below';
-  is $t->tx->res->dom->at('.pagination')->find('button:not([disabled])')->map('text')->map( sub { s/\s+//gr } )->grep( qr/\d/ )->join(' '),
+  is $t->tx->res->dom->at('.pagination')->find('button:not([disabled]) > .ratio')->map('all_text')->map( sub { s/\s+//gr } )->grep( qr/\d/ )->join(' '),
     '1 2 3', '... to the near pages';
   ok ! $go->('previous page'), '... nothing before it';
   my $read = grep { $_->[1] =~ /^cn=m/ } @{ fake_ldap->calls('search') };
