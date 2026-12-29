@@ -105,13 +105,16 @@ sub manage_chi ($self) {
   return $self->render(template => 'protected/home');
 }
 
-# after an action on a search result: the same search again. search_back is
-# its page and query, common?... or advanced?...; without it, the home page
-sub _back_to_search ($self) {
+# address of the search an action was chosen from. search_back is its page
+# and query, common?... or advanced?...; without it, the home page
+sub _search_url ($self) {
   my ($page, $query) = ( $self->param('search_back') // '' ) =~ /^(common|advanced)\?(.*)/s;
-  return $self->redirect_to( $self->url_for( ($page // '') eq 'advanced' ? 'advanced' : 'search_common' )
-			     ->query( Mojo::Parameters->new($query // '') ) );
+  return $self->url_for( ($page // '') eq 'advanced' ? 'advanced' : 'search_common' )
+    ->query( Mojo::Parameters->new($query // '') );
 }
+
+# after an action on a search result: the same search again
+sub _back_to_search ($self) { return $self->redirect_to( $self->_search_url ) }
 
 # 403 page for the action $what (delete, block, ...) on $dn, if the role
 # ranks below the one of its owner, see h_is_authorized; undef: go on
@@ -122,6 +125,36 @@ sub _refuse ($self, $what, $dn, $tree = 0) {
   return 1;
 }
 
+=head1 delete
+
+  POST /delete
+
+Delete the entry delete_dn, with delete_recursive everything below it
+too.
+
+If that is more than ldap.action.delete.confirm_above entries (10 if not
+set), or a root account is among them, nothing is deleted yet: a page
+tells how many there are and asks for the DN. It comes back here as
+confirm_dn. The value 0 asks always.
+
+=cut
+
+# what a delete of $dn takes away: number of entries, number of root
+# accounts, is the own one among them. undef and the failed search if it
+# can not be told
+sub _to_be_deleted ($self, $dn, $recursive) {
+  my @dns = ($dn);
+  if ( $recursive ) {
+    my $search = $self->ldap->search({ base => $dn, scope => 'sub', filter => '(objectClass=*)', attrs => [ '1.1' ] });
+    return ( undef, $search ) if $search->code;
+    @dns = map { $_->dn } $search->entries;
+  }
+  my $own = lc $self->session->{user_obj}->{dn};
+  return { entries  => scalar @dns,
+	   accounts => scalar( grep { lc($_) eq lc( $self->h_get_root_dn($_) // '' ) } @dns ),
+	   own      => scalar( grep { lc($_) eq $own } @dns ) };
+}
+
 sub delete ($self) {
   my %debug;
   my $p = $self->req->params->to_hash;
@@ -130,6 +163,13 @@ sub delete ($self) {
   my $ldap = $self->ldap;
 
   return if $self->_refuse(delete => $p->{delete_dn}, 1);
+
+  my $recursive = ( $p->{delete_recursive} // '' ) eq 'on';
+  my $above     = $self->{app}->{cfg}->{ldap}->{action}->{delete}->{confirm_above} // 10;
+  my ($what, $failed) = $self->_to_be_deleted($p->{delete_dn}, $recursive);
+  return $self->h_render_no_entry($failed, $p->{delete_dn}) unless $what;
+  return $self->render(template => 'protected/delete-confirm', dn => $p->{delete_dn}, what => $what, back => $self->_search_url)
+    if ( $what->{entries} > $above || $what->{accounts} ) && trim($p->{confirm_dn} // '') ne $p->{delete_dn};
 
   # for dot1x-eap-*** services, first we need modify relevant RADIUS group/profile
   my ($msg, $search_arg, $entry, @group);
@@ -150,8 +190,7 @@ sub delete ($self) {
   }
 
 
-  $msg = $ldap->delete($p->{delete_dn},
-			  exists $p->{delete_recursive} && $p->{delete_recursive} eq 'on' ? 1 : 0);
+  $msg = $ldap->delete($p->{delete_dn}, $recursive);
   push @{$debug{$msg->{status}}}, $msg->{message};
   $self->h_log(\%debug);
   $self->h_flash_debug(\%debug);	# for the page after the redirect

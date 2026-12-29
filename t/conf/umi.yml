@@ -110,6 +110,10 @@ ldap:
       loginShell:
         val: /bin/sh
   accesslog: 'cn=accesslog'
+  # a delete of more entries than this, or of a root account, asks for the DN
+  action:
+    delete:
+      confirm_above: 10
   base:
     dc: 'dc=example,dc=org'
     acc_root: 'ou=People,dc=example,dc=org'

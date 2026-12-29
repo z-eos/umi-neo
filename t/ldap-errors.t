@@ -104,7 +104,7 @@ subtest 'recursive delete' => sub {
 };
 
 subtest 'Delete: the result is on the next page' => sub {
-  my %f = ( delete_dn => $R, delete_recursive => 'on', csrf_token => $tok );
+  my %f = ( delete_dn => $R, delete_recursive => 'on', confirm_dn => $R, csrf_token => $tok );
   $t->post_ok('/delete' => form => \%f)->status_is(302);
   $t->get_ok($t->tx->res->headers->location)->status_is(200)
     ->tap(\&report, 'DELETED', 6)->tap(\&report, 'NOT DELETED', undef);
