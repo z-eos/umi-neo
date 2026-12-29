@@ -1,0 +1,122 @@
+# -*- mode: cperl; eval: (follow-mode 1); -*-
+
+package Umi::SearchLook;
+
+use Mojo::Base -strict, -signatures;
+
+# above this number of root accounts on a page, what is below them is not
+# read: one more LDAP search for each
+our $BELOW_MAX = 50;
+
+# What an entry is. The first match wins.
+#
+#   name          color        indent  DN; $x: see look
+our @KIND = (
+  [ 'root',       'info',      0,      sub ($x) { qr/^uid=[^,]+,\Q$x->{people}\E$/i } ],
+  [ 'branch',     'warning',   1,      sub ($x) { qr/^authorizedService=/i } ],
+  [ 'leaf',       'success',   2,      sub ($x) { qr/^(?:cn|uid)=[^,]+,authorizedService=/i } ],
+  [ 'history',    'light',     0,      sub ($x) { qr/,\Q$x->{accesslog}\E$/i } ],
+  [ 'other',      'secondary', 0,      sub ($x) { qr/^/ } ],
+);
+
+# What is wrong with it. All matches are shown and any of them makes the
+# card red. The test gets each value of each attribute; the rows of those
+# that match are red too.
+#
+#   text                attributes                           icon
+#   test, $v: value, $x: see look
+our @STATE = (
+  [ 'account blocked',  [qw( gidNumber )],                   'fa-user-slash',
+    sub ($v, $x) { $x->{account} && $v eq $x->{blocked_gid} } ],
+  [ 'password blocked', [qw( userPassword )],                'fa-lock',
+    sub ($v, $x) { $v =~ /^(?:!|\{!\})/ } ],
+  [ 'key blocked',      [qw( sshPublicKey grayPublicKey )],  'fa-key',
+    sub ($v, $x) { $v =~ /^(?:#\{!\}|from="0\.0\.0\.0") / } ],
+  [ 'disabled',         [qw( umiOvpnAddStatus )],            'fa-ban',
+    sub ($v, $x) { $v eq 'disabled' || $v eq '0' } ],
+  [ 'expired',          [qw( umiUserCertificateNotAfter pgpKeyExpireTime )], 'fa-hourglass-end',
+    sub ($v, $x) { $v =~ /^(\d{14})/ && $1 < $x->{now} } ],
+  [ 'wrong CA',         [qw( userCertificate;binary )],      'fa-link-slash',
+    sub ($v, $x) { $x->{wrong_ca} && $x->{wrong_ca}->($v) } ],
+  [ 'down',             [qw( grayStatus )],                  'fa-plug-circle-xmark',
+    sub ($v, $x) { $v eq 'down' } ],
+);
+
+=head1 NAME
+
+Umi::SearchLook - colour, indent and badges of an entry in a search result
+
+=head1 SYNOPSIS
+
+  my $look = Umi::SearchLook::look($entry, \%x);
+
+=head1 DESCRIPTION
+
+Two tables at the top of this file tell how a search result looks:
+C<@KIND>, what an entry is, and C<@STATE>, what is wrong with it. To
+change a colour or an icon change its value, to add a kind of entry or a
+state add a line:
+
+  [ 'locked', [qw( pwdAccountLockedTime )], 'fa-lock', sub ($v, $x) { 1 } ],
+
+Colours are those of Bootstrap, icons those of Font Awesome. The icon of
+a service is not here but in ldap.authorizedService.*.icon.
+
+=head1 FUNCTIONS
+
+=head2 look
+
+  $look = look($entry, \%x);
+
+I<$entry> is a L<Net::LDAP::Entry>. I<%x> is what can not be seen from
+it:
+
+  people        ldap.base.acc_root
+  accesslog     ldap.accesslog
+  blocked_gid   ldap.defaults.group.blocked.gidnumber
+  now           current time, UTC, YYYYmmddHHMMSS
+  blocked       true if its root account is blocked
+  wrong_ca      sub ($certificate), true if the certificate is not from
+                the CA of the server; optional
+
+Returns
+
+  kind          name of the first match in @KIND
+  edge, indent  its colour and indent
+  color         danger if there is a state, else the same as edge
+  states        [ { text, icon }, ... ]
+  rows          { attribute => 1 }, lower case, attributes to mark red
+
+=head2 attrs
+
+The attributes C<@STATE> needs.
+
+=cut
+
+sub look ($e, $x) {
+  my $dn = $e->dn;
+  my ($kind) = grep { $dn =~ $_->[3]->($x) } @KIND;
+  $x = { %$x, account => scalar $dn =~ /(?:^|,)\Q$x->{people}\E$/i };
+
+  my (@states, %rows);
+  if ( $kind->[0] ne 'history' ) {
+    foreach my $s (@STATE) {
+      my ($text, $attrs, $icon, $test) = @$s;
+      my @hit = grep { grep { $test->($_, $x) } @{ $e->get_value($_, asref => 1) // [] } } @$attrs;
+      # a blocked root account blocks everything below it
+      next unless @hit || $text eq 'account blocked' && $x->{blocked};
+      push @states, { text => $text, icon => $icon };
+      $rows{lc $_} = 1 foreach @hit;
+    }
+  }
+  return { kind   => $kind->[0],
+	   edge   => $kind->[1],
+	   indent => $kind->[2],
+	   color  => @states ? 'danger' : $kind->[1],
+	   states => \@states,
+	   rows   => \%rows };
+}
+
+sub attrs () { return map { @{$_->[1]} } @STATE }
+
+1;

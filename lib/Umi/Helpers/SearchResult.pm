@@ -11,7 +11,6 @@ use Umi::Constants qw( DNS UMIAUTH );
 
 use Encode qw(decode_utf8);
 use Net::DNS;
-use Net::LDAP::Util qw(generalizedTime_to_time);
 
 use POSIX qw(strftime);
 
@@ -40,39 +39,6 @@ is trusted markup. Returns L<Umi::Html>.
 		 my @y = map { substr($_, index($_, '=') + 1) } @x;
 		 # parts are text, $delim is trusted markup
 		 return Umi::Html->new(join $delim, map { Umi::Html::esc($_) } @y);
-	       });
-
-=head1 h_dn_color
-
-returns fa- class color to be used for the entry
-
-=cut
-
-  $app->helper( h_dn_color => sub {
-		 my ($c, $e) = @_;
-		 my $time = time;
-
-		 if ( $e->exists('gidNumber') &&
-		      $e->get_value('gidNumber') eq $app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber} ) {
-		   return 'danger';
-		 } elsif ( $e->dn =~ /^cn=.*,authorizedService=ovpn@.*/ && $e->exists('umiUserCertificateNotAfter') &&
-			   $time > generalizedTime_to_time($e->get_value('umiUserCertificateNotAfter') . 'Z') ) {
-		   return 'danger';
-		 } elsif ( $e->dn =~ /^pgpCertID=.*,$app->{cfg}->{ldap}->{base}->{pgp}/
-			   && $e->exists('pgpKeyExpireTime')
-			   && $time > generalizedTime_to_time($e->get_value('pgpKeyExpireTime')) ) {
-		   return 'danger';
-		 } elsif ( $e->dn =~ /^author/ ) {
-		   return 'warning';
-		 } elsif ( $e->dn =~ /^(cn|uid)=[^,]+,auth/ ) {
-		   return 'success';
-		 } elsif ( $e->dn =~ /^uid=[^,]+,ou=People,dc=/i ) {
-		   return 'info';
-		 } elsif ( $e->dn =~ /^.*,cn=accesslog$/ ) {
-		   return 'info-subtle bg-opacity-25';
-		 } else {
-		   return 'secondary';
-		 }
 	       });
 
 =head1 h_col_to_bg

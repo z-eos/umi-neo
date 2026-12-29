@@ -1,0 +1,143 @@
+# -*- mode: cperl; eval: (follow-mode 1); -*-
+#
+# colour, indent and badges of search results: the tables (B94, B96, B99,
+# B100, B102, B103), the page, normal and advanced (B101)
+
+use Mojo::Base -strict, -signatures;
+
+use Test::More;
+use lib 't/lib';
+use Test::Umi qw( fake_ldap );
+use Test::Umi::Dir qw( directory );
+use Net::LDAP::Entry;
+use Umi::SearchLook;
+
+my $S = \%Test::Umi::FakeLDAP::S;
+my $D = 'dc=example,dc=org';
+my $P = "ou=People,$D";
+my $M = "authorizedService=mail\@example.org,uid=u,$P";
+my $O = "authorizedService=ovpn\@example.org,uid=u,$P";
+my %x = ( people => $P, accesslog => 'cn=accesslog', blocked_gid => 10198, now => '20261229120000' );
+
+subtest 'tables' => sub {
+  my $look = sub ($dn, $attrs = {}, %more) { Umi::SearchLook::look(Net::LDAP::Entry->new($dn, %$attrs), { %x, %more }) };
+  my $is = sub ($l, $kind, $color, $indent, $states, $rows, $name) {
+    is_deeply [ @$l{qw( kind color indent )}, [ map { $_->{text} } @{$l->{states}} ], [ sort keys %{$l->{rows}} ] ],
+      [ $kind, $color, $indent, $states, $rows ], $name;
+  };
+  $is->($look->("uid=u,$P", { gidNumber => 10012 }), 'root', 'info', 0, [], [], 'root account');
+  $is->($look->($M), 'branch', 'warning', 1, [], [], 'service branch');
+  $is->($look->("uid=a,$M", { userPassword => '{SSHA}x' }), 'leaf', 'success', 2, [], [], 'service account');
+  $is->($look->("cn=a,$O"), 'leaf', 'success', 2, [], [], '... with cn');
+  $is->($look->('reqStart=1,cn=accesslog', { grayStatus => 'down' }), 'history', 'light', 0, [], [], 'access log: no states');
+  $is->($look->("cn=m,ou=machines,$D"), 'other', 'secondary', 0, [], [], 'anything else');
+
+  my $l = $look->("uid=u,$P", { gidNumber => 10198 }, blocked => 1);
+  $is->($l, 'root', 'danger', 0, [ 'account blocked' ], [ 'gidnumber' ], 'blocked root account');
+  is $l->{edge}, 'info', '... keeps the colour of its kind at the edge';
+  $is->($look->($M, {}, blocked => 1), 'branch', 'danger', 1, [ 'account blocked' ], [], '... and what is below it');
+  $is->($look->("uid=a,$M", { gidNumber => 10198 }), 'leaf', 'danger', 2, [ 'account blocked' ], [ 'gidnumber' ], 'a service account blocked alone');
+  $is->($look->("cn=disabled,ou=group,$D", { gidNumber => 10198 }), 'other', 'secondary', 0, [], [], 'the blocked group itself is fine');
+
+  $is->($look->("uid=a,$M", { userPassword => $_ }), 'leaf', 'danger', 2, [ 'password blocked' ], [ 'userpassword' ], "password $_")
+    for '{!}{SSHA}x', '!x';
+  $is->($look->("uid=a,$M", { grayPublicKey => [ 'ssh-rsa A', $_ ] }), 'leaf', 'danger', 2, [ 'key blocked' ], [ 'graypublickey' ], "key $_")
+    for '#{!} ssh-rsa B', 'from="0.0.0.0" ssh-rsa B';
+  $is->($look->("cn=a,$O", { umiOvpnAddStatus => $_ }), 'leaf', 'danger', 2, [ 'disabled' ], [ 'umiovpnaddstatus' ], "OpenVPN status $_")
+    for 'disabled', '0';
+  $is->($look->("cn=a,$O", { umiOvpnAddStatus => 'enabled', umiUserCertificateNotAfter => '20270101000000' }), 'leaf', 'success', 2, [], [], 'valid');
+  $is->($look->("cn=a,$O", { umiUserCertificateNotAfter => '20261229115959' }), 'leaf', 'danger', 2, [ 'expired' ], [ 'umiusercertificatenotafter' ], 'expired certificate');
+  $is->($look->("pgpCertID=1,ou=PGP,$D", { pgpKeyExpireTime => '20200101000000Z' }), 'other', 'danger', 0, [ 'expired' ], [ 'pgpkeyexpiretime' ], 'expired PGP key');
+  $is->($look->("pgpCertID=1,ou=PGP,$D", { pgpKeyExpireTime => 'never' }), 'other', 'secondary', 0, [], [], 'not a time: no state');
+  $is->($look->("cn=m,ou=machines,$D", { grayStatus => 'down' }), 'other', 'danger', 0, [ 'down' ], [ 'graystatus' ], 'machine down');
+  $is->($look->("cn=a,$O", { 'userCertificate;binary' => 'C', umiOvpnAddStatus => 'disabled' }, wrong_ca => sub ($c) { $c eq 'C' }),
+	'leaf', 'danger', 2, [ 'disabled', 'wrong CA' ], [ 'umiovpnaddstatus', 'usercertificate;binary' ], 'two states');
+};
+
+subtest 'certificates of one CA or two' => sub {
+  my $t = Test::Umi->new;	# loads the controllers
+  require_ok 'Umi::Controller::Search' unless Umi::Controller::Search->can('_other_ca');
+  my $other = \&Umi::Controller::Search::_other_ca;
+  my $c = sub ($serial, $key) { return { 'AKI keyid' => $serial // { error => 'none' }, 'AKI serial' => $key // { error => 'none' } } };
+  ok ! $other->($c->('1', 'A'), $c->('1', 'A')), 'the same';
+  ok   $other->($c->('1', 'A'), $c->('2', 'B')), 'different serial number';
+  ok ! $other->($c->('1', 'A'), $c->(undef, 'A')), 'no serial number in one: the same key';
+  ok   $other->($c->(undef, 'A'), $c->(undef, 'B')), '... another key';
+  ok ! $other->(undef, $c->('1', 'A')), 'no server certificate: nothing to compare';
+  ok ! $other->($c->('1', 'A'), { error => 'x' }), '... nor in one that can not be read';
+};
+
+my $J  = "uid=jdoe,$P";
+my $JM = "authorizedService=mail\@example.org,$J";
+my $B  = "uid=boss,$P";
+my $t = Test::Umi->new(ldap => sub ($S) {
+  $S->{dir} = directory($S);
+  $S->{dir}->{"uid=jdoe\@example.org,$JM"}->{userPassword} = '{!}{SSHA}x';
+  $S->{dir}->{"uid=plain,$P"}->{gidNumber} = 10198;
+  $S->{dir}->{"authorizedService=nosuch\@example.org,$B"} = { objectClass => 'account', authorizedService => 'nosuch@example.org' };
+});
+$t->post_ok('/login' => form => { username => 'boss', password => 'secret' })->status_is(302);
+$t->get_ok('/tool/ldif-import')->status_is(200);
+my $tok = $t->tx->res->dom->at('meta[name="csrf-token"]')->{content};
+
+# DN => { kind, color, states, below, attrs }
+sub cards ($path, %f) {
+  $S->{calls} = [];
+  $t->post_ok($path => form => { csrf_token => $tok, %f })->status_is(200);
+  return { map {
+    my $c = $_;
+    my $b = $c->at('.umi-below');
+    ( $c->at('.user-select-all')->text => {
+       kind   => $c->{'data-kind'},
+       color  => ( $c->{class} =~ /border-(\w+)-subtle/ )[0],
+       states => $c->find('.umi-state')->map('all_text')->join(', ')->to_string,
+       below  => $b ? $b->{title} : '',
+       attrs  => [ grep { $_ ne 'dn' } @{ $c->find('.card-body > .row > .col-3')->map('text')->to_array } ] } )
+  } $t->tx->res->dom->find('#searchresult > .card')->each };
+}
+sub note_text () { my $n = $t->tx->res->dom->at('#search-note'); $n ? $n->all_text : undef }
+
+subtest 'page' => sub {
+  my $c = cards('/search/common', search_base_case => 'search_by_name', search_filter => 'jdoe');
+  is_deeply [ @{$c->{$J}}{qw( kind color states below )} ], [ 'root', 'info', '', '1 problem below' ],
+    'root account alone in the list: a problem below it is shown';
+
+  $c = cards('/search/common', ldap_subtree => $J);
+  is_deeply [ @{$c->{$JM}}{qw( kind color states below )} ], [ 'branch', 'warning', '', '1 problem below' ], 'service branch';
+  is_deeply [ @{$c->{"uid=jdoe\@example.org,$JM"}}{qw( kind color states below )} ], [ 'leaf', 'danger', 'password blocked', '' ], 'service account';
+
+  $c = cards('/search/common', ldap_subtree => $B);
+  is $c->{$B}->{below}, '', 'nothing wrong below: no triangle';
+  ok $t->tx->res->dom->at('button.fw-bold i.fa-shapes'), 'a service not in the config has the stub icon';
+  ok ! exists $t->app->{cfg}->{ldap}->{authorizedService}->{nosuch}, '... and is not added to it';
+};
+
+subtest 'advanced is the same' => sub {
+  my %f = ( search_filter => '(|(uid=plain)(uid=jdoe*))', search_scope => 'sub' );
+  my $full = cards('/search/advanced', %f);
+  is_deeply $full, cards('/search/common', search_base_case => 'search_global', search_filter => $f{search_filter}), 'as the normal search';
+  is $full->{"uid=plain,$P"}->{states}, 'account blocked', 'a blocked root account';
+
+  my $some = cards('/search/advanced', %f, show_attr => 'cn');
+  is_deeply $some->{$_}->{attrs}, [ 'cn' ], "$_: only the attribute asked for" for "uid=plain,$P", $J;
+  is_deeply { map { $_ => [ @{$some->{$_}}{qw( kind color states below )} ] } keys %$some },
+    { map { $_ => [ @{$full->{$_}}{qw( kind color states below )} ] } keys %$full }, '... and the same colours and badges';
+  unlike $t->tx->res->dom->at('#searchresult')->parent->at('.btn-group')->to_string, qr/show_attr=[^"&]*gidNumber/, 'LDIF: as asked for';
+};
+
+subtest 'many root accounts' => sub {
+  my @f = ('/search/common', search_base_case => $P, search_filter => '(&(uid=*)(uidNumber<=10100))', search_scope => 'one');
+  my $c = cards(@f);
+  my $n = keys %$c;
+  is note_text(), undef, "$n root accounts: no note";
+  is $c->{$J}->{below}, '1 problem below', '... what is below is read';
+
+  local $Umi::SearchLook::BELOW_MAX = $n - 1;
+  $c = cards(@f);
+  is note_text(), 'More than ' . ( $n - 1 ) . ' root accounts: problems below them are not checked.', 'over the limit: a note';
+  is $c->{$J}->{below}, '', '... and it is not read';
+  is $c->{"uid=plain,$P"}->{states}, 'account blocked', '... blocked accounts are shown';
+  ok ! ( grep { $_->[1] =~ /^uid=/ } @{ fake_ldap->calls('search') } ), '... without a search for each';
+};
+
+done_testing;
