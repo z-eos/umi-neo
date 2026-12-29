@@ -228,7 +228,7 @@ subtest 'one dialog of each kind (R16)' => sub {
   search('/search/common', search_base_case => $X, search_filter => '(cn=*a)');
   ok @{ dns() } > 1, 'several entries';
   my $dom = $t->tx->res->dom;
-  is_deeply [ map { $_->{id} } $dom->find('.modal')->each ], [ map { "modal_$_" } qw( fire delete block moddn ldif ) ], 'the dialogs';
+  is_deeply [ map { $_->{id} } $dom->find('.modal')->each ], [ map { "modal_$_" } qw( fire delete block moddn ldif vCard ) ], 'the dialogs';
   is_deeply [ map { ( exists $_->{disabled} ? '' : 'on ' ) . $_->{value} } $dom->find('.modal button[type=submit]')->each ], [ ('') x 5 ],
     'the acting buttons have no DN and are off';
   my @item = $dom->find('button[data-bs-toggle=modal]')->each;

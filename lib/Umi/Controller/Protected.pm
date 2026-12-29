@@ -1453,6 +1453,53 @@ sub profile ($self) {
   }
 }
 
+=head1 profile_vcard
+
+  GET /profile/vcard?dn=uid=UID,ou=People,...
+
+vCard of a root account for the window of the search page, JSON:
+
+  vcard   text, see L<Umi::Helpers::Common/h_vcard>
+  qr      its QR code, PNG in Base64
+  file    name for the file
+  error   what went wrong; vcard is there if only qr is not
+
+Any role can ask for it; what is in it is up to the LDAP ACLs, as in
+L</profile>.
+
+=cut
+
+sub profile_vcard ($self) {
+  my $dn   = $self->param('dn') // '';
+  my $base = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
+  return $self->render(json => { error => 'Not a user' }, status => 400)
+    if $dn !~ /^uid=(?:[^,\\]|\\.)+,\Q$base\E$/i;
+
+  # the root account with its mail and xmpp accounts
+  my $arg = { base => $dn, scope => 'sub',
+	      filter => '(objectClass=*)',
+	      attrs => [qw( authorizedService gecos givenName l mail mobile o sn telephoneNumber title uid
+			    umiUserCountryOfResidence umiUserIm )] };
+  my $search = $self->ldap->search($arg);
+  $self->h_log( $self->{app}->h_ldap_err($search, $arg) ) if $search->code;
+  my ( $root, @accounts );
+  foreach my $e ( $search->entries ) {
+    if ( lc $e->dn eq lc $dn ) {
+      $root = { map { ( lc $_ => $e->get_value($_, asref => 1) ) } $e->attributes };
+    } elsif ( $e->dn =~ /^(?:uid|cn)=(?:[^,\\]|\\.)+,authorizedService=/i ) {
+      push @accounts, [ $e->get_value('authorizedService') // '', $e->get_value('uid') ];
+    }
+  }
+  return $self->render(json => { error => 'No such user, or you are not allowed to read it' }, status => 404)
+    unless $root;
+
+  my $vcard = $self->h_vcard($root, @accounts);
+  my $qr    = $self->h_qrcode({ toqr => $vcard, mod => 4 });
+  $self->render(json => { vcard => $vcard, qr => $qr->{qr},
+			  $qr->{qr} ? () : ( error => 'No QR code: the vCard is too long for it' ),
+			  file => ( $root->{uid}->[0] // 'user' ) =~ s/[^\w.\-\@+]/_/gr . '.vcf' });
+}
+
 =head1 profile_new
 
 create a new user account - profile

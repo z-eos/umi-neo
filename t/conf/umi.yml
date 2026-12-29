@@ -913,12 +913,12 @@ ui:
       role:
         - admin
     vCard:
-      act: /profile
+      act: modal
       affinity:
         - root
-      class: disabled
+      class: ''
       col: text-info
-      ico: fa-upload
+      ico: fa-address-card
 
   # project page structure
   project:

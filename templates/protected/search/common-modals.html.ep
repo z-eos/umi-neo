@@ -205,6 +205,78 @@
 </div>
 % }
 
+% $it = "vCard";
+<div class="modal border-1" id="modal_<%= $it %>" tabindex="-1"
+     aria-labelledby="modal_<%= $it %>_label" aria-hidden="true">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content border border-<%= h_get_col($menu->{$it}->{col}) %> border-1">
+      <div class="modal-header <%= h_col_to_bg($menu->{$it}->{col}) %> row m-0">
+	<h4 class="modal-title mb-3" id="modal_<%= $it %>_label">
+	  <i class="fa <%= $menu->{$it}->{ico} %> fa-xl me-3"></i>
+	  vCard of DN: <b class="umi-modal-dn"></b>
+	</h4>
+      </div>
+      <div class="modal-body">
+	<div class="alert alert-danger d-none" role="alert"></div>
+	<div class="row d-none">
+	  <div class="col-md-7">
+	    <pre class="border bg-body-tertiary p-3 mb-3 user-select-all"></pre>
+	  </div>
+	  <div class="col-md-5 text-center">
+	    <img class="img-thumbnail bg-light mb-3" alt="QR code of the vCard">
+	  </div>
+	</div>
+	<div class="btn-group float-end">
+	  %== $button_close
+	  <button type="button" class="btn btn-sm btn-secondary me-1" name="copy" disabled>
+	    <i class="fa-solid fa-copy me-1"></i>Copy
+	  </button>
+	  <button type="button" class="btn btn-sm <%= h_col_to_bg($menu->{$it}->{col}) %>" name="download" disabled>
+	    <i class="fa-solid fa-download me-1"></i>Download
+	  </button>
+	</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+ // the vCard is asked for each time the window is opened
+ (function() {
+   const modal = document.getElementById('modal_vCard');
+   const $ = (selector) => modal.querySelector(selector);
+   let shown = null;		// { vcard, qr, file }
+
+   const show = (data) => {
+     shown = data && data.vcard ? data : null;
+     $('pre').textContent = shown ? shown.vcard : '';
+     $('img').classList.toggle('d-none', !(shown && shown.qr));
+     if (shown && shown.qr) $('img').src = 'data:image/png;base64,' + shown.qr;
+     $('.modal-body .row').classList.toggle('d-none', !shown);
+     $('.alert').textContent = data && data.error || '';
+     $('.alert').classList.toggle('d-none', !(data && data.error));
+     $('[name="copy"]').disabled = $('[name="download"]').disabled = !shown;
+   };
+
+   modal.addEventListener('show.bs.modal', async (event) => {
+     const dn = event.relatedTarget ? event.relatedTarget.value : '';
+     $('.umi-modal-dn').textContent = dn.replace(/,/g, ', ');
+     modal.dataset.dn = dn;
+     show(null);
+     let data;
+     try {
+       data = await (await fetch('/profile/vcard?dn=' + encodeURIComponent(dn))).json();
+     } catch (e) {
+       data = { error: 'No answer from Umi. Reload the page and try again.' };
+     }
+     if (modal.dataset.dn === dn) show(data);	// not if another user is chosen meanwhile
+   });
+
+   $('[name="copy"]').addEventListener('click', () => copyToClipboard('#modal_vCard pre'));
+   $('[name="download"]').addEventListener('click', () => downloadString(shown.vcard, 'text/vcard', shown.file));
+ })();
+</script>
+
 <script>
  // the acting button is disabled until the dialog has a DN; each opening
  // starts with empty fields

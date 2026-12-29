@@ -29,7 +29,9 @@ function copyToClipboard(selector) {
   textarea.style.position = 'absolute';
   textarea.style.left = '-9999px';
 
-  document.body.appendChild(textarea);
+  // an open modal takes the focus back from anything outside of it
+  const parent = element.closest('.modal') || document.body;
+  parent.appendChild(textarea);
   textarea.select();
 
   try {
@@ -39,7 +41,7 @@ function copyToClipboard(selector) {
     console.error('Copy failed', err);
   }
 
-  document.body.removeChild(textarea);
+  textarea.remove();
 }
 
 /**
