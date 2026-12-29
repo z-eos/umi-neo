@@ -9,7 +9,9 @@ use Net::LDAP::Constant qw( LDAP_NO_SUCH_OBJECT LDAP_SIZELIMIT_EXCEEDED LDAP_TIM
 use Net::LDAP::Filter;
 use Net::LDAP::Util qw( escape_dn_value escape_filter_value );
 use Umi::Helpers::SearchResult;
+use Umi::Constants qw( RE );
 use Umi::Html;
+use Umi::Ipam;
 use Umi::SearchLook;
 
 use Encode qw(decode_utf8);
@@ -22,6 +24,9 @@ sub _search_problem ($self, $ldap, $search, $search_arg) {
   my ($base, $filter) = @$search_arg{qw( base filter )};
   return $self->_not_a_filter($filter) unless Net::LDAP::Filter->new($filter);
   my %limit = map { $_ => 1 } LDAP_SIZELIMIT_EXCEEDED, LDAP_TIMELIMIT_EXCEEDED, LDAP_ADMIN_LIMIT_EXCEEDED;
+  return { status => 'info',
+	   text => Umi::Html->fmt('The list is not complete: no more than %s entries were asked for.', $search_arg->{sizelimit}) }
+    if $code == LDAP_SIZELIMIT_EXCEEDED && $search_arg->{sizelimit} && $search->count >= $search_arg->{sizelimit};
   return { status => 'warning',
 	   text => 'The list is not complete: the LDAP server stopped at its limit. Please narrow the search.' }
     if $limit{$code};
@@ -45,6 +50,43 @@ sub _not_a_filter ($self, $filter) {
 	   text => Umi::Html->fmt('<mark>%s</mark> is not an LDAP filter, nothing is searched.', $filter) };
 }
 
+# the filter of "by ip", without its outer parentheses, for
+#   10.0.1.1                  an address: its entries, and the iroute
+#                             networks it is in
+#   10.0.1, 10.0.1., 10.0.1.* a network of whole octets: the same for all
+#                             its addresses
+# anything else (IPv6, a host name) is a value to compare with. And what
+# went wrong when LDAP was asked, see _search_problem
+sub _by_ip ($self, $value) {
+  my ($net) = $value =~ /^((?:\d{1,3}\.){0,2}\d{1,3})(?:\.\*?)?$/;
+  my $n = $net ? split /\./, $net : 4;
+  my $ip = join '.', $net // $value, (0) x (4 - $n);
+  return "|(dhcpStatements=fixed-address $value)(ipHostNumber=$value)" if $ip !~ /^${\ RE->{ip}}$/;
+
+  # a netmask can only be compared here, and ipHostNumber has no SUBSTR
+  # rule: get the values and ask for those that match
+  my @attrs = ( 'umiOvpnCfgIroute', $net ? 'ipHostNumber' : () );
+  my $arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{dc}, attrs => \@attrs,
+	      filter => sprintf('(|%s)', join '', map { "($_=*)" } @attrs) };
+  my $ldap   = $self->ldap;
+  my $search = $ldap->search($arg);
+  $self->h_log( $self->{app}->h_ldap_err($search, $arg) ) if $search->code;
+  my %match;
+  foreach my $e ($search->entries) {
+    foreach my $attr (@attrs) {
+      $match{ sprintf '(%s=%s)', $attr, escape_filter_value($_) } = 1
+	foreach grep { Umi::Ipam::overlap( $attr eq 'ipHostNumber' ? s{/.*}{}r : $_, "$ip/" . 8 * $n ) }
+	        @{ $e->get_value($attr, asref => 1) // [] };
+    }
+  }
+  # umiOvpnCfgIfconfigPush: address of the client and of the other end
+  my @value = $net
+    ? map { "($_)" } "dhcpStatements=fixed-address $net.*", "umiOvpnCfgIfconfigPush=$net.*", "umiOvpnCfgIfconfigPush=* $net.*"
+    : map { "($_)" } "dhcpStatements=fixed-address $ip", "ipHostNumber=$ip",
+                     map { "umiOvpnCfgIfconfigPush=$_" } $ip, "$ip *", "* $ip";
+  return ( '|' . join('', @value, sort keys %match), $self->_search_problem($ldap, $search, $arg) );
+}
+
 =head1 search_common
 
   GET|POST /search/common
@@ -52,7 +94,10 @@ sub _not_a_filter ($self, $filter) {
 Search and show the entries found. I<search_base_case> tells what
 I<search_filter> is:
 
-  search_by_*     a value to look for, * allowed
+  search_by_*     a value to look for, * allowed, but for:
+    search_by_ip    an IPv4 address, or a network as 10.0.1 or 10.0.1.*;
+                    finds the iroute networks they are in too
+    search_by_mac   a whole MAC address
   search_global   an LDAP filter (RFC 4515) with its parentheses,
                   searched from ldap.base.dc
   a DN            the same, searched from this DN; without a
@@ -64,7 +109,7 @@ or, instead of the two:
   dn_to_history   DN, show its changes from the access log
 
 I<search_scope> is C<sub> by default. With I<no_layout> only the result
-is rendered. A wrong filter is not searched; it, an LDAP error and an
+is rendered. A wrong filter or MAC address is not searched; it, an LDAP error and an
 incomplete result are reported above the list.
 
 =cut
@@ -79,12 +124,13 @@ sub search_common  ($self) {
       $filter_translitall,
       $ldap,
       $p,
-      $return,
+      $problem,
       $scope,
       $search,
       $search_arg,
       $sizelimit,
       $sort_order,
+      $trouble,		# of a search made for the filter
      );
 
   # $self->h_log($self->req->params->pairs);
@@ -135,14 +181,11 @@ sub search_common  ($self) {
     $base   = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_jid' ) {
-    $filter = sprintf("&(authorizedService=xmpp@*)(uid=*%s*)", $filter_meta);
+    $filter = sprintf("&(authorizedService=xmpp@*)(uid=%s)", $filter_meta =~ /\*/ ? $filter_meta : "*$filter_meta*");
     $base   = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_ip' ) {
-    my @narr = split(/\./, $filter_meta);
-    pop @narr if scalar @narr == 4;
-    $filter = sprintf("|(dhcpStatements=fixed-address %s)(umiOvpnCfgIfconfigPush=%s*)(umiOvpnCfgIroute=%s.*)(ipHostNumber=%s*)",
-		      $filter_meta, $filter_meta, join('.', @narr), $filter_meta);
+    ($filter, $trouble) = $self->_by_ip($filter_meta);
     $base   = $self->{app}->{cfg}->{ldap}->{base}->{dc};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_pgp' ) {
@@ -152,14 +195,14 @@ sub search_common  ($self) {
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_mac' ) {
     my $mac = $self->h_macnorm({ mac => $filter_meta });
-    push @{$return->{error}}, 'incorrect MAC address'
-      if ! $mac;
-    my $mac_norm = $self->h_macnorm({ mac => $filter_meta });
-    my $mac_norm_dlm = $self->h_macnorm({ mac => $filter_meta, dlm => ':' });
-    $filter = sprintf("|(dhcpHWAddress=ethernet %s)(&(uid=%s)(authorizedService=dot1x*))(&(cn=%s)(authorizedService=dot1x*))",
-		      $mac_norm_dlm->{mac},
-		      $mac_norm->{mac},
-		      $mac_norm->{mac} );
+    $problem = { status => 'danger',
+		 text => Umi::Html->fmt('<mark>%s</mark> is not a MAC address, nothing is searched. It can be written as 00:11:22:33:44:55, 00-11-22-33-44-55, 0011.2233.4455 or 001122334455.', $filter_meta) }
+      if $mac->{error};
+    my $mac_dlm = $self->h_macnorm({ mac => $filter_meta, dlm => ':' });
+    $filter = $problem ? $filter_meta : sprintf("|(dhcpHWAddress=ethernet %s)(&(uid=%s)(authorizedService=dot1x*))(&(cn=%s)(authorizedService=dot1x*))",
+		      $mac_dlm->{mac},
+		      $mac->{mac},
+		      $mac->{mac} );
     $base   = $self->{app}->{cfg}->{ldap}->{base}->{dc};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_name' ) {
@@ -206,7 +249,7 @@ sub search_common  ($self) {
 
   # a filter as typed has its parentheses, those built above have not
   my $typed = $filter eq ( $p->{search_filter} // '' ) && ( $p->{search_base_case} // '' ) !~ /^search_by_/;
-  my $problem = $typed ? $self->_filter_problem($filter) : undef;
+  $problem //= $self->_filter_problem($filter) if $typed;
 
   $filter4search = $typed              ? $filter
     : $filter_armor eq '' ? sprintf("(%s)", $filter )
@@ -228,12 +271,30 @@ sub search_common  ($self) {
   $search = $ldap->search( $search_arg );
   $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
   return $self->_render_result('protected/search/common', $p, $search_arg, $search,
-			       $self->_search_problem($ldap, $search, $search_arg));
+			       $self->_search_problem($ldap, $search, $search_arg) // $trouble);
+}
+
+# entries in the order of the attributes @by, numbers as numbers and those
+# without a value last; the same are left in the order of their DNs
+sub _order ($by, @entries) {
+  return @entries if ! @$by;
+  my %key = map { my $e = $_; $e->dn => [ map { scalar $e->get_value($_) } @$by ] } @entries;
+  my $cmp = sub ($x, $y) {
+    return defined $y <=> defined $x if ! defined $x || ! defined $y;
+    return $x <=> $y if $x =~ /^\d+$/ && $y =~ /^\d+$/;
+    return fc $x cmp fc $y;
+  };
+  return sort {
+    my ($x, $y) = @key{ $a->dn, $b->dn };
+    my $r = 0;
+    foreach ( 0 .. $#$by ) { last if $r = $cmp->($x->[$_], $y->[$_]) }
+    $r;
+  } @entries;
 }
 
 # show the result $search of a search, for search_common and advanced
-sub _render_result ($self, $template, $p, $search_arg, $search, $problem) {
-  my @entries = $search ? $search->sorted : ();
+sub _render_result ($self, $template, $p, $search_arg, $search, $problem, $order_by = []) {
+  my @entries = $search ? _order( $order_by, $search->sorted ) : ();
   my ($looks, $note) = $self->_looks(@entries);
 
   my %groups;			# gidNumber => cn
@@ -353,6 +414,32 @@ sub _other_ca ($one, $two) {
   return 0;
 }
 
+=head1 advanced
+
+  GET|POST /search/advanced
+
+The form of the advanced search and, if there is what to search for, its
+result.
+
+  search_filter   an LDAP filter
+  base_dn         DN to search from, ldap.base.dc by default
+  search_scope    sub, children, one or base
+  show_attr       attributes to show, comma separated; all by default
+  order_by        attributes to sort by, comma separated; by DN by default
+  search_results  show no more entries than this. The server stops there,
+                  so they are its first ones, not the first in order;
+                  empty or 0 for all
+
+With I<search_history> the access log is searched. Instead of the first
+three it takes values of its attributes, * allowed, any one or several:
+
+  reqAuthzID reqDn reqEnd reqEntryUUID reqMessage reqMod reqOld
+  reqResult reqStart reqType
+
+=cut
+
+my @HISTORY = qw( reqAuthzID reqDn reqEnd reqEntryUUID reqMessage reqMod reqOld reqResult reqStart reqType );
+
 sub advanced ($self) {
   my $p = $self->h_compact($self->req->params->to_hash);
    $self->h_log($p);
@@ -363,27 +450,20 @@ sub advanced ($self) {
     return $self->render(template => 'protected/search/advanced');
   # } unless $v->has_data;
   # return $self->render( template => 'protected/search/advanced' )
-  } unless exists $p->{search_filter}
-    || exists $p->{base_dn}
-    || exists $p->{reqDn}
-    || exists $p->{reqMod}
-    || exists $p->{reqOld}
-    || exists $p->{reqEntryUUID} ;
+  } unless grep { exists $p->{$_} } qw( search_filter base_dn ), @HISTORY;
 
   my ( $base, @filter_arr, $filter, $scope, $sort_order );
 
   if ( defined $p->{search_history} && $p->{search_history} eq '1' ) {
     $base = $self->{app}->{cfg}->{ldap}->{accesslog};
 
-    @filter_arr = map
-      { exists $p->{$_} ? "($_=$p->{$_})" : () }
-      qw(reqAuthzID reqDn reqEnd reqEntryUUI reqMessage reqMod reqOld reqResult reqStart reqType);
+    @filter_arr = map { exists $p->{$_} ? "($_=$p->{$_})" : () } @HISTORY;
 
     $filter =
       @filter_arr > 1 ? '(&' . join('', @filter_arr) . ')'
       : @filter_arr == 1
       ?                  $filter_arr[0]
-      :                  '(abc stub)';
+      :                  undef;
 
     $scope = 'sub';
   } else {
@@ -396,6 +476,9 @@ sub advanced ($self) {
 
   my $search_arg = { base => $base, filter => $filter, scope => $scope };
   $search_arg->{attrs} = $self->h_csv_to_arr($p->{show_attr}) if exists $p->{show_attr};
+  my $limit = $p->{search_results} // 0;
+  $search_arg->{sizelimit} = $limit if $limit =~ /^[1-9]\d*$/;
+  my @order_by = grep { length } @{ $self->h_csv_to_arr($p->{order_by} // '') };
   $self->h_log( $search_arg );
 
   do {
@@ -405,11 +488,17 @@ sub advanced ($self) {
   } unless defined $filter && length($filter) > 0;
   ###} unless exists $p->{search_filter} && length($p->{search_filter}) > 0;
 
-  # attributes the look needs are read too, but not shown
+  return $self->_render_result('protected/search/advanced', $p, $search_arg, undef,
+			       { status => 'danger',
+				 text => Umi::Html->fmt('Search Results: <mark>%s</mark> is not a number, nothing is searched.', $limit) })
+    if $limit !~ /^\d+$/;
+
+  # attributes the look and the order need are read too, but not shown
   my %arg = %$search_arg;
-  if ( $arg{attrs} && $base ne $self->{app}->{cfg}->{ldap}->{accesslog} && ! grep { $_ eq '*' } @{$arg{attrs}} ) {
+  if ( $arg{attrs} && ! grep { $_ eq '*' } @{$arg{attrs}} ) {
     my %asked = map { lc( s/;.*//r ) => 1 } @{$arg{attrs}};
-    my @more  = grep { ! $asked{ lc( s/;.*//r ) } } Umi::SearchLook::attrs();
+    my @more  = grep { ! $asked{ lc( s/;.*//r ) }++ }
+      @order_by, $base ne $self->{app}->{cfg}->{ldap}->{accesslog} ? Umi::SearchLook::attrs() : ();
     $arg{attrs} = [ @{$arg{attrs}}, @more ];
     $self->stash( hide_attrs => { map { lc($_) => 1 } @more } );
   }
@@ -418,7 +507,7 @@ sub advanced ($self) {
   $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
 
   return $self->_render_result('protected/search/advanced', $p, $search_arg, $search,
-			       $self->_search_problem($ldap, $search, $search_arg));
+			       $self->_search_problem($ldap, $search, $search_arg), \@order_by);
 }
 
 =head1 search_projects

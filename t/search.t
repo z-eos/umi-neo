@@ -1,7 +1,8 @@
 # -*- mode: cperl; eval: (follow-mode 1); -*-
 #
 # the search field: filters as typed (B89), LDAP errors on the page
-# (B88), a DN without a filter (B91), the searches of the menu (B90)
+# (B88), a DN without a filter (B91), the searches of the menu (B90),
+# by ip, jid, mac (B97, B98), limit, order and history (B93)
 
 use Mojo::Base -strict, -signatures;
 
@@ -98,6 +99,91 @@ subtest 'a DN without a filter (B91)' => sub {
     for 'search_global', 'search_by_name', '';
   common($P, '', ldap_subtree => '');
   ok ! $t->tx->res->dom->at('#searchresult'), 'empty filter: home page, as before';
+};
+
+my ($V, $H) = ( "ou=OpenVPN,$D", "ou=DHCP,$D" );
+my %ip = ( "cn=one,$V"    => { umiOvpnCfgIfconfigPush => '10.0.1.1 10.0.1.2' },
+	   "cn=ten,$V"    => { umiOvpnCfgIfconfigPush => '10.0.1.10 10.0.1.9' },
+	   "cn=lan16,$V"  => { umiOvpnCfgIroute => [ '10.20.0.0 255.255.0.0', '10.0.2.7' ] },
+	   "cn=lan29,$V"  => { umiOvpnCfgIroute => '10.30.0.8 255.255.255.248' },
+	   "cn=all,$V"    => { umiOvpnCfgIroute => '0.0.0.0 0.0.0.0' },
+	   "cn=dhcp1,$H"  => { dhcpStatements => 'fixed-address 10.0.1.1', dhcpHWAddress => 'ethernet 00:11:22:33:44:55' },
+	   "cn=dhcp11,$H" => { dhcpStatements => 'fixed-address 10.0.1.11' },
+	   "cn=named,$H"  => { dhcpStatements => 'fixed-address h.example.org' },
+	   "cn=srv1,$H"   => { ipHostNumber => '10.0.1.1' },
+	   "cn=srv12,$H"  => { ipHostNumber => '10.0.12.1' } );
+$S->{dir}->{$_} = { objectClass => 'top', %{$ip{$_}} } foreach keys %ip;
+sub names () { join ' ', sort map { /^\w+=([^,]+)/ } @{ dns() } }
+
+subtest 'by ip (B97)' => sub {
+  my %found = ( '10.0.1.1'   => 'dhcp1 one srv1',
+		'10.0.1.2'   => 'one',		# the other end
+		'10.0.1.12'  => '',
+		'10.20.5.5'  => 'lan16',
+		'10.0.2.7'   => 'lan16',	# without a netmask
+		'10.30.0.15' => 'lan29',
+		'10.30.0.16' => '',
+		'10.0.1'     => 'dhcp1 dhcp11 one srv1 ten',
+		'10.0.1.*'   => 'dhcp1 dhcp11 one srv1 ten',
+		'10.20.5.'   => 'lan16',
+		'10.30'      => 'lan29',
+		'h.example.org' => 'named' );
+  foreach (sort keys %found) {
+    common('search_by_ip', $_);
+    is names(), $found{$_}, $_;
+    is problem(), undef, '... no message';
+  }
+};
+
+subtest 'by jid, by mac (B98)' => sub {
+  my $X = "authorizedService=xmpp\@example.org,uid=jdoe,$P";
+  $S->{dir}->{"uid=$_\@example.org,$X"} = { objectClass => 'account', uid => "$_\@example.org", authorizedService => 'xmpp@example.org' }
+    foreach qw( john johnny );
+  my %found = ( ohn => 2, 'john*' => 2, 'john@*' => 1, '*ny@*' => 1, 'ohn*' => 0 );
+  common('search_by_jid', $_) && is scalar @{ dns() }, $found{$_}, "jid $_" foreach sort keys %found;
+
+  common('search_by_mac', $_) && is names(), 'dhcp1', "mac $_"
+    foreach '00:11:22:33:44:55', '00-11-22-33-44-55', '0011.2233.4455', '001122334455';
+  foreach ( '00:11:22', '00:11:22:33:44:5x', '0011*' ) {
+    common('search_by_mac', $_);
+    like problem(), qr/^\Q$_\E is not a MAC address, nothing is searched/, "$_: the page says so";
+    is_deeply [ grep { /dhcpHW/ } @{ sent() } ], [], '... and LDAP is not asked';
+  }
+};
+
+subtest 'advanced: limit, order, history (B93)' => sub {
+  my %uid = ( alpha => 1000, beta => 999, gamma => 20000 );
+  $S->{dir}->{"cn=$_,ou=sort,$D"} = { objectClass => 'top', cn => $_, uidNumber => $uid{$_} } foreach keys %uid;
+  $S->{dir}->{"cn=$_,ou=sort,$D"} = { objectClass => 'top', cn => $_ } foreach qw( Delta zeta );
+  $S->{dir}->{"ou=sort,$D"} = { objectClass => 'top' };
+  my $adv = sub (%f) {
+    search('/search/advanced', base_dn => "ou=sort,$D", search_filter => '(cn=*)', search_scope => 'sub', %f);
+    return join ' ', map { /^cn=([^,]+)/ } @{ dns() };
+  };
+  is $adv->(order_by => 'uidNumber'), 'beta alpha gamma Delta zeta', 'by a number, without it last';
+  is $adv->(order_by => 'cn'), 'alpha beta Delta gamma zeta', 'by a name';
+  is $adv->(order_by => 'uidNumber', show_attr => 'cn'), 'beta alpha gamma Delta zeta', 'by an attribute that is not shown';
+  ok ! $t->tx->res->dom->find('#searchresult .col-3')->grep( sub { $_->text eq 'uidNumber' } )->size, '... it is not';
+
+  $adv->(search_results => 2);
+  is scalar @{ dns() }, 2, 'no more than asked for';
+  like problem(), qr/not complete: no more than 2 entries were asked for/, '... the page says so';
+  $adv->(search_results => $_) && is scalar @{ dns() }, 5, "limit $_: all" foreach 0, 5;
+  is problem(), undef, '... no message';
+  $adv->(search_results => 'x');
+  like problem(), qr/x is not a number, nothing is searched/, 'a wrong limit';
+
+  my $L = 'cn=accesslog';
+  $S->{dir}->{$L} = { objectClass => 'top' };
+  my %h = ( reqAuthzID => 'uid=boss', reqDN => 'uid=jdoe', reqEnd => '20260101000001Z', reqEntryUUID => 'a14f0795-6ab6-4b73-8510-40a6c6baa49e',
+	    reqMessage => 'msg', reqMod => 'mail:+ x', reqOld => 'mail: y', reqResult => 0, reqStart => '20260101000000Z', reqType => 'modify' );
+  $S->{dir}->{"reqStart=20260101000000Z,$L"} = { objectClass => 'auditModify', %h };
+  foreach my $f (sort keys %h) {
+    search('/search/advanced', search_history => 1, search_scope => 'sub', ( $f eq 'reqDN' ? 'reqDn' : $f ) => $h{$f});
+    is scalar @{ dns() }, 1, "history by $f alone";
+  }
+  search('/search/advanced', search_history => 1, search_scope => 'sub');
+  ok ! $t->tx->res->dom->at('#searchresult'), 'no field: the form only';
 };
 
 done_testing;
