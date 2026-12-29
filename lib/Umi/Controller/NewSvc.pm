@@ -61,6 +61,9 @@ sub newsvc ($self) {
   $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code && $search->code != LDAP_NO_SUCH_OBJECT;
   return $self->h_render_no_entry($search, $p->{dn_to_new_svc}) unless $search->count;
   my $root = $search->entry;
+  return $self->render(template => 'not_allowed', status => 403,
+		       debug => { warn => [ 'attempt to add a service to dn: ' . $root->dn ] })
+    unless $self->h_is_authorized($root->dn, $ldap);
 
 
   $self->stash( dn_to_new_svc => $p->{dn_to_new_svc},

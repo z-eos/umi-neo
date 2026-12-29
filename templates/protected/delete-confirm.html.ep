@@ -1,0 +1,25 @@
+%# -*- mode: web; eval: (follow-mode) -*-
+%# asked by Protected/delete before a big delete; $dn, $what: see _to_be_deleted
+
+<h2 class="py-5 text-danger"><i class="fa-solid fa-skull me-3"></i>Delete <%= $dn %></h2>
+
+<p>
+  This deletes <b><%= $what->{entries} %></b> <%= $what->{entries} == 1 ? 'entry' : 'entries' %>,
+  root accounts among them: <b><%= $what->{accounts} %></b>.
+  % if ( $what->{own} ) {
+    <b class="text-danger">Your own account is one of them.</b>
+  % }
+</p>
+
+%= form_for '/delete' => (method => 'POST', id => 'delete-confirm') => begin
+  %= csrf_field
+  <input type="hidden" name="search_back" value="<%= param 'search_back' %>">
+  <input type="hidden" name="delete_recursive" value="<%= param 'delete_recursive' %>">
+  <label class="form-label" for="confirm_dn">To go on, type the DN: <b class="user-select-all"><%= $dn %></b></label>
+  <input type="text" class="form-control mb-3 font-monospace" id="confirm_dn" name="confirm_dn" autocomplete="off" autofocus>
+  % if ( length( param('confirm_dn') // '' ) ) {
+    <p class="text-danger">This is another DN: <%= param 'confirm_dn' %>. Nothing is deleted.</p>
+  % }
+  <a class="btn btn-secondary" href="<%= $back %>">Cancel</a>
+  <button type="submit" class="btn btn-danger" name="delete_dn" value="<%= $dn %>">Yes, DELETE</button>
+% end

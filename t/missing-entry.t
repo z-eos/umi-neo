@@ -72,9 +72,9 @@ subtest 'block' => sub {
     'root account and service account blocked';
   $t->get_ok($t->tx->res->headers->location)->status_is(200)->content_unlike(qr/Not all accounts/);
 
-  # the search was cut: entries and an error
+  # the search was cut: entries and an error; the role is read whole
   no warnings 'redefine';
-  local *Test::Umi::FakeLDAP::Search::code = sub { 4 };
+  local *Test::Umi::FakeLDAP::Search::code = sub { ( caller(1) )[3] =~ /get_role/ ? 0 : 4 };
   submit('/block', block_dn => "uid=boss,$P")->status_is(302);
   is scalar @{ writes() }, 2, 'search cut: what was found is blocked';
   my $next = $t->tx->res->headers->location;

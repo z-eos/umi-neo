@@ -46,7 +46,8 @@ our @STATE = (
 
 =head1 NAME
 
-Umi::SearchLook - colour, indent and badges of an entry in a search result
+Umi::SearchLook - colour, indent, badges and action menu of an entry in a
+search result
 
 =head1 SYNOPSIS
 
@@ -93,6 +94,28 @@ Returns
 
 The attributes C<@STATE> needs.
 
+=head2 items
+
+  @names = items($entry, $kind, \%menu, \%x);
+
+Names of the items of the action menu for I<$entry>, sorted. I<$kind> is
+the one of L</look>, I<%menu> is C<ui.menu>, I<%x>:
+
+  role          role of the user
+  project       ldap.base.project
+
+These keys of an item decide whether it is shown, each one can be left
+out:
+
+  affinity      kinds of entries, names from @KIND. Empty: all but
+                history, which has to be named
+  role          roles. Empty: all
+  re            regular expression the DN has to match
+
+Besides, password needs the attribute userPassword, and profile on an
+entry of the kind other is for projects only. An unknown name in
+affinity matches nothing.
+
 =cut
 
 sub look ($e, $x) {
@@ -117,6 +140,20 @@ sub look ($e, $x) {
 	   color  => @states ? 'danger' : $kind->[1],
 	   states => \@states,
 	   rows   => \%rows };
+}
+
+sub items ($e, $kind, $menu, $x) {
+  my $dn  = $e->dn;
+  my $has = sub ($list, $name) { scalar grep { $_ eq $name } ref $list ? @$list : $list // () };
+  return grep {
+    my $i   = $menu->{$_};
+    my $any = sub ($key) { ! defined $i->{$key} || ref $i->{$key} && ! @{$i->{$key}} };
+    ( $any->('affinity') ? $kind ne 'history' : $has->($i->{affinity}, $kind) )
+      && ( $any->('role') || $has->($i->{role}, $x->{role} // '') )
+      && ( ! defined $i->{re} || $dn =~ /$i->{re}/ )
+      && ( $_ ne 'password' || $e->exists('userPassword') )
+      && ( $_ ne 'profile' || $kind ne 'other' || $dn =~ /^cn=[^,]+,\Q$x->{project}\E$/i );
+  } sort keys %$menu;
 }
 
 sub attrs () { return map { @{$_->[1]} } @STATE }

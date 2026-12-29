@@ -42,7 +42,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.23.0';
+our $VERSION = '0.23.7';
 
 has 'cfg' => sub { {} };
 
@@ -617,6 +617,12 @@ sub _startup_routes ($self) {
     ->to('protected#docker_registry_namespace');
   $protected_root
     ->post('/docker/registry/namespace/new')
+    ->requires(is_role => ['admin,coadmin', {cmp => 'or'}])
+    ->to('protected#docker_registry_namespace');
+  # saves the form of both pages above and below, opens it from the menu of
+  # a search result
+  $protected_root
+    ->post('/docker/registry/namespace')
     ->requires(is_role => ['admin,coadmin', {cmp => 'or'}])
     ->to('protected#docker_registry_namespace');
   $protected_root

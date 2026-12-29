@@ -110,6 +110,10 @@ ldap:
       loginShell:
         val: /bin/sh
   accesslog: 'cn=accesslog'
+  # a delete of more entries than this, or of a root account, asks for the DN
+  action:
+    delete:
+      confirm_above: 10
   base:
     dc: 'dc=example,dc=org'
     acc_root: 'ou=People,dc=example,dc=org'
@@ -761,18 +765,26 @@ ui:
       class: ''
       col: text-danger
       ico: fa-user-slash
+      role:
+        - admin
+        - coadmin
     clone:
       act: /tool/clone
       affinity: []
       class: ''
       col: umi-text-orange
       ico: fa-clone
+      role:
+        - admin
     delete:
       act: modal
       affinity: []
       class: ''
       col: text-danger
       ico: fa-skull
+      role:
+        - admin
+        - coadmin
     dhcp:
       act: /tool/dhcp
       affinity:
@@ -787,6 +799,9 @@ ui:
       class: ''
       col: text-danger
       ico: fa-fire
+      role:
+        - admin
+        - coadmin
     group:
       act: /profile/groups
       affinity:
@@ -794,33 +809,35 @@ ui:
       class: ''
       col: text-warning
       ico: fa-users-gear
+      role:
+        - admin
+        - coadmin
     history:
       act: /search/common
       affinity: []
       class: ''
       col: text-info
       ico: fa-history
-    image:
-      act: /profile
-      affinity:
-        - root
-      class: ''
-      col: text-warning
-      ico: fa-image
     ldif:
       act: modal
       affinity: []
       class: ''
       col: text-info
       ico: fa-code
+      role:
+        - admin
     moddn:
       act: modal
       affinity:
         - branch
         - leaf
+        - other
       class: ''
       col: text-danger
       ico: fa-recycle
+      role:
+        - admin
+        - coadmin
     modify:
       act: /tool/modify
       affinity: []
@@ -830,27 +847,36 @@ ui:
     modify_docker_registry_group:
       act: /docker/registry/group/new
       affinity:
-        - leaf
+        - other
       class: ''
       col: umi-text-orange
       ico: fa-wand-magic-sparkles
       re: ou=Group,ou=DockerRegistry
+      role:
+        - admin
+        - coadmin
     modify_docker_registry_namespace:
       act: /docker/registry/namespace
       affinity:
-        - leaf
+        - other
       class: ''
       col: umi-text-orange
       ico: fa-wand-magic-sparkles
       re: ou=Namespace,ou=DockerRegistry
+      role:
+        - admin
+        - coadmin
     modify_netgr:
       act: /netgroup/new
       affinity:
-        - leaf
+        - other
       class: ''
       col: umi-text-orange
       ico: fa-wand-magic-sparkles
       re: ou=Netgroups
+      role:
+        - admin
+        - coadmin
     new_svc:
       act: /profile/newsvc
       affinity:
@@ -858,6 +884,9 @@ ui:
       class: ''
       col: text-success
       ico: fa-file-circle-plus
+      role:
+        - admin
+        - coadmin
     password:
       act: /tool/pwdgen
       affinity:
@@ -868,16 +897,21 @@ ui:
       ico: fa-fingerprint
     profile:
       act: ''
-      affinity: []
+      affinity:
+        - root
+        - other
       class: ''
       col: text-success
       ico: fa-stethoscope
     undo:
       act: /tool/undo
-      affinity: []
+      affinity:
+        - history
       class: ''
       col: umi-text-orange
       ico: fa-rotate-left
+      role:
+        - admin
     vCard:
       act: /profile
       affinity:

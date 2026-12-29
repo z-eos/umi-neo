@@ -105,12 +105,54 @@ sub manage_chi ($self) {
   return $self->render(template => 'protected/home');
 }
 
-# after an action on a search result: the same search again. search_back is
-# its page and query, common?... or advanced?...; without it, the home page
-sub _back_to_search ($self) {
+# address of the search an action was chosen from. search_back is its page
+# and query, common?... or advanced?...; without it, the home page
+sub _search_url ($self) {
   my ($page, $query) = ( $self->param('search_back') // '' ) =~ /^(common|advanced)\?(.*)/s;
-  return $self->redirect_to( $self->url_for( ($page // '') eq 'advanced' ? 'advanced' : 'search_common' )
-			     ->query( Mojo::Parameters->new($query // '') ) );
+  return $self->url_for( ($page // '') eq 'advanced' ? 'advanced' : 'search_common' )
+    ->query( Mojo::Parameters->new($query // '') );
+}
+
+# after an action on a search result: the same search again
+sub _back_to_search ($self) { return $self->redirect_to( $self->_search_url ) }
+
+# 403 page for the action $what (delete, block, ...) on $dn, if the role
+# ranks below the one of its owner, see h_is_authorized; undef: go on
+sub _refuse ($self, $what, $dn, $tree = 0) {
+  return undef if $self->h_is_authorized($dn, $self->ldap, $tree);
+  $self->render(template => 'not_allowed', status => 403,
+		debug => { warn => [ "attempt to $what dn: $dn" ] });
+  return 1;
+}
+
+=head1 delete
+
+  POST /delete
+
+Delete the entry delete_dn, with delete_recursive everything below it
+too.
+
+If that is more than ldap.action.delete.confirm_above entries (10 if not
+set), or a root account is among them, nothing is deleted yet: a page
+tells how many there are and asks for the DN. It comes back here as
+confirm_dn. The value 0 asks always.
+
+=cut
+
+# what a delete of $dn takes away: number of entries, number of root
+# accounts, is the own one among them. undef and the failed search if it
+# can not be told
+sub _to_be_deleted ($self, $dn, $recursive) {
+  my @dns = ($dn);
+  if ( $recursive ) {
+    my $search = $self->ldap->search({ base => $dn, scope => 'sub', filter => '(objectClass=*)', attrs => [ '1.1' ] });
+    return ( undef, $search ) if $search->code;
+    @dns = map { $_->dn } $search->entries;
+  }
+  my $own = lc $self->session->{user_obj}->{dn};
+  return { entries  => scalar @dns,
+	   accounts => scalar( grep { lc($_) eq lc( $self->h_get_root_dn($_) // '' ) } @dns ),
+	   own      => scalar( grep { lc($_) eq $own } @dns ) };
 }
 
 sub delete ($self) {
@@ -120,11 +162,14 @@ sub delete ($self) {
 
   my $ldap = $self->ldap;
 
-  my $auth = $self->h_is_authorized($p->{delete_dn}, $ldap);
+  return if $self->_refuse(delete => $p->{delete_dn}, 1);
 
-  return $self->render(template => 'not_allowed', status => 403,
-		       debug => { warn => ['attempt to delete dn: ' . $p->{delete_dn}]})
-    unless $auth;
+  my $recursive = ( $p->{delete_recursive} // '' ) eq 'on';
+  my $above     = $self->{app}->{cfg}->{ldap}->{action}->{delete}->{confirm_above} // 10;
+  my ($what, $failed) = $self->_to_be_deleted($p->{delete_dn}, $recursive);
+  return $self->h_render_no_entry($failed, $p->{delete_dn}) unless $what;
+  return $self->render(template => 'protected/delete-confirm', dn => $p->{delete_dn}, what => $what, back => $self->_search_url)
+    if ( $what->{entries} > $above || $what->{accounts} ) && trim($p->{confirm_dn} // '') ne $p->{delete_dn};
 
   # for dot1x-eap-*** services, first we need modify relevant RADIUS group/profile
   my ($msg, $search_arg, $entry, @group);
@@ -145,8 +190,7 @@ sub delete ($self) {
   }
 
 
-  $msg = $ldap->delete($p->{delete_dn},
-			  exists $p->{delete_recursive} && $p->{delete_recursive} eq 'on' ? 1 : 0);
+  $msg = $ldap->delete($p->{delete_dn}, $recursive);
   push @{$debug{$msg->{status}}}, $msg->{message};
   $self->h_log(\%debug);
   $self->h_flash_debug(\%debug);	# for the page after the redirect
@@ -158,13 +202,22 @@ sub delete ($self) {
 
 =head1 moddn
 
-Rename the entry given by "DN" on the server.
+Rename the entry given by "DN" on the server. The role must allow to
+change the entry and the new entry above it. Without "new rdn" the entry
+keeps its name, without "new superior" its place.
 
 =cut
 
 sub moddn ($self) {
   my $par = $self->req->params->to_hash;
   # $self->h_log($par);
+  # an empty field: the name, the place stays as it is
+  $par->{$_} = trim($par->{$_} // '') foreach qw( newrdn newsuperior );
+  delete $par->{newsuperior} if $par->{newsuperior} eq '';
+  $par->{newrdn} = $1 if $par->{newrdn} eq '' && ( $par->{src_dn} // '' ) =~ /^((?:\\.|[^,\\])+)/s;
+
+  return if $self->_refuse(rename => $par->{src_dn}, 1);
+  return if $self->_refuse('move an entry to' => $par->{newsuperior});
 
   my $ldap = $self->ldap;
   my $msg = $ldap->moddn($par);
@@ -194,6 +247,7 @@ sub fire ($self) {
 
   return $self->render(template => 'protected/home') unless $p->{fire_dn};
   return $self->_own_account if $self->_is_own_account($p->{fire_dn});
+  return if $self->_refuse(fire => $p->{fire_dn}, 1);
 
   my $ldap = $self->ldap;
 
@@ -338,6 +392,7 @@ sub block ($self) {
 
   return $self->render(template => 'protected/home') unless $p->{block_dn};
   return $self->_own_account if $self->_is_own_account($p->{block_dn});
+  return if $self->_refuse(block => $p->{block_dn}, 1);
 
   my $ldap = $self->ldap;
 
@@ -404,7 +459,8 @@ sub block ($self) {
 
 =head1 ldif_import
 
-import LDIF record or file
+import LDIF record or file; if a record changes an entry the role may
+not change, nothing is written
 
 =cut
 
@@ -425,7 +481,8 @@ sub ldif_import ($self) {
 
   my $ldap = $self->ldap;
 
-  my $res = $ldap->ldif_read(defined $p->{file} && $p->{file} ne '' ? $p->{file} : $p->{ldif} );
+  my $res = $ldap->ldif_read(defined $p->{file} && $p->{file} ne '' ? $p->{file} : $p->{ldif},
+			     sub ($dn) { $self->h_is_authorized($dn, $ldap) } );
 
   $self->stash(debug => $res->{debug});
 
@@ -666,6 +723,9 @@ sub pwdgen ($self) {
   return $self->render( template => 'protected/tool/pwdgen', status => 403,
 			debug => { error => [ 'USERDEFINED is for the roles admin and coadmin only. Nothing is changed.' ] } )
     if ( $par->{pwd_alg} // '' ) eq 'alg-userdefined' && ! $self->is_role('admin,coadmin', {cmp => 'or'});
+
+  return if exists $par->{pwd_chg_dn} && ! exists $par->{pwd_vrf}
+    && $self->_refuse('set the password of' => $par->{pwd_chg_dn});
 
   # a new password would unblock the account (S25)
   if ( exists $par->{pwd_chg_dn} && ! exists $par->{pwd_vrf} && ! $self->is_role('admin,coadmin', {cmp => 'or'}) ) {
@@ -977,10 +1037,7 @@ sub modify ($self) {
   ##############################################
   # check for permissions to modify the object #
   ##############################################
-  my $auth = $self->h_is_authorized($p->{dn_to_modify});
-  # $self->h_log($auth);
-  return $self->render(template => 'not_allowed', status => 403,
-		       debug => { warn => ['attempt to modify dn: ' . $p->{dn_to_modify}]}) unless $auth;
+  return if $self->_refuse(modify => $p->{dn_to_modify});
 
   my $v = $self->validation;
   return $self->render(template => 'protected/tool/modify') unless $v->has_data;
@@ -1598,6 +1655,7 @@ sub profile_modify ($self) {
       }
     } $e->attributes;
     $dn = $e->dn;
+    return if $self->_refuse(modify => $dn);
   }
 
   # $self->h_log($from_ldap);
@@ -2064,6 +2122,7 @@ sub groups ($self) {
   if ( exists $p->{group} ) {
     $p->{group} = ref($p->{group}) eq 'ARRAY' ? $p->{group} : [ $p->{group} ];
   }
+  return if $self->_refuse('change the groups of' => $p->{dn_to_group});
   $self->h_log($self->h_get_rdn_val($p->{dn_to_group}));
   $self->stash( dn_to_group => $p->{dn_to_group} );
 
@@ -3297,7 +3356,7 @@ sub docker_registry_namespace ($self) {
 
     for ( my $i = 0; $i < scalar @$gr_cn; $i++ ) {
       my $g = {
-	       dn => sprintf("cn=%s,%s", escape_dn_value($ns_cn), $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group}),
+	       dn => sprintf("cn=%s,%s", escape_dn_value($gr_cn->[$i]), $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group}),
 	       attrs => {
 			 cn                   => $gr_cn->[$i],
 			 description          => $gr_description->[$i],
@@ -3431,7 +3490,7 @@ sub docker_registry_namespace ($self) {
 	unless (exists $submitted_groups{$gcn}) {
 	  my $del_dn = $ldap_groups{$gcn}->{dn};
 	  $self->h_log('DEBUG: here we delete: ' . $del_dn);
-	  my $msg = $ldap->del($del_dn);
+	  my $msg = $ldap->delete($del_dn);
 	  push @{$debug{$msg->{status}}}, "Deleted group $gcn: ", $msg->{message} if ref $msg;
 	}
       }
