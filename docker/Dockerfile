@@ -41,6 +41,8 @@ RUN cpan -T -i \
     Mojolicious::Plugin::Authorization \
     Mojolicious::Plugin::StaticCache \
     Mojolicious::Plugin::CHI \
+    Config::AST \
+    Config::Parser \
     Crypt::HSXKPasswd \
     CryptX \
     Crypt::X509 \
@@ -56,6 +58,7 @@ RUN cpan -T -i \
     Net::CIDR::Set \
     Net::DNS \
     Net::LDAP \
+    Text::Locus \
     Try::Tiny
 
 WORKDIR /

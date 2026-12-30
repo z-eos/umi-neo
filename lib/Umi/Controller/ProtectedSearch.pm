@@ -66,7 +66,7 @@ sub _by_ip ($self, $value) {
   # a netmask can only be compared here, and ipHostNumber has no SUBSTR
   # rule: get the values and ask for those that match
   my @attrs = ( 'umiOvpnCfgIroute', $net ? 'ipHostNumber' : () );
-  my $arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{dc}, attrs => \@attrs,
+  my $arg = { base => $self->{app}->{cfg}->{ldap}->{dc}, attrs => \@attrs,
 	      filter => sprintf('(|%s)', join '', map { "($_=*)" } @attrs) };
   my $ldap   = $self->ldap;
   my $search = $ldap->search($arg);
@@ -99,7 +99,7 @@ I<search_filter> is:
                     finds the iroute networks they are in too
     search_by_mac   a whole MAC address
   search_global   an LDAP filter (RFC 4515) with its parentheses,
-                  searched from ldap.base.dc
+                  searched from ldap.dc
   a DN            the same, searched from this DN; without a
                   search_filter all entries are shown
 
@@ -164,7 +164,7 @@ sub search_common  ($self) {
 	 $p->{search_base_case} eq 'search_by_email' ||
 	 $p->{search_base_case} eq 'search_by_jid'   ||
 	 $p->{search_base_case} eq 'search_by_telephone' )) {
-    $base = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
+    $base = $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base};
   } elsif ( defined $p->{'ldap_subtree'} && $p->{'ldap_subtree'} ne '' ) {
     $base = $p->{'ldap_subtree'};
     $sizelimit = 0;
@@ -176,25 +176,25 @@ sub search_common  ($self) {
     ? '*' : $p->{search_filter};
 
   if ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_global' ) {
-    $base = $self->{app}->{cfg}->{ldap}->{base}->{dc};
+    $base = $self->{app}->{cfg}->{ldap}->{dc};
     $filter = $filter_meta;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_email' ) {
     $filter = sprintf("|(mail=%s)(&(uid=%s)(authorizedService=mail@*))",
 		      $filter_meta, $filter_meta );
-    $base   = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
+    $base   = $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_jid' ) {
     $filter = sprintf("&(authorizedService=xmpp@*)(uid=%s)", $filter_meta =~ /\*/ ? $filter_meta : "*$filter_meta*");
-    $base   = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
+    $base   = $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_ip' ) {
     ($filter, $trouble) = $self->_by_ip($filter_meta);
-    $base   = $self->{app}->{cfg}->{ldap}->{base}->{dc};
+    $base   = $self->{app}->{cfg}->{ldap}->{dc};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_pgp' ) {
     $filter = sprintf("|(pgpCertID=%s)(pgpKeyID=%s)(pgpUserID=%s)",
 		      $filter_meta, $filter_meta, $filter_meta);
-    $base   = $self->{app}->{cfg}->{ldap}->{base}->{pgp};
+    $base   = $self->{app}->{cfg}->{ldap}->{object}->{pgp}->{base};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_mac' ) {
     my $mac = $self->h_macnorm({ mac => $filter_meta });
@@ -206,18 +206,18 @@ sub search_common  ($self) {
 		      $mac_dlm->{mac},
 		      $mac->{mac},
 		      $mac->{mac} );
-    $base   = $self->{app}->{cfg}->{ldap}->{base}->{dc};
+    $base   = $self->{app}->{cfg}->{ldap}->{dc};
     $p->{search_base_case} = $base;
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_name' ) {
-    $p->{search_base_case} = $base = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
+    $p->{search_base_case} = $base = $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base};
     $filter = sprintf("|(givenName=%s)(sn=%s)(uid=%s)(cn=%s)",
 		      $filter_meta, $filter_meta, $filter_meta, $filter_meta);
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_by_telephone' ) {
-    $p->{search_base_case} = $base = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
+    $p->{search_base_case} = $base = $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base};
     $filter = sprintf("|(telephoneNumber=%s)(mobile=%s)(homePhone=%s)",
 		      $filter_meta, $filter_meta, $filter_meta);
   } elsif ( exists $p->{search_base_case} && $p->{search_base_case} eq 'search_base' &&
-	    $p->{search_base_case} eq $self->{app}->{cfg}->{ldap}->{base}->{org} ) {
+	    $p->{search_base_case} eq $self->{app}->{cfg}->{ldap}->{object}->{org}->{base} ) {
     # SPECIAL CASE: we wanna each user (except admins) be able to see only org/s he belongs to
     $filter = $p->{'search_filter'} ne '' ? $p->{'search_filter'} : 'objectClass=*';
     $base   = $p->{search_base_case};
@@ -340,7 +340,7 @@ sub _render_result ($self, $template, $p, $search_arg, $found) {
 
   my %groups;			# gidNumber => cn
   if ( grep { $_->exists('gidNumber') } @entries ) {
-    my $arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{group},
+    my $arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{group}->{base},
 		filter => '(cn=*)', scope => 'one', attrs => [qw(cn gidNumber)] };
     my $s = $self->ldap->search($arg);
     $self->h_log( $self->{app}->h_ldap_err($s, $arg) ) if $s->code;
@@ -372,9 +372,9 @@ sub _render_result ($self, $template, $p, $search_arg, $found) {
 sub _looks ($self, @entries) {
   my $cf   = $self->{app}->{cfg}->{ldap};
   my $ldap = $self->ldap;
-  my %x = ( people      => $cf->{base}->{acc_root},
+  my %x = ( people      => $cf->{object}->{acc_root}->{base},
 	    accesslog   => $cf->{accesslog},
-	    blocked_gid => $cf->{defaults}->{group}->{blocked}->{gidnumber},
+	    blocked_gid => $cf->{object}->{acc_root}->{group}->{blocked}->{gidnumber},
 	    now         => strftime('%Y%m%d%H%M%S', gmtime) );
   my $search = sub ($arg) {
     my $m = $ldap->search($arg);
@@ -406,7 +406,7 @@ sub _looks ($self, @entries) {
   my %server;
   my $server = sub ($svc) {
     return $server{$svc} if exists $server{$svc};
-    my $e = $search->({ base => $cf->{base}->{ovpn}, filter => sprintf('(authorizedService=%s)', escape_filter_value($svc)),
+    my $e = $search->({ base => $cf->{object}->{ovpn}->{base}, filter => sprintf('(authorizedService=%s)', escape_filter_value($svc)),
 			attrs => [ 'userCertificate;binary' ] })->()->entry;
     return $server{$svc} = $e && $e->exists('userCertificate;binary')
       ? $self->h_cert_info({ cert => $e->get_value('userCertificate;binary') }) : undef;
@@ -415,7 +415,7 @@ sub _looks ($self, @entries) {
     my $wrong_ca;
     if ( $e->dn =~ /,authorizedService=(ovpn@[^,]+)/i ) {
       my $svc = $1;
-      $wrong_ca = sub ($cert) { _other_ca($server->($svc), $self->h_cert_info({ cert => $cert })) };
+      $wrong_ca = sub ($cert) { Umi::SearchLook::other_ca($server->($svc), $self->h_cert_info({ cert => $cert })) };
     }
     return Umi::SearchLook::look($e, { %x, wrong_ca => $wrong_ca,
 				       blocked => $blocked{ lc( $self->h_get_root_dn($e->dn) // '' ) } });
@@ -446,19 +446,6 @@ sub _dn_to_filter ($self, $v) {
   return escape_filter_value( $v =~ s/\\([0-9a-f]{2}|.)/length $1 == 2 ? chr hex $1 : $1/gier );
 }
 
-# are two certificates (h_cert_info) from different CAs: by the serial
-# number of the CA, or by its key if a certificate does not have the first.
-# h_cert_info calls the serial number 'AKI keyid' and the key 'AKI serial',
-# and has a hash instead of a value that is missing
-sub _other_ca ($one, $two) {
-  foreach my $k ('AKI keyid', 'AKI serial') {
-    my ($a, $b) = map { ( $_ // {} )->{$k} } $one, $two;
-    next if grep { ! defined || ref } $a, $b;
-    return $a ne $b;
-  }
-  return 0;
-}
-
 =head1 advanced
 
   GET|POST /search/advanced
@@ -467,7 +454,7 @@ The form of the advanced search and, if there is what to search for, its
 result.
 
   search_filter   an LDAP filter
-  base_dn         DN to search from, ldap.base.dc by default
+  base_dn         DN to search from, ldap.dc by default
   search_scope    sub, children, one or base
   show_attr       attributes to show, comma separated; all by default
   order_by        attributes to sort by, comma separated; by DN by default
@@ -513,7 +500,7 @@ sub advanced ($self) {
 
     $scope = 'sub';
   } else {
-    $base   = $p->{base_dn} // $self->{app}->{cfg}->{ldap}->{base}->{dc};
+    $base   = $p->{base_dn} // $self->{app}->{cfg}->{ldap}->{dc};
     $filter = $p->{search_filter};
     $scope  = $p->{search_scope};
   }
@@ -556,19 +543,19 @@ sub advanced ($self) {
   GET|POST /project[/:proj]
 
 The project page: one project, or all of them (I<proj> C<*> or C<all>).
-Each project is read from its entry under ldap.base.project and the
+Each project is read from its entry under ldap.object.project.base and the
 subtree below it:
 
   cn=PROJ,ou=Project            the project
   ou=teams,cn=PROJ,...          teams: posixGroups, RDN cn = role
-                                (icon and title: ui.project.team.roles)
+                                (icon and title: ldap.object.project.role)
   cn=repository,cn=PROJ,...     labeledURI links
 
 plus the team members' root accounts and, for admin and coadmin, the
 machines whose grayAssociatedProject is PROJ or PROJ:ENV, listed by
 environment (alphabetically, those without one last), then by name; a
 machine in two environments of a project is listed under each. The legacy
-ldap.base.project_groups is not read.
+ldap.object.project_groups.base is not read.
 
 A fixed number of searches, whatever the number of projects, made with
 the logged-in user's credentials; nothing is cached.
@@ -582,17 +569,17 @@ sub search_projects  ($self) {
 
   my $ldap = $self->ldap;
   my $cf    = $self->{app}->{cfg}->{ldap};
-  my $pbase = $cf->{base}->{project};
+  my $pbase = $cf->{object}->{project}->{base};
 
   my $filter;
   if ($proj eq 'all') {
     $filter = '(cn=*)';
   } elsif ($proj eq 'disabled') {
     $filter = sprintf("(&(uid=*)(gidNumber=%s))",
-		      $cf->{defaults}->{group}->{blocked}->{gidnumber});
+		      $cf->{object}->{acc_root}->{group}->{blocked}->{gidnumber});
   } elsif ($proj eq 'active') {
     $filter = sprintf("(&(uid=*)(!(gidNumber=%s)))",
-		      $cf->{defaults}->{group}->{blocked}->{gidnumber});
+		      $cf->{object}->{acc_root}->{group}->{blocked}->{gidnumber});
   } elsif ($proj ne '') {
     # typed in the HR search bar: a search, kept as typed (S9)
     $filter = sprintf("(cn=%s)", $proj);
@@ -624,7 +611,7 @@ sub search_projects  ($self) {
   if (@project_names) {
     my $sub = $find->({ base => $bulk ? $pbase : sprintf("cn=%s,%s", escape_dn_value($project_names[0]), $pbase), scope => 'sub' })->as_struct;
     foreach my $dn (keys %$sub) {
-      # walk up to the entry right under ldap.base.project; legacy
+      # walk up to the entry right under ldap.object.project.base; legacy
       # ou=group,ou=Project and anything else not a project is skipped
       my ($top, $up) = ($dn, $parent->($dn));
       ($top, $up) = ($up, $parent->($up)) while defined $up && $norm->($up) ne $norm->($pbase);
@@ -645,7 +632,7 @@ sub search_projects  ($self) {
   my %acc_of;			# uid => { dn => attrs }
   my @uids = sort keys %members;
   while ( my @chunk = splice @uids, 0, 50 ) {
-    my $acc = $find->({ base => $cf->{base}->{acc_root}, scope => 'one',
+    my $acc = $find->({ base => $cf->{object}->{acc_root}->{base}, scope => 'one',
 			filter => '(|' . join('', map { sprintf '(uid=%s)', escape_filter_value($_) } @chunk) . ')',
 			attrs => [qw(uid cn gecos givenName sn telephoneNumber mobile mail jpegPhoto)] })->as_struct;
     $acc_of{ $acc->{$_}->{uid}->[0] // '' }->{$_} = $acc->{$_} foreach keys %$acc;
@@ -664,7 +651,7 @@ sub search_projects  ($self) {
     my $mf = $bulk ? '(grayAssociatedProject=*)'
       : sprintf('(|(grayAssociatedProject=%s)(grayAssociatedProject=%s:*))',
 		(escape_filter_value($project_names[0])) x 2);
-    my $m = $find->({ base => $cf->{base}->{machines}, filter => $mf, attrs => ['*'] })->as_struct;
+    my $m = $find->({ base => $cf->{object}->{machines}->{base}, filter => $mf, attrs => ['*'] })->as_struct;
     my %lc_name = map { (lc($_) => $_) } @project_names;
     foreach my $dn (keys %$m) {
       foreach my $v (@{$m->{$dn}->{grayassociatedproject} // []}) {
@@ -679,7 +666,7 @@ sub search_projects  ($self) {
 
   $self->stash( entries => $entries,
 		base_proj => $pbase,
-		base_acc => $cf->{base}->{acc_root} );
+		base_acc => $cf->{object}->{acc_root}->{base} );
   $self->render( template => 'protected/search/projects' );
 }
 

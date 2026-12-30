@@ -14,6 +14,7 @@ our @EXPORT_OK = qw(
 		     RE
 		     SARGON
 		     TRANSLIT
+		     TRANSLIT_UK
 		     UMIAUTH
 		     UMIOVPNADDDEVOS
 		     UMIOVPNADDDEVTYPE
@@ -558,6 +559,22 @@ use constant {
 				    4096 => '4096 - LDAP_SYNC_REFRESH_REQUIRED',
 				   },
 		      },
+	      # official transliteration of Ukrainian names: Cabinet of Ministers of
+	      # Ukraine, resolution 55, 2010-01-27. Letter => at the start of a word,
+	      # and elsewhere if that differs. зг is zgh: see h_translit_name
+	      TRANSLIT_UK => {
+			      'а' => [ 'a', 'a' ], 'б' => [ 'b', 'b' ], 'в' => [ 'v', 'v' ],
+			      'г' => [ 'h', 'h' ], 'ґ' => [ 'g', 'g' ], 'д' => [ 'd', 'd' ],
+			      'е' => [ 'e', 'e' ], 'є' => [ 'ye', 'ie' ], 'ж' => [ 'zh', 'zh' ],
+			      'з' => [ 'z', 'z' ], 'и' => [ 'y', 'y' ], 'і' => [ 'i', 'i' ],
+			      'ї' => [ 'yi', 'i' ], 'й' => [ 'y', 'i' ], 'к' => [ 'k', 'k' ],
+			      'л' => [ 'l', 'l' ], 'м' => [ 'm', 'm' ], 'н' => [ 'n', 'n' ],
+			      'о' => [ 'o', 'o' ], 'п' => [ 'p', 'p' ], 'р' => [ 'r', 'r' ],
+			      'с' => [ 's', 's' ], 'т' => [ 't', 't' ], 'у' => [ 'u', 'u' ],
+			      'ф' => [ 'f', 'f' ], 'х' => [ 'kh', 'kh' ], 'ц' => [ 'ts', 'ts' ],
+			      'ч' => [ 'ch', 'ch' ], 'ш' => [ 'sh', 'sh' ], 'щ' => [ 'shch', 'shch' ],
+			      'ь' => [ '', '' ], 'ю' => [ 'yu', 'iu' ], 'я' => [ 'ya', 'ia' ],
+			     },
 	      TRANSLIT => {
 			   # Russian Cyrillic
 			   'А' => 'A',   'а' => 'a',

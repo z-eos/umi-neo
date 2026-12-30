@@ -1,7 +1,7 @@
 %# -*- mode: web; eval: (follow-mode) -*-
 
 % my $menu = app->{cfg}->{ui}->{menu};
-% my @items = Umi::SearchLook::items($e, $kind, $menu, { role => session('role'), project => app->{cfg}->{ldap}->{base}->{project} });
+% my @items = Umi::SearchLook::items($e, $kind, $menu, { role => session('role'), project => app->{cfg}->{ldap}->{object}->{project}->{base} });
 
 <div class="dropdown float-left">
   <button class="btn btn-link" type="button"

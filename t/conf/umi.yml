@@ -13,8 +13,6 @@ secrets:
 session:
   expiration: 86400
   secure: 0   # tests talk plain HTTP
-jwt:
-  secret: test-jwt-secret
 debug:
   log_level: fatal
   level: 0
@@ -23,177 +21,174 @@ remap_env: 1
 ldap:
   conn:
     host: ldap.test
-    options:
-      timeout: 120
-      async: 1
-      onerror: warn
-      debug: 0
     management:
       # ro credentials
       binddn: cn=umi-ro,ou=bind,ou=system,dc=example,dc=org
       bindpw: test-bind-pw
-      healthcheck_dn: dc=example,dc=org
-      healthcheck_attr: o
-      healthcheck_value: 'Example Org'
-      cidr_allowed:
-        - 127.0.0.1
-        - 192.0.2.0/24
-  defaults:
-    ldif:
-      # options are all options "new" in Net::LDAP::LDIF allows
-      onerror: warn
-      sort: 1
-      version: 1
-      wrap: 30
-
-    # this `attrs` item stays for attributes array for search request
-    # to retrieve the default and additional attributes, use `'*', attr1, ...`.
-    # to retrieve no attributes (only DNs of matching entries), use `'1.1'`
-    attrs:
-      - "*"
-      - createTimestamp
-      - creatorsName
-      - entryCSN
-      - entryDN
-      - entryExpireTimestamp
-      - entryTtl
-      - entryUUID
-      - modifiersName
-      - modifyTimestamp
-    deref: 'never'
-    filter: '(objectClass=*)'
-
-    # lowest uidNumber of root accounts and lowest gidNumber of groups:
-    # a new entry gets the largest existing number + 1, but not less
-    # than this. Default 10000. Services have their own uidNumberShift
-    # (authorizedService.*), required when their objectClasses need a
-    # uidNumber; all posixGroups share one gidNumber sequence.
-    uidNumberShift: 10000
-    gidNumberShift: 10000
-
-    group:
-      blocked:
-        gidnumber: 10198
-        cn: disabled
-        col: danger
-        ico: fa-user-xmark
-      occasional:
-        gidnumber: 10040
-        cn: guest
-        col: warning
-        ico: fa-user-clock
-      onboardee:
-        gidnumber: 10001
-        cn: nxconboarding
-        col: info
-        ico: fa-person-circle-question
-
-    scope: 'sub'
-    sizelimit: 0
-    timelimit: 0
-    typesonly: 0
-
-    rdn: uid
-    attr:
-      associatedDomain:
-        - .example.org
+      healthcheck:
+        dn: dc=example,dc=org
+        attr: o
+        value: 'Example Org'
+  dc: 'dc=example,dc=org'
+  accesslog: 'cn=accesslog'
+  action:
+    search:
+      # this `attrs` item stays for attributes array for search request
+      # to retrieve the default and additional attributes, use `'*', attr1, ...`.
+      # to retrieve no attributes (only DNs of matching entries), use `'1.1'`
+      attrs:
+        - "*"
+        - createTimestamp
+        - creatorsName
+        - entryCSN
+        - entryDN
+        - entryExpireTimestamp
+        - entryTtl
+        - entryUUID
+        - modifiersName
+        - modifyTimestamp
+      deref: 'never'
+      filter: '(objectClass=*)'
+      scope: 'sub'
+      sizelimit: 0
+      timelimit: 0
+    # a delete of more entries than this, or of a root account, asks for the DN
+    delete:
+      confirm_above: 10
+  object:
+    acc_root:
+      base: 'ou=People,dc=example,dc=org'
+      objectClass:
+        - grayAccount
+        - inetLocalMailRecipient
+        - inetOrgPerson
+        - organizationalPerson
+        - person
+        - posixAccount
+        - umiUser
+      # lowest uidNumber of root accounts and lowest gidNumber of groups:
+      # a new entry gets the largest existing number + 1, but not less
+      # than this. Default 10000. Services have their own uidNumberShift
+      # (authorizedService.*), required when their objectClasses need a
+      # uidNumber; all posixGroups share one gidNumber sequence.
+      uidNumberShift: 10000
+      group:
+        blocked:
+          gidnumber: 10198
+          cn: disabled
+          col: danger
+          ico: fa-user-xmark
+        occasional:
+          gidnumber: 10040
+          cn: guest
+          col: warning
+          ico: fa-user-clock
+        onboardee:
+          gidnumber: 10001
+          cn: nxconboarding
+          col: info
+          ico: fa-person-circle-question
       jpegPhoto:
-        stub: 'user-6-128x128.jpg'
         max_size: 51200
         max_side: 300
         quality: 87
-      gidNumber:
-        acc_root: 10000
-        onboarding: 10001
-      homeDirectory:
-        val: /home/
-      loginShell:
-        val: /bin/sh
-  accesslog: 'cn=accesslog'
-  # a delete of more entries than this, or of a root account, asks for the DN
-  action:
-    delete:
-      confirm_above: 10
-  base:
-    dc: 'dc=example,dc=org'
-    acc_root: 'ou=People,dc=example,dc=org'
-    acc_svc_branch: 'ou=People,dc=example,dc=org'
-    acc_svc_common: 'ou=People,dc=example,dc=org'
-    alias: 'ou=alias,dc=example,dc=org'
-    dhcp: 'ou=DHCP,dc=example,dc=org'
-    docker_registry_group: 'ou=Group,ou=DockerRegistry,dc=example,dc=org'
-    docker_registry_namespace: 'ou=Namespace,ou=DockerRegistry,dc=example,dc=org'
-    gitacl: 'ou=GitACL,dc=example,dc=org'
-    group: 'ou=group,dc=example,dc=org'
-    inventory: 'ou=hw,ou=Inventory,dc=example,dc=org'
-    machines: 'ou=machines,dc=example,dc=org'
-    mta: 'ou=Sendmail,dc=example,dc=org'
-    netgroup: 'ou=Netgroups,dc=example,dc=org'
-    org: 'ou=Organizations,dc=example,dc=org'
-    ovpn: 'ou=OpenVPN,dc=example,dc=org'
-    people: 'ou=People,dc=example,dc=org'
-    pgp: 'ou=Keys,ou=PGP,dc=example,dc=org'
-    project: 'ou=Project,dc=example,dc=org'
-    project_groups: 'ou=group,ou=Project,dc=example,dc=org'
-    rad_groups: 'ou=groups,ou=RADIUS,dc=example,dc=org'
-    rad_profiles: 'ou=profiles,ou=RADIUS,dc=example,dc=org'
-    sargon: 'ou=sargon,dc=example,dc=org'
-    sudo: 'ou=SUDOers,dc=example,dc=org'
-    system_bind: 'ou=bind,ou=system,dc=example,dc=org'
-    system_group: 'ou=group,ou=system,dc=example,dc=org'
-    system_role: 'ou=roles,ou=group,ou=system,dc=example,dc=org'
-    system_priv: 'ou=privileges,ou=group,ou=system,dc=example,dc=org'
-  objectClass:
-    acc_root:
-      - grayAccount
-      - inetLocalMailRecipient
-      - inetOrgPerson
-      - organizationalPerson
-      - person
-      - posixAccount
-      - umiUser
     acc_svc_branch:
-      - account
-      - authorizedServiceObject
-      - domainRelatedObject
+      objectClass:
+        - account
+        - authorizedServiceObject
+        - domainRelatedObject
     acc_svc_common:
-      - authorizedServiceObject
-      - domainRelatedObject
-      - inetOrgPerson
-      - posixAccount
-      - shadowAccount
-    docker_registry_group:
-      - ostiariusGroup
-    docker_registry_namespace:
-      - ostiariusNamespace
-    gitacl:
-      - gitACL
-    group:
-      - posixGroup
+      rdn: uid
+    alias:
+      base: 'ou=alias,dc=example,dc=org'
     dhcp:
-      - dhcpHost
-      - uidObject
+      base: 'ou=DHCP,dc=example,dc=org'
+    docker_registry_group:
+      base: 'ou=Group,ou=DockerRegistry,dc=example,dc=org'
+      objectClass:
+        - ostiariusGroup
+    docker_registry_namespace:
+      base: 'ou=Namespace,ou=DockerRegistry,dc=example,dc=org'
+      objectClass:
+        - ostiariusNamespace
+    gitacl:
+      base: 'ou=GitACL,dc=example,dc=org'
+    group:
+      base: 'ou=group,dc=example,dc=org'
+      objectClass:
+        - posixGroup
+      gidNumberShift: 10000
+    inventory:
+      base: 'ou=hw,ou=Inventory,dc=example,dc=org'
     machines:
-      - domainRelatedObject
-      - grayMachine
-      - uidObject
-    matrix:
-      - simpleSecurityObject
-      - uidObject
+      base: 'ou=machines,dc=example,dc=org'
+      objectClass:
+        - domainRelatedObject
+        - grayMachine
+        - uidObject
+    mta:
+      base: 'ou=Sendmail,dc=example,dc=org'
     netgroup:
-      - nisNetgroup
+      base: 'ou=Netgroups,dc=example,dc=org'
+      objectClass:
+        - nisNetgroup
     org:
-      - domainRelatedObject
-      - organizationalUnit
+      base: 'ou=Organizations,dc=example,dc=org'
+    ovpn:
+      base: 'ou=OpenVPN,dc=example,dc=org'
+    pgp:
+      base: 'ou=Keys,ou=PGP,dc=example,dc=org'
     project:
-      - domainRelatedObject
-      - organizationalRole
+      base: 'ou=Project,dc=example,dc=org'
+      objectClass:
+        - domainRelatedObject
+        - organizationalRole
+      role:
+        back:
+          ico: fa-flask-vial
+          title: BackEnd
+        cs:
+          ico: fa-headset
+          title: "Customer Support"
+        devops:
+          ico: fa-user-doctor
+          title: DevOps
+        front:
+          ico: fa-palette
+          title: FrontEnd
+        pm:
+          ico: fa-person-military-pointing
+          title: "Project Managers"
+        qa:
+          ico: fa-bug-slash
+          title: "Quality Assurance"
+        tl:
+          ico: fa-person-through-window
+          title: "Team Leads"
     project_groups:
-      - posixGroup
+      base: 'ou=group,ou=Project,dc=example,dc=org'
+      objectClass:
+        - posixGroup
+    rad_groups:
+      base: 'ou=groups,ou=RADIUS,dc=example,dc=org'
+    rad_profiles:
+      base: 'ou=profiles,ou=RADIUS,dc=example,dc=org'
     sargon:
-      - sargonACL
+      base: 'ou=sargon,dc=example,dc=org'
+      objectClass:
+        - sargonACL
     sudo:
-      - sudoRole
+      base: 'ou=SUDOers,dc=example,dc=org'
+      objectClass:
+        - sudoRole
+    system_bind:
+      base: 'ou=bind,ou=system,dc=example,dc=org'
+    system_group:
+      base: 'ou=group,ou=system,dc=example,dc=org'
+    system_role:
+      base: 'ou=roles,ou=group,ou=system,dc=example,dc=org'
+    system_priv:
+      base: 'ou=privileges,ou=group,ou=system,dc=example,dc=org'
   err:
     0: '<div class="alert alert-success" role="alert"><i class="fas fa-info-circle fa-lg"></i>&nbsp;<b>Your request returned no result. Try to change query parameter/s.</b></div>'
     50: 'Do not panic! This situation needs your security officer and system administrator attention, please contact them to solve the issue.'
@@ -202,11 +197,10 @@ ldap:
     # add/modify forms for services are expecting these settings
     ## service-name:
     ##   auth:            --- whether a password necessary
-    ##   delim_mandatory: --- wheather login delimeter used like
-    ##                        for logins with domain part
+    ##   login_delim:     --- the login has to contain it, as @ in
+    ##                        a login with domain part
     ##   descr:           --- description
     ##   disabled:        --- enabled or disabled
-    ##   login_delim:     --- the very delimiter like '@'
     ##   homeDirectory_prefix:
     ##   gidNumber:
     ##   icon:            --- fontawesome class 'fa-solid fa-...'
@@ -214,7 +208,6 @@ ldap:
     ##                        like 'login,login_complex,password1,password2'
     ##                        if original LDAP attribute is binary like `XXXX;binary`
     ##                        then `;` must be changed to `_`
-    ##   data_relation:   --- which field data_fields are bound to, like 'passw'
     ##   attr             --- mandatory attributes of objectClasses and
     ##                        sup classes of theirs
     ##     attr:          --- attributes and values which can contain
@@ -229,11 +222,9 @@ ldap:
         - login
         - userPassword
         - description
-      data_relation: "passw"
-      delim_mandatory: 1
+      login_delim: '@'
       descr: "Email Account"
       disabled: 0
-      login_delim: "@"
       icon: "fa-solid fa-envelope"
       # WARNING: here must be present all of attributes used by email software stack
       # absent attributes here must be mentioned in ldap {} section of mailutils.conf
@@ -257,18 +248,15 @@ ldap:
     xmpp:
       uidNumberShift: 40000   # temporary, until xmpp needs no uidNumber
       auth: 1
-      delim_mandatory: 1
+      login_delim: '@'
       descr: "XMPP Account"
       disabled: 0
-      login_delim: "@"
-      jpegPhoto_noavatar: "/assets/images/avatar-xmpp.png"
       icon: "fa-solid fa-lightbulb"
       data_fields:
         - associatedDomain
         - login
         - userPassword
         - description
-      data_relation: "passw"
       attr:
         cn:  "%login%"
         homeDirectory: "/home/nonexistent"
@@ -293,7 +281,6 @@ ldap:
         - login
         - userPassword
         - description
-      data_relation: "passw"
       attr:
         gidNumber: 10113
         objectClass:
@@ -313,7 +300,6 @@ ldap:
         - radiusGroupName
         - radiusProfileDn
         - description
-      data_relation: "dot1x"
       attr:
         cn: "%uid%"
         objectClass:
@@ -336,7 +322,6 @@ ldap:
         - radiusProfileDn
         - userCertificate_binary
         - description
-      data_relation: "dot1x-eap-tls"
       attr:
         cn: "%cn%"
         umiUserCertificateSn: "%umiUserCertificateSn%"
@@ -396,13 +381,11 @@ ldap:
       descr: "GitLab Account"
       disabled: 0
       icon: "fa-brands fa-gitlab"
-      login_delim: "@"
       data_fields:
         - associatedDomain
         - login
         - userPassword
         - description
-      data_relation: "passw"
       attr:
         cn: "%cn%"
         mailLocalAddress: "%mailLocalAddress%"
@@ -429,13 +412,11 @@ ldap:
       descr: "Web Account"
       disabled: 0
       icon: "fa-solid fa-globe-europe"
-      login_delim: "@"
       data_fields:
         - associatedDomain
         - login
         - userPassword
         - description
-      data_relation: "passw"
       attr:
         cn: "%gecos%"
         objectClass:
@@ -461,7 +442,6 @@ ldap:
         - login
         - userPassword
         - description
-      data_relation: "passw"
     ssh-acc:
       auth: 1
       data_fields:
@@ -473,11 +453,9 @@ ldap:
         - homeDirectory
         - loginShell
         - description
-      data_relation: "sshacc"
       descr: "SSH Account"
       disabled: 0
       last_num_filter: "(&(uid=*)(authorizedService=ssh-acc@*))"
-      login_delim: "_"
       uidNumberShift: 30000   # lowest uidNumber for this service
       icon: "fa-solid fa-terminal"
       attr:
@@ -500,6 +478,29 @@ ldap:
       descr: "GPG key"
       disabled: 1
       icon: "fa-solid fa-key"
+
+onboarding:
+  services:
+    gitlab:
+      svc: gitlab
+      fqdn:
+        - gitlab.example.org
+      icon: "fa-brands fa-gitlab"
+    docker:
+      svc: web
+      fqdn:
+        - tools.example.org
+      icon: "fa-brands fa-docker"
+    jenkins:
+      svc: web
+      fqdn:
+        - jenkins.example.org
+      icon: "fa-brands fa-jenkins"
+    ssh-acc:
+      svc: "ssh-acc"
+      fqdn:
+        - .example.org
+      icon: "fa-solid fa-terminal"
 
 tool:
   dns:
@@ -542,9 +543,6 @@ tool:
     #   lib/Umi/Helpers/Common.pm helper pwdgen
     #   templates/protected/tool/pwdgen.html.ep
     pnum: 1
-    sha: # look Digest::SHA
-      alg: 1
-      salt: test-salt
 
     xk:
       # POD Crypt::HSXKPasswd -> MODULE CONFIGURATION
@@ -576,17 +574,9 @@ tool:
 
       preset_default: 'XKCD'
 
-      allow_accents: 0
       word_length_min: 4
       word_length_max: 13
       # num_words: 5
-      case_transform: RANDOM
-      padding_characters_before: 0
-      padding_characters_after: 0
-      padding_digits_before: 0
-      padding_digits_after: 0
-      padding_type: NONE
-      separator_character: '-'
 
       num_words:
         val: 5
@@ -594,16 +584,9 @@ tool:
         max: 15
 
       d_padd:
-        min: 0
         max: 5
       s_padd:
-        min: 0
         max: 5
-        type:
-          - NONE
-          - FIXED
-          - ADAPTIVE
-        type_default: NONE
 
       symbol_alphabet:
         - '!'
@@ -626,25 +609,19 @@ tool:
         - ';'
 
   ssh:
-    type: qr/ssh-rsa|ssh-dss|ssh-ed25519|ecdsa-\S+/
-    id: "[a-zA-Z_][a-zA-Z0-9_-]+"
-    base64: "[A-Za-z0-9+/]"
     comment: "by umi for"
+    key_type: Ed25519
   gpg:
     expire: '2y'
     comment: 'by umi'
-    type:
-      1: 'RSA'
-      22: 'ed25519'
+    key_type: eddsa
+  ldif:
+    # options are all options "new" in Net::LDAP::LDIF allows
+    onerror: warn
+    sort: 1
+    version: 1
+    wrap: 30
 
-  translit:
-    default: 'GOST 7.79 UKR'
-    tables:
-      - 'ISO 9'
-      - 'DIN 1460 RUS'
-      - 'DIN 1460 UKR'
-      - 'GOST 7.79 RUS'
-      - 'GOST 7.79 UKR'
 
 ui:
   cdn: 1
@@ -706,32 +683,6 @@ ui:
         disabled: 'disabled'
         enabled: 'enabled'
 
-  onboarding:
-    services:
-      gitlab:
-        svc: gitlab
-        fqdn:
-          - gitlab.example.org
-        icon: "fa-brands fa-gitlab"
-      docker:
-        svc: web
-        fqdn:
-          - tools.example.org
-        icon: "fa-brands fa-docker"
-      jenkins:
-        svc: web
-        fqdn:
-          - jenkins.example.org
-        icon: "fa-brands fa-jenkins"
-      ssh-acc:
-        svc: "ssh-acc"
-        fqdn:
-          - .example.org
-        icon: "fa-solid fa-terminal"
-    keys:
-      - gpg
-      - ssh
-
   # sidebar elements state
   sidebar:
     new:
@@ -739,7 +690,6 @@ ui:
       docker-registry: 1
       group: 1
       netgroup: 1
-      org: 1
       project: 1
       sargon: 1
       sudo: 1
@@ -920,89 +870,46 @@ ui:
       col: text-info
       ico: fa-address-card
 
-  # project page structure
-  project:
-    team:
-      roles:
-        back:
-          ico: fa-flask-vial
-          title: BackEnd
-        cs:
-          ico: fa-headset
-          title: "Customer Support"
-        devops:
-          ico: fa-user-doctor
-          title: DevOps
-        front:
-          ico: fa-palette
-          title: FrontEnd
-        pm:
-          ico: fa-person-military-pointing
-          title: "Project Managers"
-        qa:
-          ico: fa-bug-slash
-          title: "Quality Assurance"
-        tl:
-          ico: fa-person-through-window
-          title: "Team Leads"
-
   # html form fields ('ph' is for placeholder)
   form_fields:
     description:
       type: 'textarea'
       ph: ''
     associatedDomain:
-      type: 'select'
       ph: ''
     homeDirectory:
-      type: 'text'
       title: 'Absolute path to home directory'
-      ph: ''
+      ph: /home/
     login:
-      type: 'text'
       ph: ''
     loginShell:
-      type: 'text'
       title: 'Absolute path to login shell'
-      ph: ''
+      ph: /bin/sh
     umiOvpnAddStatus:
-      type: 'select'
       ph: ''
     umiOvpnCfgConfig:
-      type: 'text'
       ph: ''
     umiOvpnAddDevMake:
-      type: 'text'
       ph: ''
     umiOvpnAddDevModel:
-      type: 'text'
       ph: ''
     umiOvpnAddDevOS:
-      type: 'select'
       ph: ''
     umiOvpnAddDevOSVer:
-      type: 'text'
       ph: ''
     umiOvpnCfgIfconfigPush:
-      type: 'text'
       ph: ''
     umiOvpnCfgIroute:
-      type: 'text'
       ph: ''
     umiOvpnCfgPush:
-      type: 'text'
       ph: ''
     umiOvpnAddDevType:
-      type: 'select'
       ph: ''
     userPassword:
-      type: 'text'
       ph: ''
     radiusGroupName:
-      type: 'select'
       ph: ''
     radiusProfileDn:
-      type: 'select'
       ph: ''
     sshKeyFile:
       type: 'file'
@@ -1011,7 +918,6 @@ ui:
       type: 'textarea'
       ph: 'ssh-rsa AAAAB3Nza ... sdfKg my key @ my host'
     status:
-      type: 'select'
       ph: ''
     userCertificate:
       type: 'file'

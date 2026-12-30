@@ -9,7 +9,12 @@ use Test::More;
 use lib 't/lib';
 use Test::Umi qw( fake_ldap );
 
-my $t   = Test::Umi->new;
+# secrets that Umi itself does not read any more: an old umi.yml may still
+# have them
+my $t   = Test::Umi->new(config => sub ($cfg) {
+  $cfg->{jwt} = { secret => 'test-jwt-secret' };
+  $cfg->{tool}->{pwdgen}->{sha} = { alg => 1, salt => 'test-salt' };
+});
 my $cfg = $t->app->cfg;
 
 subtest 'h_cfg_redacted' => sub {
@@ -19,7 +24,7 @@ subtest 'h_cfg_redacted' => sub {
   is $r->{jwt}->{secret}, '***', 'jwt secret';
   is $r->{tool}->{pwdgen}->{sha}->{salt}, '***', 'password salt';
   is ref $r->{ui}, ref $cfg->{ui}, 'other branches kept';
-  is $r->{ldap}->{base}->{dc}, $cfg->{ldap}->{base}->{dc}, 'other values kept';
+  is $r->{ldap}->{dc}, $cfg->{ldap}->{dc}, 'other values kept';
 
   my $d = $t->app->build_controller->h_cfg_redacted({
     a => { password => { act => '/tool/pwdgen' }, api_key => 'k', userPassword => '%uid%' },

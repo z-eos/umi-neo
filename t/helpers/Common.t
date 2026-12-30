@@ -52,10 +52,19 @@ SKIP: {
   skip 'ssh-keygen not found', 1 unless File::Which::which('ssh-keygen');
   $k = $t->app->h_keygen_ssh;
   like $k->{public}, qr/^ssh-ed25519 /, '[h_keygen_ssh]: ' . $k->{public};
+  local $t->app->cfg->{tool}->{ssh}->{key_type} = 'ECDSA256';
+  like $t->app->h_keygen_ssh->{public}, qr/^ecdsa-sha2-nistp256 /, '[h_keygen_ssh]: tool.ssh.key_type';
+  like $t->app->h_keygen_ssh({ key_type => 'Ed25519' })->{public}, qr/^ssh-ed25519 /, '... the argument counts more';
 }
 
 $k = $t->app->h_keygen_gpg;
 like $k->{public}, qr/^-----BEGIN PGP PUBLIC KEY BLOCK-----/, '[h_keygen_gpg]: ' . $k->{public};
+
+{
+  my $b = $t->app->h_search_bases;
+  is_deeply [ @$b{qw( people group )} ], [ 'ou=People,dc=example,dc=org', 'ou=group,dc=example,dc=org' ], '[h_search_bases]: buttons of the search menu';
+  is_deeply [ grep { /^acc_|^dc$/ || ! defined $b->{$_} } keys %$b ], [], '... no acc_*, each has a DN';
+}
 
 my $hd = $t->app->h_hash_diff( { a => 'a', b => 'b', d => 'd'}, { b => 'B', c =>'c', d => 'd'});
 is $hd->{added}->{c} eq 'c' && $hd->{changed}->{b}->{new} eq 'B' && $hd->{removed}->{a} eq 'a' && $hd->{unchanged}->{d} eq 'd' ? 1 : 0, 1, '[h_hash_diff]: added `c`, changed `b`, removed `a` and uchanged `d`';

@@ -37,7 +37,6 @@ subtest 'tables' => sub {
 
   my $l = $look->("uid=u,$P", { gidNumber => 10198 }, blocked => 1);
   $is->($l, 'root', 'danger', '', [ 'account blocked' ], [ 'gidnumber' ], 'blocked root account');
-  is $l->{edge}, 'info', '... keeps the colour of its kind at the edge';
   $is->($look->($M, {}, blocked => 1), 'branch', 'danger', 'ms-4', [ 'account blocked' ], [], '... and what is below it');
   $is->($look->("uid=a,$M", { gidNumber => 10198 }), 'leaf', 'danger', 'ms-5', [ 'account blocked' ], [ 'gidnumber' ], 'a service account blocked alone');
   $is->($look->("cn=disabled,ou=group,$D", { gidNumber => 10198 }), 'other', 'secondary', '', [], [], 'the blocked group itself is fine');
@@ -58,16 +57,14 @@ subtest 'tables' => sub {
 };
 
 subtest 'certificates of one CA or two' => sub {
-  my $t = Test::Umi->new;	# loads the controllers
-  require_ok 'Umi::Controller::Search' unless Umi::Controller::Search->can('_other_ca');
-  my $other = \&Umi::Controller::Search::_other_ca;
+  my $other = \&Umi::SearchLook::other_ca;
   my $c = sub ($serial, $key) { return { 'AKI keyid' => $serial // { error => 'none' }, 'AKI serial' => $key // { error => 'none' } } };
   ok ! $other->($c->('1', 'A'), $c->('1', 'A')), 'the same';
   ok   $other->($c->('1', 'A'), $c->('2', 'B')), 'different serial number';
   ok ! $other->($c->('1', 'A'), $c->(undef, 'A')), 'no serial number in one: the same key';
   ok   $other->($c->(undef, 'A'), $c->(undef, 'B')), '... another key';
-  ok ! $other->(undef, $c->('1', 'A')), 'no server certificate: nothing to compare';
-  ok ! $other->($c->('1', 'A'), { error => 'x' }), '... nor in one that can not be read';
+  is $other->(undef, $c->('1', 'A')), undef, 'no server certificate: nothing to compare';
+  is $other->($c->('1', 'A'), { error => 'x' }), undef, '... nor in one that can not be read';
 };
 
 my $J  = "uid=jdoe,$P";
@@ -83,7 +80,7 @@ $t->post_ok('/login' => form => { username => 'boss', password => 'secret' })->s
 $t->get_ok('/tool/ldif-import')->status_is(200);
 my $tok = $t->tx->res->dom->at('meta[name="csrf-token"]')->{content};
 
-# DN => { kind, color, states, below, attrs }
+# DN => { kind, color, edge, states, below, attrs }
 sub cards ($path, %f) {
   $S->{calls} = [];
   $t->post_ok($path => form => { csrf_token => $tok, %f })->status_is(200);
@@ -93,6 +90,7 @@ sub cards ($path, %f) {
     ( $c->at('.user-select-all')->text => {
        kind   => $c->{'data-kind'},
        color  => ( $c->{class} =~ /border-(\w+)-subtle/ )[0],
+       edge   => ( $c->parent->{class} =~ /border-([a-z]+)/g )[-1],
        states => $c->find('.umi-state')->map('all_text')->join(', ')->to_string,
        below  => $b ? $b->{title} : '',
        attrs  => [ grep { $_ ne 'dn' } @{ $c->find('.card-body > .row > .col-3')->map('text')->to_array } ] } )
@@ -108,6 +106,9 @@ subtest 'page' => sub {
   $c = cards('/search/common', ldap_subtree => $J);
   is_deeply [ @{$c->{$JM}}{qw( kind color states below )} ], [ 'branch', 'warning', '', '1 problem below' ], 'service branch';
   is_deeply [ @{$c->{"uid=jdoe\@example.org,$JM"}}{qw( kind color states below )} ], [ 'leaf', 'danger', 'password blocked', '' ], 'service account';
+
+  is_deeply [ map { $c->{$_}->{edge} } sort keys %$c ], [ map { $c->{$_}->{color} } sort keys %$c ],
+    'the edge has the colour of the card (B123)';
 
   $c = cards('/search/common', ldap_subtree => $B);
   is $c->{$B}->{below}, '', 'nothing wrong below: no triangle';
@@ -178,7 +179,8 @@ subtest 'action menu: affinity and role (B109, B110)' => sub {
 
 subtest 'keys of an item' => sub {
   my $e = Net::LDAP::Entry->new($J, objectClass => 'top');
-  my $shown = sub ($kind, %i) { scalar Umi::SearchLook::items($e, $kind, { x => \%i }, { role => 'hr', project => 'ou=x' }) };
+  my $shown = sub ($kind, %i) { scalar Umi::SearchLook::items($e, $kind, { x => { ico => 'fa-x', %i } }, { role => 'hr', project => 'ou=x' }) };
+  is scalar Umi::SearchLook::items($e, 'root', { x => {} }, { role => 'hr', project => 'ou=x' }), 0, 'an empty item: never shown';
   is $shown->('root'), 1, 'none: shown';
   is $shown->('history'), 0, '... but not in the access log';
   is $shown->('other', affinity => [qw( root branch )]), 0, 'several kinds, not this one';

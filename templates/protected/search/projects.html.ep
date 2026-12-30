@@ -107,8 +107,8 @@
 		% for my $role (@roles) {
 		  <dt class="col-sm-1 text-end pe-2">
 		    % my ($team_role) = $role =~ /^cn=((?:[^,\\]|\\.)+),/i;
-		    <i class="fa-solid fa-lg <%= app->{cfg}->{ui}->{project}->{team}->{roles}->{$team_role}->{ico} %>"
-		       title="<%= app->{cfg}->{ui}->{project}->{team}->{roles}->{$team_role}->{title} %>"></i>
+		    <i class="fa-solid fa-lg <%= app->{cfg}->{ldap}->{object}->{project}->{role}->{$team_role}->{ico} %>"
+		       title="<%= app->{cfg}->{ldap}->{object}->{project}->{role}->{$team_role}->{title} %>"></i>
 		  </dt>
 		  <dd class="col-sm-11 my-0">
 		    <div class="row row-cols-1 row-cols-md-2 g-4">

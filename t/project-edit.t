@@ -13,7 +13,7 @@ use Test::Umi::Dir qw( directory );
 my $D = 'dc=example,dc=org';
 my $R = "ou=Project,$D";
 my $S = \%Test::Umi::FakeLDAP::S;
-my @ROLES = qw( back cs devops front pm qa tl );	# ui.project.team.roles in t/conf/umi.yml
+my @ROLES = qw( back cs devops front pm qa tl );	# ldap.object.project.role in t/conf/umi.yml
 
 sub app (%o) {
   my $t = Test::Umi->new(ldap => sub ($S) { $S->{dir} = directory($S); $S->{add_fail} = $o{add_fail} });

@@ -8,7 +8,7 @@ use Umi::Html;
 use Umi::VCard qw(vcard);
 use Mojo::Util qw( b64_encode b64_decode encode decode url_escape xml_escape );
 
-use Umi::Constants qw(COUNTRIES RE TRANSLIT);
+use Umi::Constants qw(COUNTRIES RE TRANSLIT TRANSLIT_UK);
 
 use Crypt::HSXKPasswd;
 use Crypt::X509 ();
@@ -771,6 +771,46 @@ Transliterates non-ASCII European and Cyrillic characters into Latin equivalents
 		  return $in;
 		});
 
+=head2 h_translit_name
+
+  my ($gn, $sn) = $c->h_translit_name($givenName, $sn);
+
+Transliterates the parts of the name of one person. A name is taken for
+a Ukrainian one if it has Cyrillic letters and all of them are in the
+Ukrainian alphabet (so none of E<1099>, E<1101>, E<1105>, E<1098>). It
+is transliterated by the official Ukrainian table, C<TRANSLIT_UK> in
+L<Umi::Constants>, any other name by L</h_translit>.
+
+A Russian name without such a letter cannot be told from a Ukrainian
+one.
+
+=over 4
+
+=item B<Inputs>: C<@parts> (Strings) - givenName, sn, ...
+
+=item B<Returns>: List - the parts in ASCII, as L</h_translit> does.
+
+=back
+
+=cut
+
+  $app->helper( h_translit_name => sub {
+		  my ($self, @parts) = @_;
+		  @parts = map { utf8::is_utf8($_) ? $_ : decode('UTF-8', $_ // '') // '' } @parts;
+
+		  my @cyrillic = map { lc } join('', @parts) =~ /\p{Cyrillic}/g;
+		  return map { $self->h_translit($_) } @parts
+		    if ! @cyrillic || grep { ! exists TRANSLIT_UK->{$_} } @cyrillic;
+
+		  foreach ( @parts ) {
+		    s/['\x{2019}\x{02BC}]//g; # apostrophe: Мар'яна is Mariana
+		    s/(?<=з)г/gh/gi;	    # зг is zgh, not zh, which is ж
+		    s/(?<!\p{L})(\p{Cyrillic})/_translit_uk($1, 0)/ge;
+		    s/(\p{Cyrillic})/_translit_uk($1, 1)/ge;
+		  }
+		  return map { $self->h_translit($_) } @parts;
+		});
+
 =head2 h_maybe_percent_decode_utf8
 
   my $decoded = $c->h_maybe_percent_decode_utf8($url_encoded_str);
@@ -978,8 +1018,8 @@ Resizes an image maintaining aspect ratio according to app config limits (C<jpeg
 		  my ($width, $height) = $image->getBounds();
 
 		  # Define max constraints
-		  my $max_size = $self->{app}->{cfg}->{ldap}->{defaults}->{attr}->{jpegPhoto}->{max_size};
-		  my $max_side = $self->{app}->{cfg}->{ldap}->{defaults}->{attr}->{jpegPhoto}->{max_side};
+		  my $max_size = $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{jpegPhoto}->{max_size};
+		  my $max_side = $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{jpegPhoto}->{max_side};
 
 		  # Determine if resizing is needed
 		  if ($width > $max_side || $height > $max_side || $size > $max_size) {
@@ -999,7 +1039,7 @@ Resizes an image maintaining aspect ratio according to app config limits (C<jpeg
 		    my $resized = GD::Image->newTrueColor($new_width, $new_height);
 		    $resized->copyResampled($image, 0, 0, 0, 0, $new_width, $new_height, $width, $height);
 
-		    return $resized->jpeg($self->{app}->{cfg}->{ldap}->{defaults}->{attr}->{jpegPhoto}->{quality});
+		    return $resized->jpeg($self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{jpegPhoto}->{quality});
 		  } else {
 		    return $img;
 		  }
@@ -1018,7 +1058,7 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 
 =over 4
 
-=item * C<key_type> (String, Optional) - C<RSA>, C<Ed25519>, C<ECDSA256>, etc. (Default: C<Ed25519>).
+=item * C<key_type> (String, Optional) - C<RSA>, C<Ed25519>, C<ECDSA256>, etc. (Default: C<tool.ssh.key_type>).
 
 =item * C<bits> (Integer, Optional) - Bit size for RSA key types (Default: C<2048>).
 
@@ -1036,13 +1076,8 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 		  my ( $self, $args ) = @_;
 
 		  my $res;
-		  if (!exists $app->{cfg}->{tool}->{ssh}) {
-		    $res->{debug}->{error} = ['Configuration lacks SSH related section. Inform admins.'];
-		    return $res;
-		  }
-
 		  my $arg = {
-			     type => $args->{key_type} // 'Ed25519',
+			     type => $args->{key_type} // $app->{cfg}->{tool}->{ssh}->{key_type},
 			     bits => $args->{bits} // 2048,
 			     name => $args->{name}
 			    };
@@ -1077,7 +1112,7 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 
 		  push @ssh, '-t', $arg->{type}, '-N', '', '-f', $key_file,
 		    '-C', sprintf("%s %s (%s) on %s",
-				  $app->{cfg}->{tool}->{ssh}->{comment} // 'Umi generated for',
+				  $app->{cfg}->{tool}->{ssh}->{comment},
 
 				  $self->session->{user_obj}->{gecos}
 				  // sprintf("%s %s",
@@ -1197,7 +1232,7 @@ MAIL, a key of a namesake is the same too.
 		    return $key eq $new ? 1 : 0;
 		  }
 
-		  my $comment = $app->{cfg}->{tool}->{ssh}->{comment} // 'Umi generated for';	# as in h_keygen_ssh
+		  my $comment = $app->{cfg}->{tool}->{ssh}->{comment};	# as in h_keygen_ssh
 		  utf8::encode($comment) if utf8::is_utf8($comment);
 		  return 0 unless $key =~ /^(|.*[ \t])(?:ssh|ecdsa|sk)-[^ \t"]+[ \t]+AAAA[A-Za-z0-9+\/=]+[ \t]+\Q$comment\E .*\(.*\) on \d{14}\s*\z/;
 		  return $1 =~ /^(?:#\{!\} )?(?:from="0\.0\.0\.0"[ \t]+)?\z/ ? 1 : 'options';
@@ -1208,7 +1243,7 @@ MAIL, a key of a namesake is the same too.
   $c->h_gpg_key_replace( $ldap, $k->{send_key}, \%debug );
 
 Store a new GPG key, I<send_key> of L</h_keygen_gpg>, under
-C<ldap.base.pgp> and delete the older ones of the same user:
+C<ldap.object.pgp.base> and delete the older ones of the same user:
 
   1. the new key is added; if that fails, nothing is deleted
   2. keys with the same pgpUserID, except for DATE, are deleted, see
@@ -1222,7 +1257,7 @@ Messages are added to I<%debug>.
 
   $app->helper( h_gpg_key_replace => sub {
 		  my ( $self, $ldap, $key, $debug ) = @_;
-		  my $base = $app->{cfg}->{ldap}->{base}->{pgp};
+		  my $base = $app->{cfg}->{ldap}->{object}->{pgp}->{base};
 		  my $dn   = sprintf('pgpCertID=%s,%s', $key->{pgpCertID}, $base);
 		  my $mesg = $ldap->add( $dn, { %$key } );
 		  push @{$debug->{$mesg->{status}}}, $mesg->{message};
@@ -1264,7 +1299,7 @@ Generates or imports a GPG keypair using system C<gpg(1)>.
 
 =over 4
 
-=item * C<key_type> (String, Optional) - C<eddsa> or C<RSA> (Default: C<eddsa>).
+=item * C<key_type> (String, Optional) - C<eddsa> or C<RSA> (Default: C<tool.gpg.key_type>).
 
 =item * C<bits> (Integer, Optional) - Bit length for RSA (Default: C<4096>).
 
@@ -1288,15 +1323,9 @@ Generates or imports a GPG keypair using system C<gpg(1)>.
 		  my ( $self, $args ) = @_;
 
 		  my $res;
-		  # Check if GPG configuration section exists in app config
-		  if (!exists $app->{cfg}->{tool}->{gpg}) {
-		    $res->{debug}->{error} = ['Configuration lacks GPG related section. Inform admins.'];
-		    return $res;
-		  }
-
 		  # Set default parameters for key generation with fallback values
 		  my $arg = { bits     => $args->{bits}     // 4096,    # Key size in bits (default 4096)
-			      key_type => $args->{key_type} // 'eddsa',	# Crypto algorithm (default EdDSA)
+			      key_type => $args->{key_type} // $app->{cfg}->{tool}->{gpg}->{key_type},
 			      import   => $args->{import}   // '',      # Import existing key data
 			      send_key => $args->{send_key} // 0,       # Send to LDAP keyserver flag
 			      name     => $args->{name} // { real  => "not signed in $$",   # Default user real name
@@ -2095,14 +2124,14 @@ replaced. A value already blocked is returned as it is.
 
 Returns 1 if the account I<$entry> (L<Net::LDAP::Entry>, with gidNumber
 and userPassword) is blocked: it is in the group
-C<ldap.defaults.group.blocked> or has a password blocked by
+C<ldap.object.acc_root.group.blocked> or has a password blocked by
 L</h_pwd_block>, now or before 0.16.11. Returns 0 otherwise.
 
 =cut
 
   $app->helper( h_entry_blocked => sub {
 		  my ($self, $e) = @_;
-		  return 1 if ( $e->get_value('gidNumber') // '' ) eq $app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
+		  return 1 if ( $e->get_value('gidNumber') // '' ) eq $app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber};
 		  return ( grep { /^(?:\{!\}|!+(?:\{|\z))/ } @{ $e->get_value('userPassword', asref => 1) // [] } ) ? 1 : 0;
 		});
 
@@ -2998,7 +3027,7 @@ Checks if an LDAP service branch DN exists, creating it if it does not.
 		    # Construct the branch attributes.
 		    my $br_attrs = {
 				    uid               => $uid,
-				    objectClass       => [ @{$self->{app}->{cfg}->{ldap}->{objectClass}->{acc_svc_branch}} ],
+				    objectClass       => [ @{$self->{app}->{cfg}->{ldap}->{object}->{acc_svc_branch}->{objectClass}} ],
 				    associatedDomain  => $p->{associatedDomain},
 				    authorizedService => sprintf('%s@%s',
 								 $p->{authorizedService},
@@ -3068,17 +3097,17 @@ as for an existing entry.
 		  $self->h_log($p) if $dry_run == 1;
 
 		  my $sc = $self->{app}->{cfg}->{ldap}->{authorizedService}->{$p->{authorizedService}};
-
+		  my $delim = $sc->{login_delim} // '';
 
 		  # different services expect different format of logins
 		  if ( $p->{authorizedService} eq 'dot1x-eap-md5' ) {
 		    my $mac = $self->h_macnorm({mac => $p->{login}});
 		    $p->{login} = $mac->{mac};
 		    push @{$debug->{error}}, $mac->{error} if defined $mac->{error};
-		  } elsif ( $sc->{delim_mandatory} && exists $p->{login} && $p->{login} !~ /.+@.+/ ) {
-		    $p->{login} = sprintf("%s@%s", $p->{login}, $p->{associatedDomain});
-		  } elsif ( $sc->{delim_mandatory} && ! exists $p->{login} ) {
-		    $p->{login} = sprintf("%s@%s", $self->h_get_root_uid_val( $p->{dn_to_new_svc} ), $p->{associatedDomain});
+		  } elsif ( length $delim && exists $p->{login} && $p->{login} !~ /.+\Q$delim\E.+/ ) {
+		    $p->{login} = $p->{login} . $delim . $p->{associatedDomain};
+		  } elsif ( length $delim && ! exists $p->{login} ) {
+		    $p->{login} = $self->h_get_root_uid_val( $p->{dn_to_new_svc} ) . $delim . $p->{associatedDomain};
 		  }
 
 		  # Construct the service DN using parameters from $p and configuration.
@@ -3095,7 +3124,7 @@ as for an existing entry.
 				       '%s=%s,%s',
 				       (exists $sc->{rdn}
 					? $sc->{rdn}
-					: $self->{app}->{cfg}->{ldap}->{defaults}->{rdn}),
+					: $self->{app}->{cfg}->{ldap}->{object}->{acc_svc_common}->{rdn}),
 				       $rdn_val,
 				       $br->{br_dn}
 				      );
@@ -3257,7 +3286,7 @@ as for an existing entry.
 		    delete $svc_attrs->{uid};
 		    delete $svc_attrs->{userPassword};
 		  } else {
-		    if ( $sc->{delim_mandatory} ) {
+		    if ( length $delim ) {
 		      $replace{'%login%'} = $p->{login};
 		    } else {
 		      $replace{'%uid%'} = $svc_attrs->{uid};
@@ -3420,6 +3449,13 @@ entry in C<o>.
 		});
 
   ### END OF REGISTER --------------------------------------------------------------------------------------------
+}
+
+# a letter of a Ukrainian name in Latin, $i: 0 at the start of a word, 1 elsewhere
+sub _translit_uk {
+  my ($letter, $i) = @_;
+  my $latin = TRANSLIT_UK->{ lc $letter }->[$i];
+  return $letter eq lc $letter ? $latin : ucfirst $latin;
 }
 
 1;

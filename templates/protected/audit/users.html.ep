@@ -120,20 +120,20 @@
 	  % $v = $profiled_user->{$dn};
 
 	  % $card_col = $ico = $title = '';
-	  % if (app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber} eq $v->{gidnumber}->[0]) {
-	    % $card_col = app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{col};
-	    % $ico = app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{ico};
-	    % $title =  app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{cn};
-	  % } elsif (app->{cfg}->{ldap}->{defaults}->{group}->{occasional}->{gidnumber} eq $v->{gidnumber}->[0])
+	  % if (app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber} eq $v->{gidnumber}->[0]) {
+	    % $card_col = app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{col};
+	    % $ico = app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{ico};
+	    % $title =  app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{cn};
+	  % } elsif (app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{occasional}->{gidnumber} eq $v->{gidnumber}->[0])
 	  % {
-	    % $card_col = app->{cfg}->{ldap}->{defaults}->{group}->{occasional}->{col};
-	    % $ico = app->{cfg}->{ldap}->{defaults}->{group}->{occasional}->{ico};
-	    % $title =  app->{cfg}->{ldap}->{defaults}->{group}->{occasional}->{cn};
-	  % } elsif (app->{cfg}->{ldap}->{defaults}->{group}->{onboardee}->{gidnumber} eq $v->{gidnumber}->[0])
+	    % $card_col = app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{occasional}->{col};
+	    % $ico = app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{occasional}->{ico};
+	    % $title =  app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{occasional}->{cn};
+	  % } elsif (app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{onboardee}->{gidnumber} eq $v->{gidnumber}->[0])
 	  % {
-	    % $card_col = app->{cfg}->{ldap}->{defaults}->{group}->{onboardee}->{col};
-	    % $ico = app->{cfg}->{ldap}->{defaults}->{group}->{onboardee}->{ico};
-	    % $title = app->{cfg}->{ldap}->{defaults}->{group}->{onboardee}->{cn};
+	    % $card_col = app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{onboardee}->{col};
+	    % $ico = app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{onboardee}->{ico};
+	    % $title = app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{onboardee}->{cn};
 	  % } else
 	  % {
 	    % $card_col = 'success';

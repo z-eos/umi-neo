@@ -61,6 +61,29 @@
 	      </ul>
 	    </li>
 
+	    %# ################################
+	    %#   SERVICE
+	    %# ################################
+
+	    <li class="nav-item dropdown">
+	      <a class="nav-link dropdown-toggle text-secondary text-start text-lowercase"
+		 data-bs-toggle="dropdown"
+		 href="#"
+		 role="button"
+		 aria-expanded="false"
+	      >
+		<i class="fa-solid fa-fw fa-bell-concierge fa-sm me-1"></i> Service
+	      </a>
+
+	      <ul class="dropdown-menu px-2">
+		<li>
+		  <a class="dropdown-item text-lowercase px-0" href="/audit/service/ovpn">
+		    <i class="fa-solid fa-certificate fa-fw me-2"></i> OpenVPN
+		  </a>
+		</li>
+	      </ul>
+	    </li>
+
 	    <li class="nav-item dropdown">
 	      <a class="nav-link dropdown-toggle text-secondary text-start text-lowercase"
 		 data-bs-toggle="dropdown"

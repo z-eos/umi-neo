@@ -112,7 +112,7 @@ gets color part after the last dash
 =head1 h_get_root_dn
 
 returns root object dn (root account dn) from current object dn if it
-matches $app->{cfg}->{ldap}->{base}->{acc_root}
+matches $app->{cfg}->{ldap}->{object}->{acc_root}->{base}
 
 returns undef if it doesn't
 
@@ -121,14 +121,14 @@ returns undef if it doesn't
   $app->helper( h_get_root_dn => sub {
 		 my ($c, $dn) = @_;
 		 my $root_dn;
-		 my $re = qr/^.*(uid=[^,]+,$app->{cfg}->{ldap}->{base}->{acc_root})$/i;
+		 my $re = qr/^.*(uid=[^,]+,$app->{cfg}->{ldap}->{object}->{acc_root}->{base})$/i;
 		 $root_dn = $1 if $dn =~ /$re/;
 		 return $root_dn;
 	       });
 
 =head1 h_get_root_uid_val
 
-returns uid value of root dn if dn matches $app->{cfg}->{ldap}->{base}->{acc_root}
+returns uid value of root dn if dn matches $app->{cfg}->{ldap}->{object}->{acc_root}->{base}
 
 returns undef if it doesn't
 
@@ -137,7 +137,7 @@ returns undef if it doesn't
   $app->helper( h_get_root_uid_val => sub {
 		 my ($self, $dn) = @_;
 		 my $val;
-		 my $re = qr/^.*uid=([^,]+),\Q$app->{cfg}->{ldap}->{base}->{acc_root}\E$/i;
+		 my $re = qr/^.*uid=([^,]+),\Q$app->{cfg}->{ldap}->{object}->{acc_root}->{base}\E$/i;
 		 $val = $1 if $dn =~ /$re/;
 		 return $val;
 	       });
@@ -220,7 +220,7 @@ the request, C<< $c->ldap >>.
 		 my ($owner, $role, $err);
 		 foreach ( [ acc_root => 'uid' ], [ system_role => 'cn' ] ) {
 		   my ($base, $type) = @$_;
-		   $base = $app->{cfg}->{ldap}->{base}->{$base} // next;
+		   $base = $app->{cfg}->{ldap}->{object}->{$base}->{base} // next;
 		   my $top = $rdns->($base) // next;
 		   next unless $same->($it, $top);
 		   if ( @$it <= @$top ) {
@@ -238,7 +238,7 @@ the request, C<< $c->ldap >>.
 		   $ldap //= $self->ldap;
 		   return $deny->('no LDAP connection') unless defined $ldap;
 		   # memberUid is case sensitive, a DN is not: as it is stored
-		   my $e = $ldap->search({ base  => sprintf('uid=%s,%s', escape_dn_value($owner), $app->{cfg}->{ldap}->{base}->{acc_root}),
+		   my $e = $ldap->search({ base  => sprintf('uid=%s,%s', escape_dn_value($owner), $app->{cfg}->{ldap}->{object}->{acc_root}->{base}),
 					   scope => 'base', attrs => [ 'uid' ] })->entry;
 		   $owner = ( grep { lc trim($_) =~ s/\s+/ /gr eq $owner } $e ? $e->get_value('uid') : () )[0] // $owner;
 		   ($role, $err) = @{ $ldap->get_role($owner) };
@@ -337,6 +337,21 @@ is there contextCSN variable in stash
 		  # $self->h_log( $res );
 		  return $res;
 	       });
+
+=head1 h_search_bases
+
+  \%base = $c->h_search_bases;
+
+Buttons of the search menu, name => DN: each ldap.object.NAME.base but
+those of acc_*; people is ldap.object.acc_root.base.
+
+=cut
+
+  $app->helper( h_search_bases => sub {
+		  my $o = $app->{cfg}->{ldap}->{object};
+		  return { people => $o->{acc_root}->{base},
+			   map { ( $_ => $o->{$_}->{base} ) } grep { ! /^acc_/ && defined $o->{$_}->{base} } keys %$o };
+		});
 
 =head1 h_ldif_header
 

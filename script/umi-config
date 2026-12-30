@@ -1,0 +1,191 @@
+#!/usr/bin/env perl
+
+# -*- mode: cperl; eval: (follow-mode 1); -*-
+
+use strict;
+use warnings;
+
+use Fcntl;
+use FindBin;
+use lib "$FindBin::RealBin/../lib";
+
+use Getopt::Long;
+use Pod::Usage;
+
+use Umi::Config;
+use Umi::Redact qw( redact );
+
+=head1 NAME
+
+umi-config - check the configuration of Umi
+
+=head1 SYNOPSIS
+
+B<umi-config> B<check> [I<FILE>]
+
+B<umi-config> B<diff> [B<-a>|B<-m>] [I<FILE>]
+
+B<umi-config> B<convert> [I<FILE>]
+
+B<umi-config> B<new>
+
+B<umi-config> B<default>
+
+B<umi-config> B<help> [I<KEY> [I<FILE>]]
+
+=head1 DESCRIPTION
+
+Compares I<FILE>, F<conf/umi.yml> by default, with the definition of all
+keys in L<Umi::Config>. It changes nothing and needs no LDAP. Passwords
+and other secrets are not printed.
+
+=over 4
+
+=item B<check>
+
+Prints errors (a mandatory key that is not set, a value of the wrong
+type), warnings (a key that no code reads, a key that is there twice)
+and keys with an old name, with their lines.
+
+=item B<diff>
+
+Prints the keys whose value is not the default, with both values. A key
+that has no default is not printed. With B<-a>, B<--all>, it also prints
+the keys that are equal to their default. With B<-m>, B<--missing>, it
+prints only the keys that are not in I<FILE>, with the default that Umi
+uses for them.
+
+=item B<convert>
+
+Writes I<FILE>B<.new>: the same configuration with the present names of
+the keys and their descriptions, but without the values that are equal
+to the defaults, the keys that Umi does not read and your comments.
+Only its owner can read it. It is not written if it exists, if I<FILE>
+has errors, or if Umi would not get the same values from it. I<FILE> is
+not changed.
+
+=item B<new>
+
+Prints a starting F<umi.yml>: the keys that have to be set, with a new
+random secret. Replace each C<CHANGE-ME>, add your services, then run
+B<check>.
+
+=item B<default>
+
+Prints a complete F<umi.yml>: every key with its default and
+description. Keys that have to be set are C<CHANGE-ME>, optional keys
+without a default are commented out.
+
+=item B<help>
+
+Prints type, default and description of I<KEY> and all keys below it, or
+of all keys; C<see> names the manual that describes it. C<in umi.yml> is
+the value in I<FILE>, if it is not the default; a password or other
+secret is only C<(set)>. I<KEY> is a path like C<ldap.action.delete>, or a single
+name like C<confirm_above>.
+
+=back
+
+=head1 EXIT STATUS
+
+=over 4
+
+=item B<0>
+
+No errors. There may be warnings.
+
+=item B<1>
+
+I<FILE> has errors, B<convert> wrote nothing, or B<help> found no such
+key.
+
+=item B<2>
+
+Wrong usage.
+
+=back
+
+=head1 EXAMPLES
+
+  script/umi-config new > conf/umi.yml
+  script/umi-config check
+  script/umi-config diff /etc/umi/umi.yml
+  script/umi-config convert
+  script/umi-config help ldap.authorizedService.mail
+
+=head1 SEE ALSO
+
+L<Umi::Config>, L<Umi/ENVIRONMENT>
+
+=cut
+
+GetOptions( 'a|all' => \my $all, 'm|missing' => \my $missing, 'h|help' => \my $help ) or pod2usage(2);
+pod2usage( -exitval => 0, -verbose => 2, -noperldoc => 1 ) if $help;
+
+my ($cmd, $file, @rest) = @ARGV;
+my $conf = $cmd && $cmd eq 'help' ? shift @rest : undef;
+pod2usage(2) if @rest || ( $cmd // '' ) !~ /^(?:check|diff|convert|new|default|help)$/ || $cmd =~ /^(?:new|default)$/ && defined $file;
+
+binmode $_, ':encoding(UTF-8)' foreach *STDOUT, *STDERR;
+
+if ( $cmd eq 'new' || $cmd eq 'default' ) {
+  print Umi::Config->template( $cmd eq 'default' );
+  exit 0;
+}
+if ( $cmd eq 'help' ) {
+  fail("$conf: $!") if defined $conf && ! -r $conf;
+  $conf //= 'conf/umi.yml';
+  my $c = -r $conf ? Umi::Config->load($conf) : undef;
+  print STDERR "$conf has errors, see umi-config check\n" if $c && $c->errors;
+  my $text = Umi::Config->help( $file // '', $c );
+  print length $text ? $text : "there is no key $file\n";
+  exit( length $text ? 0 : 1 );
+}
+
+$file //= 'conf/umi.yml';
+my $c = Umi::Config->load($file);
+
+if ( $cmd eq 'check' ) {
+  print "error: $_\n"   foreach $c->errors;
+  print "warning: $_\n" foreach $c->warnings;
+  print "old name: $_\n" foreach $c->renamed;
+  printf "%s: %d errors, %d warnings, %d old names\n", $file, map { scalar @$_ } [ $c->errors ], [ $c->warnings ], [ $c->renamed ];
+} elsif ( $cmd eq 'convert' ) {
+  if ( ! $c->errors ) {
+    my $yaml = eval { $c->convert } // fail("$file: $@");
+    sysopen my $fh, "$file.new", O_WRONLY | O_CREAT | O_EXCL, 0600 or fail("$file.new: $!");
+    binmode $fh, ':encoding(UTF-8)';
+    print $fh $yaml and close $fh or fail("$file.new: $!");
+    print "left out: $_\n" foreach $c->warnings;
+    print "$file.new is written\n";
+  }
+} elsif ( $missing ) {
+  printf "%s: %s\n", $_->[0], show(@$_) foreach $c->missing;
+} else {
+  my ($same, $differ) = (0, 0);
+  foreach ( $c->changed ) {
+    my ($key, $value, $default, $line) = @$_;
+    if ( Umi::Config::same($value, $default) ) {
+      $same++;
+      print "= $key\n" if $all;
+      next;
+    }
+    $differ++;
+    printf "%s:%s: %s\n  yours:   %s\n  default: %s\n", $file, $line // '?', $key, show($key, $value), show($key, $default);
+  }
+  print "$differ keys differ from the default, $same are equal to it\n";
+}
+print STDERR "error: $_\n" foreach $cmd =~ /^(?:diff|convert)$/ ? $c->errors : ();
+exit( $c->errors ? 1 : 0 );
+
+sub fail {
+  print STDERR 'error: ', $_[0] =~ s/\n*\z/\n/r;
+  exit 1;
+}
+
+sub show {
+  my ($key, $v) = @_;
+  $v = redact({ $key =~ s/.*\.//r => $v });
+  ($v) = values %$v;
+  return ref $v ? '[' . join(', ', map { $_ // '' } @$v) . ']' : defined $v ? "'$v'" : 'not valid';
+}

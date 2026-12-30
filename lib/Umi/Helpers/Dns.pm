@@ -283,15 +283,15 @@ B<Return:> Hashref with results:
 			   fqdn           => $A->{fqdn}           // $A->{name},
 			   type           => $A->{type}           // 'PTR',
 			   legend         => $A->{legend}         // '',
-			   debug          => $A->{debug}          // $self->config->{tool}->{dns}->{resolver}->{debug} // 0,
-			   force_v4       => $A->{force_v4}       // $self->config->{tool}->{dns}->{resolver}->{force_v4} // 1,
-			   persistent_tcp => $A->{persistent_tcp} // $self->config->{tool}->{dns}->{resolver}->{persistent_tcp} // 1,
-			   persistent_udp => $A->{persistent_udp} // $self->config->{tool}->{dns}->{resolver}->{persistent_udp} // 1,
-			   recurse        => $A->{recurse}        // $self->config->{tool}->{dns}->{resolver}->{recurse} // 1,
-			   retry          => $A->{retry}          // $self->config->{tool}->{dns}->{resolver}->{retry} // 1,
-			   tcp_timeout    => $A->{tcp_timeout}    // $self->config->{tool}->{dns}->{resolver}->{tcp_timeout} // 1,
-			   udp_timeout    => $A->{udp_timeout}    // $self->config->{tool}->{dns}->{resolver}->{udp_timeout} // 1,
-			   ns_custom      => $A->{ns_custom}      // $self->config->{tool}->{dns}->{resolver}->{ns_custom} // 0,
+			   debug          => $A->{debug}          // $self->config->{tool}->{dns}->{resolver}->{debug},
+			   force_v4       => $A->{force_v4}       // $self->config->{tool}->{dns}->{resolver}->{force_v4},
+			   persistent_tcp => $A->{persistent_tcp} // $self->config->{tool}->{dns}->{resolver}->{persistent_tcp},
+			   persistent_udp => $A->{persistent_udp} // $self->config->{tool}->{dns}->{resolver}->{persistent_udp},
+			   recurse        => $A->{recurse}        // $self->config->{tool}->{dns}->{resolver}->{recurse},
+			   retry          => $A->{retry}          // $self->config->{tool}->{dns}->{resolver}->{retry},
+			   tcp_timeout    => $A->{tcp_timeout}    // $self->config->{tool}->{dns}->{resolver}->{tcp_timeout},
+			   udp_timeout    => $A->{udp_timeout}    // $self->config->{tool}->{dns}->{resolver}->{udp_timeout},
+			   ns_custom      => $A->{ns_custom}      // $self->config->{tool}->{dns}->{resolver}->{ns_custom},
 			   with_txt       => $A->{with_txt}       // 0,
 			   whole_axfr     => $A->{whole_axfr}     // 0,
 			  };
@@ -647,17 +647,17 @@ B<Nameserver Priority:>
   $app->helper( h_dns_create_resolver => sub {
 		  my ($self, $config) = @_;
 
-		  my $resolver_defaults = $self->config->{tool}->{dns}->{resolver} // {};
+		  my $resolver_defaults = $self->config->{tool}->{dns}->{resolver};
 
 		  my $r = Net::DNS::Resolver->new(
-						  debug          => $config->{debug}          // $resolver_defaults->{debug}          // 0,
-						  force_v4       => $config->{force_v4}       // $resolver_defaults->{force_v4}       // 1,
-						  persistent_tcp => $config->{persistent_tcp} // $resolver_defaults->{persistent_tcp} // 1,
-						  persistent_udp => $config->{persistent_udp} // $resolver_defaults->{persistent_udp} // 1,
-						  recurse        => $config->{recurse}        // $resolver_defaults->{recurse}        // 1,
-						  retry          => $config->{retry}          // $resolver_defaults->{retry}          // 1,
-						  tcp_timeout    => $config->{tcp_timeout}    // $resolver_defaults->{tcp_timeout}    // 1,
-						  udp_timeout    => $config->{udp_timeout}    // $resolver_defaults->{udp_timeout}    // 1,
+						  debug          => $config->{debug}          // $resolver_defaults->{debug},
+						  force_v4       => $config->{force_v4}       // $resolver_defaults->{force_v4},
+						  persistent_tcp => $config->{persistent_tcp} // $resolver_defaults->{persistent_tcp},
+						  persistent_udp => $config->{persistent_udp} // $resolver_defaults->{persistent_udp},
+						  recurse        => $config->{recurse}        // $resolver_defaults->{recurse},
+						  retry          => $config->{retry}          // $resolver_defaults->{retry},
+						  tcp_timeout    => $config->{tcp_timeout}    // $resolver_defaults->{tcp_timeout},
+						  udp_timeout    => $config->{udp_timeout}    // $resolver_defaults->{udp_timeout},
 						 );
 
 		  # Set nameservers based on priority:

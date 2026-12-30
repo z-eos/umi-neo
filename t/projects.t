@@ -90,7 +90,7 @@ subtest 'page' => sub {
   my $t = app_as('jdoe');
   $t->get_ok('/project')->status_is(200)
     ->content_unlike(qr/cache on/)
-    ->content_like(qr/title="Project Managers"/, 'team role icon from ui.project.team.roles')
+    ->content_like(qr/title="Project Managers"/, 'team role icon from ldap.object.project.role')
     ->content_like(qr/host4\.example\.org/, 'machine listed')
     ->content_like(qr{https://git\.example\.org/web}, 'repository link');
 };

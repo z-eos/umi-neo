@@ -74,9 +74,9 @@ The icon of a service is not here but in ldap.authorizedService.*.icon.
 I<$entry> is a L<Net::LDAP::Entry>. I<%x> is what can not be seen from
 it:
 
-  people        ldap.base.acc_root
+  people        ldap.object.acc_root.base
   accesslog     ldap.accesslog
-  blocked_gid   ldap.defaults.group.blocked.gidnumber
+  blocked_gid   ldap.object.acc_root.group.blocked.gidnumber
   now           current time, UTC, YYYYmmddHHMMSS
   blocked       true if its root account is blocked
   wrong_ca      sub ($certificate), true if the certificate is not from
@@ -85,8 +85,8 @@ it:
 Returns
 
   kind          name of the first match in @KIND
-  edge, indent  its colour and indent, a class or ''
-  color         danger if there is a state, else the same as edge
+  indent        its indent, a class or ''
+  color         danger if there is a state, else its colour in @KIND
   states        [ { text, icon }, ... ]
   rows          { attribute => 1 }, lower case, attributes to mark red
 
@@ -94,15 +94,27 @@ Returns
 
 The attributes C<@STATE> needs.
 
+=head2 other_ca
+
+  $bool = other_ca($cert1, $cert2);
+
+Are two certificates, results of h_cert_info, from different CAs: by the
+serial number of the CA, or by its key, if a certificate does not have the
+first. undef if there is nothing to compare.
+
+h_cert_info calls the serial number C<AKI keyid> and the key C<AKI
+serial>, and has a hash instead of a value that is missing.
+
 =head2 items
 
   @names = items($entry, $kind, \%menu, \%x);
 
-Names of the items of the action menu for I<$entry>, sorted. I<$kind> is
+Names of the items of the action menu for I<$entry>, sorted. An item
+that is an empty section, C<{}>, is never shown. I<$kind> is
 the one of L</look>, I<%menu> is C<ui.menu>, I<%x>:
 
   role          role of the user
-  project       ldap.base.project
+  project       ldap.object.project.base
 
 These keys of an item decide whether it is shown, each one can be left
 out:
@@ -135,7 +147,6 @@ sub look ($e, $x) {
     $rows{lc $_} = 1 foreach @hit;
   }
   return { kind   => $kind->[0],
-	   edge   => $kind->[1],
 	   indent => $kind->[2],
 	   color  => @states ? 'danger' : $kind->[1],
 	   states => \@states,
@@ -148,12 +159,21 @@ sub items ($e, $kind, $menu, $x) {
   return grep {
     my $i   = $menu->{$_};
     my $any = sub ($key) { ! defined $i->{$key} || ref $i->{$key} && ! @{$i->{$key}} };
-    ( $any->('affinity') ? $kind ne 'history' : $has->($i->{affinity}, $kind) )
+    %$i && ( $any->('affinity') ? $kind ne 'history' : $has->($i->{affinity}, $kind) )
       && ( $any->('role') || $has->($i->{role}, $x->{role} // '') )
       && ( ! defined $i->{re} || $dn =~ /$i->{re}/ )
       && ( $_ ne 'password' || $e->exists('userPassword') )
       && ( $_ ne 'profile' || $kind ne 'other' || $dn =~ /^cn=[^,]+,\Q$x->{project}\E$/i );
   } sort keys %$menu;
+}
+
+sub other_ca ($one, $two) {
+  foreach my $k ('AKI keyid', 'AKI serial') {
+    my ($a, $b) = map { ( $_ // {} )->{$k} } $one, $two;
+    next if grep { ! defined || ref } $a, $b;
+    return $a ne $b ? 1 : 0;
+  }
+  return undef;
 }
 
 sub attrs () { return map { @{$_->[1]} } @STATE }

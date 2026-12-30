@@ -109,7 +109,7 @@
     %# #                            NEW CARD                               #
     %# #####################################################################
     %# border-5 is for all sides, so the thick edge is a div around the card
-    <div class="border-start border-5 border-<%= $look->{edge} %> my-1">
+    <div class="border-start border-5 border-<%= $col %> my-1">
     <div class="card border-<%= $col %>-subtle" id="card-<%= $i %>" data-kind="<%= $look->{kind} %>">
 
       <div class="card-header bg-<%= $col %>-subtle p-0 m-0 fs-6 d-flex flex-wrap align-items-center">
@@ -218,9 +218,9 @@
 
 		  % } elsif ( $attr eq 'gidNumber' )
 		  % {
-		    <a href="/search/common?search_filter=(gidNumber=<%= $attr_val %>)&search_base_case=<%= app->{cfg}->{ldap}->{base}->{group} %>"
+		    <a href="/search/common?search_filter=(gidNumber=<%= $attr_val %>)&search_base_case=<%= app->{cfg}->{ldap}->{object}->{group}->{base} %>"
 		       class="btn btn-link btn-sm px-0<%= ' text-danger fw-bold'
-						      if $attr_val eq app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber} %>"
+						      if $attr_val eq app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber} %>"
 		    >
 		      <%= h_subst_attr_value 'groups', $attr_val, { groups => $groups }, 'gr.num.' %>
 		    </a>

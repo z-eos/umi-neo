@@ -11,7 +11,9 @@
   <div id="zone" class="row mt-4">
     %= label_for zone => 'select dns zone', class => 'col-sm-3 fw-bold text-end text-uppercase', title => 'select dns zone'
     <div class="col-sm-9">
-      %= select_field zone => [ 'all', @{[keys %{app->{cfg}->{tool}->{dns}->{zones}}]} ], id => 'zones', class => 'custom-select form-select select2'
+      % my $cf_zones = app->{cfg}->{tool}->{dns}->{zones} // {};
+      % my @options = map { my $descr = $cf_zones->{$_}->{description} // ''; [ ( length $descr ? "$_ ($descr)" : $_ ) => $_ ] } sort keys %$cf_zones;
+      %= select_field zone => [ 'all', @options ], id => 'zones', class => 'custom-select form-select select2'
     </div>
   </div>
   %= submit_button 'Submit', class => 'btn btn-success fw-bold text-uppercase my-3'

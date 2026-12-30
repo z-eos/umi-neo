@@ -16,8 +16,8 @@
   % $v = $profiled_user->{$dn};
   %# <pre><%= dumper $v %></pre>
 
-  % foreach my $g (keys %{app->{cfg}->{ldap}->{defaults}->{group}}) {
-    % $dg{app->{cfg}->{ldap}->{defaults}->{group}->{$g}->{gidnumber}} = app->{cfg}->{ldap}->{defaults}->{group}->{$g};
+  % foreach my $g (keys %{app->{cfg}->{ldap}->{object}->{acc_root}->{group}}) {
+    % $dg{app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{$g}->{gidnumber}} = app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{$g};
   % }
 
   <div class="card <%= exists $dg{$v->{gidnumber}->[0]} ? 'border-' . $dg{$v->{gidnumber}->[0]}->{col} : 'border-0' %> my-3">
@@ -26,7 +26,7 @@
 	% if ( defined $v->{jpegphoto}->[0] ) {
 	  <img src="data:image/jpg;base64,<%= Mojo::Util::b64_encode $v->{jpegphoto}->[0] %>"
 	       class="img-thumbnail mx-auto d-block float-end<%= ' border-' . $dg{$v->{gidnumber}->[0]}->{col} if exists $dg{$v->{gidnumber}->[0]} %>"
-	       style="max-width: <%= app->{cfg}->{ldap}->{defaults}->{attr}->{jpegPhoto}->{max_side} %>px;"
+	       style="max-width: <%= app->{cfg}->{ldap}->{object}->{acc_root}->{jpegPhoto}->{max_side} %>px;"
 	       alt="<%= $dn %>">
 
 	% } else {

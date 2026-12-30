@@ -166,7 +166,7 @@ sub delete ($self) {
   return if $self->_refuse(delete => $p->{delete_dn}, 1);
 
   my $recursive = ( $p->{delete_recursive} // '' ) eq 'on';
-  my $above     = $self->{app}->{cfg}->{ldap}->{action}->{delete}->{confirm_above} // 10;
+  my $above     = $self->{app}->{cfg}->{ldap}->{action}->{delete}->{confirm_above};
   my ($what, $failed) = $self->_to_be_deleted($p->{delete_dn}, $recursive);
   return $self->h_render_no_entry($failed, $p->{delete_dn}) unless $what;
   return $self->render(template => 'protected/delete-confirm', dn => $p->{delete_dn}, what => $what, back => $self->_search_url)
@@ -275,7 +275,7 @@ sub fire ($self) {
   my ($ldif, $root_e);
   foreach ($search->entries) {
     $root_e = $_ if $_->dn eq $p->{fire_dn};
-    $ldif .= $_->ldif( %{$self->{app}->{cfg}->{ldap}->{defaults}->{ldif}} );
+    $ldif .= $_->ldif( %{$self->{app}->{cfg}->{tool}->{ldif}} );
   }
 
   $ldif = sprintf("%s### description: %s\n\n%s",
@@ -337,7 +337,7 @@ has. Parameters: block_dn and those of the search to go back to.
   sshPublicKey       #{!} before each key, h_key_block
   grayPublicKey      the same
   umiOvpnAddStatus   disabled
-  gidNumber          the group ldap.defaults.group.blocked, only for
+  gidNumber          the group ldap.object.acc_root.group.blocked, only for
                      block_dn itself and only if it has a gidNumber
 
 A group is not an account and is not changed. An entry already blocked is
@@ -359,7 +359,7 @@ set umiOvpnAddStatus and gidNumber.
 sub _block_changes ($self, $e, $chosen) {
   return undef if grep { lc $_ eq 'posixgroup' } @{ $e->get_value('objectClass', asref => 1) // [] };
 
-  my $gid = $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
+  my $gid = $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber};
   my %to = ( userPassword     => sub ($v) { $self->h_pwd_block($v) },
 	     sshPublicKey     => sub ($v) { $self->h_key_block($v) },
 	     grayPublicKey    => sub ($v) { $self->h_key_block($v) },
@@ -510,7 +510,7 @@ sub ldif_clone ($self) {
     $search_arg = { base => $p->{dn_to_clone}, scope => 'base', attrs => [] };
     $search = $ldap->search( $search_arg );
     $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
-    $ldif .= $_->ldif( %{$self->{app}->{cfg}->{ldap}->{defaults}->{ldif}} ) foreach ($search->entries);
+    $ldif .= $_->ldif( %{$self->{app}->{cfg}->{tool}->{ldif}} ) foreach ($search->entries);
   } else {
     $res = $ldap->ldif_read( $p->{ldif} );
     $self->stash(debug => $res->{debug});
@@ -563,7 +563,7 @@ sub ldif_export ($self) {
   $self->stash( debug => { error => [ 'The LDIF is not complete.', $ldap->err($search, 0, $p->{dn})->{html} ] } ) if $search->code;
 
   my $ldif;
-  $ldif .= $_->ldif( %{$self->{app}->{cfg}->{ldap}->{defaults}->{ldif}} ) foreach ($search->entries);
+  $ldif .= $_->ldif( %{$self->{app}->{cfg}->{tool}->{ldif}} ) foreach ($search->entries);
 
   # $self->h_log($ldif);
   $self->stash( ldif_export_params => $p,
@@ -601,7 +601,7 @@ sub ldif_export_searchresult ($self) {
   $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
 
   my $ldif;
-  $ldif .= $_->ldif( %{$self->{app}->{cfg}->{ldap}->{defaults}->{ldif}} ) foreach ($search->entries);
+  $ldif .= $_->ldif( %{$self->{app}->{cfg}->{tool}->{ldif}} ) foreach ($search->entries);
 
   # $self->h_log($ldif);
 
@@ -711,7 +711,7 @@ sub pwdgen ($self) {
   if ( exists $par->{pwd_chg_dn} ) {
     $par->{pwd_chg_rdn} = $self->h_get_rdn_val($par->{pwd_chg_dn}) if ! exists $par->{pwd_chg_rdn};
     if ( ! exists $par->{pwd_chg_svc} && $par->{pwd_chg_dn} =~ /authorizedService=/ ) {
-      my $re = qr/^.*,authorizedService=([^,]+),uid=.*,$self->{app}->{cfg}->{ldap}->{base}->{acc_root}$/i;
+      my $re = qr/^.*,authorizedService=([^,]+),uid=.*,$self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base}$/i;
       $par->{pwd_chg_svc} = $1 if $par->{pwd_chg_dn} =~ /$re/;
     }
   }
@@ -1008,7 +1008,7 @@ sub keyimport_gpg ($self) {
     my ($add_dn, $add_arg);
     $add_dn = sprintf("pgpCertID=%s,%s",
 		      $key->{gpg}->{send_key}->{pgpCertID},
-		      $self->{app}->{cfg}->{ldap}->{base}->{pgp});
+		      $self->{app}->{cfg}->{ldap}->{object}->{pgp}->{base});
     @{$add_arg} = map { $_ => $key->{gpg}->{send_key}->{$_} } keys %{$key->{gpg}->{send_key}};
     my $a = $ldap->add( $add_dn, $key->{gpg}->{send_key} );
     $self->h_log( $a->{text} ) if $a->{status} eq 'error';
@@ -1259,10 +1259,10 @@ sub profile ($self) {
     ### $filter = '(uid=al*)';
   } elsif ($uid eq 'disabled') {
     $filter = sprintf("(&(uid=*)(gidNumber=%s))",
-		      $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber});
+		      $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber});
   } elsif ($uid eq 'active') {
     $filter = sprintf("(&(uid=*)(!(gidNumber=%s)))",
-		      $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber});
+		      $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber});
   } elsif ($uid ne '') {
     # typed in the HR search bar: a search, kept as typed (S9)
     $filter = sprintf("(|(uid=%s)(givenName=%s)(sn=%s))", $uid, $uid, $uid);
@@ -1270,7 +1270,7 @@ sub profile ($self) {
     $filter = sprintf("(uid=%s)", escape_filter_value($self->session('uid')));
   }
 
-  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		     filter => $filter,
 		     scope => 'one' };
   $search_arg->{attrs} = [qw(
@@ -1335,7 +1335,7 @@ sub profile ($self) {
   ### only admins, coadmins and hr see groups and servers
   if ( @roots && ( $self->is_role('admin,coadmin,hr', {cmp => 'or'}) || $reqpath eq '/audit/users' ) ) {
     ### GROUPS: groups each root account is a member of
-    my $g = $find->({ base => $cf->{base}->{group}, filter => $uid_filter->('memberUid'),
+    my $g = $find->({ base => $cf->{object}->{group}->{base}, filter => $uid_filter->('memberUid'),
 		      attrs => [qw(cn memberUid)] })->as_struct;
     foreach my $e (values %$g) {
       foreach my $u (@{$e->{memberuid} // []}) {
@@ -1344,7 +1344,7 @@ sub profile ($self) {
     }
 
     ### SERVERS: hosts of the netgroups each root account is in
-    my $ng = $find->({ base => 'ou=access,' . $cf->{base}->{netgroup},
+    my $ng = $find->({ base => 'ou=access,' . $cf->{object}->{netgroup}->{base},
 		       filter => $bulk ? '(nisNetgroupTriple=*)'
 		       : sprintf('(nisNetgroupTriple=*,%s,*)', escape_filter_value($uid{$one})),
 		       attrs => ['nisNetgroupTriple'] })->as_struct;
@@ -1359,8 +1359,8 @@ sub profile ($self) {
       }
     }
 
-    # which of those hosts exist under ldap.base.machines
-    my $mbase = $cf->{base}->{machines};
+    # which of those hosts exist under ldap.object.machines.base
+    my $mbase = $cf->{object}->{machines}->{base};
     my %machine;
     if ($bulk) {
       %machine = map { ($norm->($_) => 1) }
@@ -1384,7 +1384,7 @@ sub profile ($self) {
   my %root = map { ($norm->($_) => $_) } @roots;
   my %branch;			# branch DN => { root, svc, dn, obj }
   if (@roots) {
-    my $sm = $find->({ base => $bulk ? $cf->{base}->{acc_root} : $one, scope => 'sub',
+    my $sm = $find->({ base => $bulk ? $cf->{object}->{acc_root}->{base} : $one, scope => 'sub',
 		       filter => '(authorizedService=*)', attrs => ['*'] });
     foreach my $e ($sm->entries) {
       # walk up to the service branch: the ancestor right under a root account
@@ -1431,7 +1431,7 @@ sub profile ($self) {
     $pgp_filter = '(|' . join('', @or) . ')' if @or;
   }
   if ($pgp_filter) {
-    my $keys = $find->({ base => $cf->{base}->{pgp}, filter => $pgp_filter,
+    my $keys = $find->({ base => $cf->{object}->{pgp}->{base}, filter => $pgp_filter,
 			 attrs => [qw(pgpUserID pgpKeyID pgpKey)] })->as_struct;
     foreach my $key (values %$keys) {
       my @ids = map { lc } @{$key->{pgpuserid} // []};
@@ -1445,10 +1445,10 @@ sub profile ($self) {
   }
 
   ### PROJECTS: project:role for each team (cn=ROLE,ou=teams,cn=PROJECT
-  ### under ldap.base.project) the root account is a member of
+  ### under ldap.object.project.base) the root account is a member of
   my %member_of;
   if (@roots) {
-    my $pbase = $cf->{base}->{project};
+    my $pbase = $cf->{object}->{project}->{base};
     my $pr = $find->({ base => $pbase, scope => 'sub', filter => $uid_filter->('memberUid'),
 		       attrs => [qw(cn memberUid)] })->as_struct;
     my $rdn = qr/((?:[^,\\]|\\.)+)/;
@@ -1469,7 +1469,7 @@ sub profile ($self) {
 	     services => $service,
 	     server_alive => $server_alive,
 	     servers_alive_list => $servers_alive_list,
-	     search_base_case => $self->{app}->{cfg}->{ldap}->{base}->{machines},
+	     search_base_case => $self->{app}->{cfg}->{ldap}->{object}->{machines}->{base},
 	     projects => $projects,
 	     modifiersname => $modifiersname,
 	    };
@@ -1483,7 +1483,7 @@ sub profile ($self) {
 	       services => $service,
 	       server_alive => $server_alive,
 	       servers_alive_list => $servers_alive_list,
-	       search_base_case => $self->{app}->{cfg}->{ldap}->{base}->{machines},
+	       search_base_case => $self->{app}->{cfg}->{ldap}->{object}->{machines}->{base},
 	       projects => $projects,
 	       modifiersname => $modifiersname,
 	      );
@@ -1515,7 +1515,7 @@ L</profile>.
 
 sub profile_vcard ($self) {
   my $dn   = $self->param('dn') // '';
-  my $base = $self->{app}->{cfg}->{ldap}->{base}->{acc_root};
+  my $base = $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base};
   return $self->render(json => { error => 'Not a user' }, status => 400)
     if $dn !~ /^uid=(?:[^,\\]|\\.)+,\Q$base\E$/i;
 
@@ -1585,12 +1585,12 @@ sub profile_new ($self) {
   $v->error(umiUserCountryOfResidence => ['Country is required']) if $v->error('umiUserCountryOfResidence');
   $v->error(umiUserGender => ['Gender is required']) if $v->error('umiUserGender');
 
-  my $nf = lc $self->h_translit($p->{givenName});
-  my $nl = lc $self->h_translit($p->{sn});
-  my $nn = sprintf("%s %s", $self->h_translit($p->{givenName}), $self->h_translit($p->{sn}));
+  my @name = $self->h_translit_name( $p->{givenName}, $p->{sn} );
+  my ($nf, $nl) = map { lc } @name;
+  my $nn = join ' ', @name;
 
   my $ldap = $self->ldap;
-  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		     filter => sprintf("(|(&(givenName=%s)(sn=%s))(uid=%s.%s))",
 				       $p->{givenName}, $p->{sn}, $nf, $nl),
 		     scope => "one" };
@@ -1608,34 +1608,34 @@ sub profile_new ($self) {
   # my $jpegPhoto_error;
   # if ($upload->{jpegPhoto}->size) {
   #   my $sides = $self->h_img_info($upload->{jpegPhoto}->slurp);
-  #   if ( $sides->{width} > $self->{app}->{cfg}->{ldap}->{defaults}->{attr}->{jpegPhoto}->{max_side} ) {
+  #   if ( $sides->{width} > $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{jpegPhoto}->{max_side} ) {
   #     $jpegPhoto_error .= sprintf('File %s width is %s what is bigger than %s px; ',
   #				  $upload->{jpegPhoto}->filename,
   #				  $sides->{width},
-  #				  $self->{app}->{cfg}->{ldap}->{defaults}->{attr}->{jpegPhoto}->{max_side});
-  #   } elsif ( $sides->{height} > $self->{app}->{cfg}->{ldap}->{defaults}->{attr}->{jpegPhoto}->{max_side} ) {
+  #				  $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{jpegPhoto}->{max_side});
+  #   } elsif ( $sides->{height} > $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{jpegPhoto}->{max_side} ) {
   #     $jpegPhoto_error .= sprintf('File %s height is %s what is bigger than %s px; ',
   #				  $upload->{jpegPhoto}->filename,
   #				  $sides->{height},
-  #				  $self->{app}->{cfg}->{ldap}->{defaults}->{attr}->{jpegPhoto}->{max_side});
+  #				  $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{jpegPhoto}->{max_side});
   #   }
   # }
   # $jpegPhoto_error .= sprintf('File %s is bigget than %s bytes.',
   #			      $upload->{jpegPhoto}->filename,
-  #			      $self->{app}->{cfg}->{ldap}->{defaults}->{attr}->{jpegPhoto}->{max_size})
-  #   if $upload->{jpegPhoto}->size > $self->{app}->{cfg}->{ldap}->{defaults}->{attr}->{jpegPhoto}->{max_size};
+  #			      $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{jpegPhoto}->{max_size})
+  #   if $upload->{jpegPhoto}->size > $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{jpegPhoto}->{max_size};
   # $v->error( jpegPhoto => [ $jpegPhoto_error ] ) if defined $jpegPhoto_error;
 
   if ( ! $v->has_error ) {
     my $attrs = {
 		 cn                        => $nn,
 		 gecos                     => $nn,
-		 gidNumber                 => $self->{app}->{cfg}->{ldap}->{defaults}->{attr}->{gidNumber}->{onboarding},
+		 gidNumber                 => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{group}->{onboardee}->{gidnumber},
 		 givenName                 => $p->{givenName},
 		 homeDirectory             => sprintf("/usr/local/home/%s.%s", $nf, $nl),
 		 l                         => $p->{l},
 		 mail                      => $p->{mail},
-		 objectClass               => $self->{app}->{cfg}->{ldap}->{objectClass}->{acc_root},
+		 objectClass               => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{objectClass},
 		 sn                        => $p->{sn},
 		 title                     => $p->{title},
 		 uid                       => sprintf("%s.%s", $nf, $nl),
@@ -1671,7 +1671,7 @@ sub profile_new ($self) {
 
     my $msg = $ldap->add(sprintf("uid=%s,%s",
 				 escape_dn_value("$nf.$nl"),
-				 $self->{app}->{cfg}->{ldap}->{base}->{acc_root}),
+				 $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base}),
 			 $attrs);
     $self->stash(debug => {$msg->{status} => [ $msg->{message} ]});
   }
@@ -1725,7 +1725,7 @@ sub profile_modify ($self) {
   $self->stash(uid_to_modify => $uid);
 
   my $ldap = $self->ldap;
-  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		     filter => sprintf('(uid=%s)', escape_filter_value($uid)),
 		     scope => 'one',
 		     attrs => $attrs, };
@@ -1902,10 +1902,10 @@ sub profile_modify ($self) {
 
 Create a project in the layout read by L<Umi::Controller::ProtectedSearch/search_projects>:
 
-  cn=PROJ,ou=Project         objectClass ldap.objectClass.project,
+  cn=PROJ,ou=Project         objectClass ldap.object.project.objectClass,
                              description, associatedDomain "unknown"
   ou=teams,cn=PROJ,...       one posixGroup cn=ROLE per role of
-                             ui.project.team.roles, gidNumber from
+                             ldap.object.project.role, gidNumber from
                              L<Umi::Ldap/next_gid>, the members chosen
                              in the form
   ou=hosts, ou=domains,      empty
@@ -1932,10 +1932,10 @@ sub project_new ($self) {
   return $self->render(template => 'protected/project/new') if $v->has_error;
 
   my $name = lc $par->{cn};
-  my $p_dn = sprintf('cn=%s,%s', $name, $cf->{base}->{project});
+  my $p_dn = sprintf('cn=%s,%s', $name, $cf->{object}->{project}->{base});
   my $debug;
 
-  my $search_arg = { base => $cf->{base}->{project}, scope => 'one',
+  my $search_arg = { base => $cf->{object}->{project}->{base}, scope => 'one',
 		     filter => sprintf('(cn=%s)', escape_filter_value($name)), attrs => ['cn'] };
   my $search = $ldap->search($search_arg);
   $self->h_log( $self->h_ldap_err($search, $search_arg) ) if $search->code;
@@ -1944,7 +1944,7 @@ sub project_new ($self) {
     return $self->render(template => 'protected/project/new');
   }
 
-  my $msg = $ldap->add( $p_dn, { objectClass      => $cf->{objectClass}->{project},
+  my $msg = $ldap->add( $p_dn, { objectClass      => $cf->{object}->{project}->{objectClass},
 				 cn               => $name,
 				 description      => ($par->{description} // '') ne '' ? $par->{description} : 'no description',
 				 # set by admins once the project is created
@@ -1969,7 +1969,7 @@ sub project_new ($self) {
   }
 
   if ($teams_ok) {
-    foreach my $role (sort keys %{$self->{app}->{cfg}->{ui}->{project}->{team}->{roles}}) {
+    foreach my $role (sort keys %{$self->{app}->{cfg}->{ldap}->{object}->{project}->{role}}) {
       $msg = $self->_project_team_add($ldap, $p_dn, $role, $self->_form_list($par->{$role}));
       push @{$debug->{$msg->{status}}}, $msg->{message};
       last if $msg->{status} ne 'ok' && $msg->{fatal};
@@ -1989,7 +1989,7 @@ sub _project_team_add ($self, $ldap, $p_dn, $role, @members) {
   my $gn = $ldap->next_gid;
   return { status => 'error', message => $gn->[1], fatal => 1 } if defined $gn->[1];
   return $ldap->add( sprintf('cn=%s,ou=teams,%s', $role, $p_dn),
-		     { objectClass => $self->{app}->{cfg}->{ldap}->{objectClass}->{project_groups},
+		     { objectClass => $self->{app}->{cfg}->{ldap}->{object}->{project_groups}->{objectClass},
 		       cn          => $role,
 		       gidNumber   => $gn->[0],
 		       ( @members ? ( memberUid => [ @members ] ) : () ) } );
@@ -1999,7 +1999,7 @@ sub _project_team_add ($self, $ldap, $p_dn, $role, @members) {
 
   GET /project/modify/:proj   POST /project/modify (proj_to_modify)
 
-Edit a project: its description, and per role of ui.project.team.roles
+Edit a project: its description, and per role of ldap.object.project.role
 the members of team cn=ROLE,ou=teams,cn=PROJ: exactly the members added
 or removed in the form are added or removed. A role without a team
 gets one (and ou=teams, if missing). Teams of roles no longer
@@ -2016,11 +2016,11 @@ sub project_modify ($self) {
 
   my $ldap = $self->ldap;
   my $cf   = $self->{app}->{cfg}->{ldap};
-  my @roles = sort keys %{$self->{app}->{cfg}->{ui}->{project}->{team}->{roles}};
+  my @roles = sort keys %{$self->{app}->{cfg}->{ldap}->{object}->{project}->{role}};
   my $debug;
 
   ### PROJECT OBJECT
-  my $search_arg = { base => $cf->{base}->{project}, scope => 'one',
+  my $search_arg = { base => $cf->{object}->{project}->{base}, scope => 'one',
 		     filter => sprintf('(cn=%s)', escape_filter_value($proj)), attrs => [qw(cn description)] };
   my $search = $ldap->search($search_arg);
   $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
@@ -2222,14 +2222,14 @@ sub groups ($self) {
   my $ldap = $self->ldap;
 
   #--- BEFORE SUBMIT start --------------------------------------
-  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{group},
+  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{group}->{base},
 		     filter => sprintf('(memberUid=%s)', escape_filter_value($self->h_get_rdn_val($p->{dn_to_group}))),};
   my $search = $ldap->search( $search_arg );
   $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
 
   my %u = map { $_->get_value('cn') => 1 } $search->entries;
 
-  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{group}, scope => 'one' };
+  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{group}->{base}, scope => 'one' };
   $search = $ldap->search( $search_arg );
   $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
   my @group_names = $search->sorted('cn');
@@ -2248,13 +2248,13 @@ sub groups ($self) {
   my ($debug, $msg);
   #if ( exists $p->{group} ) {
     foreach (@{$diff->{added}}) {
-      $msg = $ldap->modify( sprintf('cn=%s,%s', escape_dn_value($_), $self->{app}->{cfg}->{ldap}->{base}->{group}),
+      $msg = $ldap->modify( sprintf('cn=%s,%s', escape_dn_value($_), $self->{app}->{cfg}->{ldap}->{object}->{group}->{base}),
 			    [ add => [ memberUid => $self->h_get_rdn_val($p->{dn_to_group}) ]] );
       $self->h_log( $msg->{text} ) if $msg->{status} eq 'error';
       push @{$debug->{$msg->{status}}}, $msg->{message};
     }
     foreach (@{$diff->{removed}}) {
-      $msg = $ldap->modify( sprintf('cn=%s,%s', escape_dn_value($_), $self->{app}->{cfg}->{ldap}->{base}->{group}),
+      $msg = $ldap->modify( sprintf('cn=%s,%s', escape_dn_value($_), $self->{app}->{cfg}->{ldap}->{object}->{group}->{base}),
 			    [ delete => [ memberUid => $self->h_get_rdn_val($p->{dn_to_group}) ]] );
       $self->h_log( $msg->{text} ) if $msg->{status} eq 'error';
       push @{$debug->{$msg->{status}}}, $msg->{message};
@@ -2262,7 +2262,7 @@ sub groups ($self) {
   #}
 
   #--- AFTER SUBMIT start --------------------------------------
-  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{group},
+  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{group}->{base},
 		  filter => sprintf('(memberUid=%s)', escape_filter_value($self->h_get_rdn_val($p->{dn_to_group}))),};
   $search = $ldap->search( $search_arg );
   $self->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
@@ -2286,7 +2286,7 @@ sub groups ($self) {
   GET /onboarding   POST /onboarding
 
 Onboard the logged in user: create the missing service accounts of
-ui.onboarding.services, an SSH and a GPG key, and a new password of the
+onboarding.services, an SSH and a GPG key, and a new password of the
 root account. Can be repeated, for a lost password or key. The POST has
 no parameters; any sent are ignored.
 
@@ -2312,7 +2312,7 @@ those made before. They are known by their comment. The flow:
        any other comment                 left
      a blocked account is not touched; a new account gets the new key
 
-  3. GPG, under ldap.base.pgp:
+  3. GPG, under ldap.object.pgp.base:
        the new key is added; if that fails, none is deleted
        "NAME (by umi on DATE) <MAIL>"    deleted, if NAME and MAIL are
                                          the same as in the new key
@@ -2365,7 +2365,7 @@ sub onboarding ($self) {
   my $root = $search->entry;
 
   my (%debug, $service);
-  my $svcs = $self->{app}->{cfg}->{ui}->{onboarding}->{services};
+  my $svcs = $self->{app}->{cfg}->{onboarding}->{services};
   # $self->h_log($svcs);
 
   ###########################################
@@ -2563,7 +2563,7 @@ sub sargon ($self) {
   if ( ! $v->has_error ) {
     my $attrs;
     $attrs->{$_} = $p->{$_} foreach keys %$p;
-    $attrs->{objectClass} = $self->{app}->{cfg}->{ldap}->{objectClass}->{sargon};
+    $attrs->{objectClass} = $self->{app}->{cfg}->{ldap}->{object}->{sargon}->{objectClass};
 
     if ( exists $attrs->{groups} ) {
       my @g = map { '+'.$_ } @{$attrs->{groups}};
@@ -2577,7 +2577,7 @@ sub sargon ($self) {
     $attrs->{sargonNotAfter} .= 'Z' if exists $attrs->{sargonNotAfter};
     $self->h_log($attrs);
 
-    my $msg = $ldap->add(sprintf("cn=%s,%s", escape_dn_value($attrs->{cn}), $self->{app}->{cfg}->{ldap}->{base}->{sargon}),
+    my $msg = $ldap->add(sprintf("cn=%s,%s", escape_dn_value($attrs->{cn}), $self->{app}->{cfg}->{ldap}->{object}->{sargon}->{base}),
 			 $attrs);
     push @{$debug{$msg->{status}}}, $msg->{message};
   }
@@ -2647,7 +2647,7 @@ sub sudo ($self) {
   if ( ! $v->has_error ) {
     my $attrs;
     $attrs->{$_} = $p->{$_} foreach keys %$p;
-    $attrs->{objectClass} = $self->{app}->{cfg}->{ldap}->{objectClass}->{sudo};
+    $attrs->{objectClass} = $self->{app}->{cfg}->{ldap}->{object}->{sudo}->{objectClass};
 
     if ( exists $attrs->{groups} ) {
       $attrs->{sudoUser} = '%' . $attrs->{groups};
@@ -2655,7 +2655,7 @@ sub sudo ($self) {
     }
     $self->h_log($attrs);
 
-    # $msg = $ldap->add(sprintf("cn=%s,%s", $attrs->{cn}, $self->{app}->{cfg}->{ldap}->{base}->{sargon}),
+    # $msg = $ldap->add(sprintf("cn=%s,%s", $attrs->{cn}, $self->{app}->{cfg}->{ldap}->{object}->{sargon}->{base}),
     #			 $attrs);
     $self->stash(attrs => $attrs);
     push @{$debug{$msg->{status}}}, $msg->{message};
@@ -2733,10 +2733,10 @@ sub audit_ages_chart ($self) {
   if ( defined $self->stash('state') ) {
     if ( $self->stash('state') eq 'active' ) {
       $filter = sprintf("(!(gidNumber=%s))",
-			$self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber});
+			$self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber});
     } elsif ( $self->stash('state') eq 'disabled' ) {
       $filter = sprintf("(gidNumber=%s)",
-			$self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber});
+			$self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber});
     } else {
       $filter = '(objectClass=*)';
     }
@@ -2745,7 +2745,7 @@ sub audit_ages_chart ($self) {
   my %debug;
   my $ldap = $self->ldap;
 
-  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		     filter => $filter,
 		     scope => 'one',
 		     attrs => [qw(uid umiUserDateOfBirth umiUserGender) ] };
@@ -2787,7 +2787,7 @@ sub audit_services_chart ($self) {
       $filter = sprintf('(&(authorizedService=%s@*)(|(objectClass=inetOrgPerson)(objectClass=uidObject)))', escape_filter_value($self->stash('service')));
     }
   }
-  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		     filter => $filter,
 		     scope => 'sub',
 		     attrs => [qw(authorizedService) ] };
@@ -2802,9 +2802,9 @@ sub audit_services_chart ($self) {
     # $self->h_log( $_->get_value('umiUserDateOfBirth') );
   }
 
-  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		  filter => sprintf("(!(gidNumber=%s))",
-				    $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber}),
+				    $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber}),
 		  scope => 'one',
 		  attrs => [qw(mail) ] };
   $search = $ldap->search( $search_arg );
@@ -2852,7 +2852,7 @@ sub audit_gpg_keys ($self) {
   my $ldap = $self->ldap;
 
   my $attrs = [qw(pgpCertID pgpKeyID pgpUserID pgpKeyCreateTime pgpKeyExpireTime pgpKey)];
-  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{pgp},
+  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{pgp}->{base},
 		     filter => $filter,
 		     attrs => $attrs};
   my $search = $ldap->search( $search_arg );
@@ -2923,7 +2923,7 @@ sub docker_registry_group ($self) {
     $p->{dn_to_modify_docker_registry_group} = sprintf(
       "cn=%s,%s",
       $mod_cn,
-      $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group}
+      $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{base}
     );
   }
 
@@ -2980,7 +2980,7 @@ sub docker_registry_group ($self) {
 
     if ( ! $v->has_error ) {
       $search_arg = {
-	base   => $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group},
+	base   => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{base},
 	filter => sprintf("(cn=%s)", escape_filter_value($cn)),
 	scope  => "one",
 	attrs  => ['cn']
@@ -2992,9 +2992,9 @@ sub docker_registry_group ($self) {
 
     return $self->render(template => 'protected/docker/registry/docker_registry_group_new') if $v->has_error;
 
-    my $dn    = sprintf("cn=%s,%s", escape_dn_value(lc $cn), $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group});
+    my $dn    = sprintf("cn=%s,%s", escape_dn_value(lc $cn), $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{base});
     my $attrs = {
-      objectClass          => $self->{app}->{cfg}->{ldap}->{objectClass}->{docker_registry_group},
+      objectClass          => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{objectClass},
       cn                   => lc $cn,
       ostiariusMemberName  => $members,
       description          => length $description ? $description : 'no description',
@@ -3112,7 +3112,7 @@ sub docker_registry_group ($self) {
 ###  $p->{dn_to_modify_docker_registry_group} =
 ###    sprintf("cn=%s,%s",
 ###	    $mod_cn,
-###	    $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group})
+###	    $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{base})
 ###    if defined $mod_cn;
 ###  $self->h_log($p);
 ###
@@ -3158,7 +3158,7 @@ sub docker_registry_group ($self) {
 ###    # $self->h_log($v->error);
 ###
 ###    if ( ! $v->has_error ) {
-###      $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group},
+###      $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{base},
 ###		      filter => "(cn=" . $p->{cn} . ")",
 ###		      scope => "one",
 ###		      attrs => ['cn'] };
@@ -3168,7 +3168,7 @@ sub docker_registry_group ($self) {
 ###
 ###      my $attrs =
 ###	{
-###	 objectClass => $self->{app}->{cfg}->{ldap}->{objectClass}->{docker_registry_group},
+###	 objectClass => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{objectClass},
 ###	 cn => lc $p->{cn},
 ###	 ostiariusMemberName => $p->{members},
 ###	 description => $p->{description} ne '' ? $p->{description} : 'no description',
@@ -3176,7 +3176,7 @@ sub docker_registry_group ($self) {
 ###	};
 ###      $self->h_log($attrs);
 ###
-###      my $dn = sprintf("cn=%s,%s", lc $p->{cn}, $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group});
+###      my $dn = sprintf("cn=%s,%s", lc $p->{cn}, $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{base});
 ###      my $msg = $ldap->add( $dn, $attrs );
 ###      push @{$debug{$msg->{status}}}, $msg->{message};
 ###      $self->stash(debug => \%debug);
@@ -3258,7 +3258,7 @@ sub docker_registry_namespace ($self) {
   $p->{dn_to_modify_docker_registry_namespace} =
     sprintf("cn=%s,%s",
 	    escape_dn_value($mod_cn),
-	    $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_namespace})
+	    $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_namespace}->{base})
     if defined $mod_cn;
   $self->h_log($p);
 
@@ -3329,7 +3329,7 @@ sub docker_registry_namespace ($self) {
 
   my ($repositories_orig, %seen) = ([]);	# none at all is fine
   $search_arg = {
-    base   => $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_namespace},
+    base   => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_namespace}->{base},
     filter => "(ostiariusRepository=*)",
     attrs  => ['ostiariusRepository']
   };
@@ -3390,7 +3390,7 @@ sub docker_registry_namespace ($self) {
       if $v->error('ns_cn');
     $v->required('repository');
 
-    $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_namespace},
+    $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_namespace}->{base},
 		    filter => sprintf("(cn=%s)", escape_filter_value($p->{ns_cn})),
 		    scope => "one",
 		    attrs => ['cn'] };
@@ -3418,7 +3418,7 @@ sub docker_registry_namespace ($self) {
 	$v->error( "memberUid[$i]" => ['At least one member is required'] )
 	  if ! defined $memberUid->[$i] || ! @{$memberUid->[$i]};
 
-	$search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group},
+	$search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{base},
 			filter => sprintf("(cn=%s)", escape_filter_value($gname)),
 			scope => "one",
 			attrs => ['cn'] };
@@ -3435,13 +3435,13 @@ sub docker_registry_namespace ($self) {
 
     my $obj = {
 	       ns => {
-		      dn => sprintf("cn=%s,%s", escape_dn_value($ns_cn), $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_namespace}),
+		      dn => sprintf("cn=%s,%s", escape_dn_value($ns_cn), $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_namespace}->{base}),
 		      attrs => {
 				cn                  => $ns_cn,
 				description         => $ns_description,
 				ostiariusNamespace  => $ns_cn,
 				ostiariusRepository => [ ref $p->{repository} eq 'ARRAY' ? @{$p->{repository}} : () ],
-				objectClass         => $self->{app}->{cfg}->{ldap}->{objectClass}->{docker_registry_namespace}
+				objectClass         => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_namespace}->{objectClass}
 			       }
 		     },
 	       gr => []
@@ -3449,11 +3449,11 @@ sub docker_registry_namespace ($self) {
 
     for ( my $i = 0; $i < scalar @$gr_cn; $i++ ) {
       my $g = {
-	       dn => sprintf("cn=%s,%s", escape_dn_value($gr_cn->[$i]), $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group}),
+	       dn => sprintf("cn=%s,%s", escape_dn_value($gr_cn->[$i]), $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{base}),
 	       attrs => {
 			 cn                   => $gr_cn->[$i],
 			 description          => $gr_description->[$i],
-			 objectClass          => $self->{app}->{cfg}->{ldap}->{objectClass}->{docker_registry_group},
+			 objectClass          => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{objectClass},
 			 ostiariusNamespace   => $ns_cn,
 			 ostiariusMemberName  => $memberUid->[$i],
 			 ostiariusPermissions => $permissions->[$i],
@@ -3465,7 +3465,7 @@ sub docker_registry_namespace ($self) {
     push @{$debug{debug}}, $self->h_np($obj);
     $self->h_log($obj);
 
-    $self->stash( dn_to_modify_docker_registry_namespace => sprintf("cn=%s,%s", escape_dn_value($ns_cn), $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_namespace}) );
+    $self->stash( dn_to_modify_docker_registry_namespace => sprintf("cn=%s,%s", escape_dn_value($ns_cn), $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_namespace}->{base}) );
 
     my $msg = $ldap->add( $obj->{ns}->{dn}, $obj->{ns}->{attrs});
     push @{$debug{$msg->{status}}}, $msg->{message};
@@ -3492,7 +3492,7 @@ sub docker_registry_namespace ($self) {
 
     # 2. Fetch current child Group entries from LDAP
     $search_arg = {
-      base   => $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group},
+      base   => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{base},
       filter => sprintf('(cn=%s-*)', escape_filter_value($ns_cn_val))
     };
     $search = $ldap->search( $search_arg );
@@ -3592,11 +3592,11 @@ sub docker_registry_namespace ($self) {
       for my $gcn (keys %submitted_groups) {
 	unless (exists $ldap_groups{$gcn}) {
 	  my $gdata  = $submitted_groups{$gcn};
-	  my $add_dn = sprintf("cn=%s,%s", escape_dn_value($gcn), $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group});
+	  my $add_dn = sprintf("cn=%s,%s", escape_dn_value($gcn), $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{base});
 	  my $attrs  = {
 			cn                   => $gcn,
 			description          => $gdata->{description} ne '' ? $gdata->{description} : 'no description',
-			objectClass          => $self->{app}->{cfg}->{ldap}->{objectClass}->{docker_registry_group},
+			objectClass          => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{objectClass},
 			ostiariusNamespace   => $ns_cn_val,
 			ostiariusMemberName  => $gdata->{ostiariusMemberName},
 			ostiariusPermissions => $gdata->{ostiariusPermissions},
@@ -3653,7 +3653,7 @@ sub docker_registry_namespace ($self) {
       $ns_e = $search->entry;
 
       $search_arg = {
-		     base   => $self->{app}->{cfg}->{ldap}->{base}->{docker_registry_group},
+		     base   => $self->{app}->{cfg}->{ldap}->{object}->{docker_registry_group}->{base},
 		     filter => sprintf('(cn=%s-*)', escape_filter_value($ns_cn_val))
 		    };
       $search = $ldap->search( $search_arg );

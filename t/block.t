@@ -72,7 +72,7 @@ subtest 'search result' => sub {
   }
 };
 
-my $BLOCKED = $t->app->cfg->{ldap}->{defaults}->{group}->{blocked}->{gidnumber};
+my $BLOCKED = $t->app->cfg->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber};
 my $K = 'ssh-ed25519 AAAAC3 x@y';
 
 # all that is replaced: DN => { attribute => [ values ] }

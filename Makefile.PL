@@ -15,6 +15,9 @@ requires 'Mojolicious::Plugin::Authentication';
 requires 'Mojolicious::Plugin::Authorization';
 requires 'Mojolicious::Plugin::StaticCache';
 requires 'Mojolicious::Plugin::CHI';
+requires 'Config::AST';
+requires 'Config::Parser';
+requires 'CPAN::Meta::YAML';
 requires 'Crypt::HSXKPasswd';
 requires 'CryptX';	# encrypted session cookie (S2)
 requires 'Crypt::X509';
@@ -31,6 +34,7 @@ requires 'Math::BigInt';
 requires 'Net::CIDR::Set';
 requires 'Net::DNS';
 requires 'Net::LDAP';
+requires 'Text::Locus';
 requires 'Try::Tiny';
 
 test_requires 'Test::More';
