@@ -10,6 +10,7 @@ use CPAN::Meta::YAML;
 use Encode qw( encode );
 use Storable qw( dclone );
 use Text::Locus;
+use Umi::Redact qw( redact );
 
 =head1 NAME
 
@@ -76,6 +77,16 @@ neighbours have the same key.
 
 =back
 
+The comment above a key is its description, for L</help>. Its first
+sentence is also written into a new F<umi.yml>, so it has to be clear
+alone. A key that a manual describes needs no other text:
+
+  # see: ITEM in PAGE(SECTION)
+  # each: description of all keys below, that have none
+
+A key in a neighbour of ANY has the description of the same key in ANY.
+F<t/config.t> finds keys without a description.
+
 A list (C<[]>) or a section (C<{}>) in F<umi.yml> that is empty stays
 empty, it gets no defaults. A key without a value is as if it were
 absent; a section without defaults, as start_tls, is there and empty.
@@ -122,7 +133,7 @@ if the key has not moved.
 
   $yaml = $c->convert;
 
-The file as a new one: with the present names, the comments of the
+The file as a new one: with the present names, the descriptions of the
 definition, and without the keys that are equal to their default or not
 defined. The hashes of both are the same, but for keys that are not
 defined; dies if they are not. There must be no L</errors>.
@@ -160,17 +171,18 @@ True if two values, single or lists, are equal.
 
   $yaml = Umi::Config->template([$all]);
 
-A starting F<umi.yml>: the mandatory keys with their comments. Their
+A starting F<umi.yml>: the mandatory keys with their descriptions. Their
 values are C<CHANGE-ME>, C<secrets> gets a random one. With I<$all>
 every key is there: those with a default have it, those without are
 commented out.
 
 =head2 help
 
-  $text = Umi::Config->help([$key]);
+  $text = Umi::Config->help([$key], [$c]);
 
-Type, options, default and comment of I<$key> and all keys below it, of
-all keys without it. The path of a key can have any name where the
+Type, options, default and description of I<$key> and all keys below it,
+of all keys without it. With I<$c>, an object of L</load>, also the value
+in its file, if it is not the default; secrets are C<(set)>. The path of a key can have any name where the
 definition has ANY. A single name that is not at the top is looked for
 at all places. Empty, if there is no such key.
 
@@ -628,7 +640,49 @@ sub _definition ($class) {
     push @open, $e unless length $def;
     @note = ();
   }
+
+  # the comments: description, manuals, description of the keys below
+  foreach my $e (@list) {
+    my ($to, %say) = ('text');
+    foreach ( map { s/^\s*#\s*//r } @{ delete $e->{note} } ) {
+      if    ( s/^see:\s*// )  { push @{$e->{see}}, $_; $to = 'see' }
+      elsif ( s/^each:\s*// ) { $say{each} = $_; $to = 'each' }
+      elsif ( $to eq 'see' )  { $e->{see}->[-1] .= " $_" }
+      else			{ $say{$to} = join ' ', $say{$to} // (), $_ }
+    }
+    @$e{ keys %say } = values %say;
+  }
   return @list;
+}
+
+# the description of a key: its own, that of the same key in ANY, or that
+# the section above has for each key
+sub _describe ($e, $list) {
+  return $e if defined $e->{text} || $e->{see} || $e->{x}->{section};
+  my @path = @{$e->{path}};
+  my %at   = map { ( join( '.', @{$_->{path}} ) => $_ ) } @$list;
+  foreach my $i ( reverse 0 .. $#path - 1 ) {
+    my $any = $at{ join '.', @path[ 0 .. $i - 1 ], 'ANY', @path[ $i + 1 .. $#path ] };
+    return $any if $any && ( defined $any->{text} || $any->{see} );
+  }
+  my $above = $at{ join '.', @path[ 0 .. $#path - 1 ] };
+  return $above && defined $above->{each} ? { text => $above->{each} } : {};
+}
+
+# its first sentence, as comments for a file
+sub _comment ($e, $pad) {
+  my ($text) = ( $e->{text} // '' ) =~ /^(.*?)\.?(?:(?<=\.) .*)?\z/;
+  $text = 'see: ' . join '; ', @{$e->{see}} if ! length $text && $e->{see};
+  return map { "$pad# $_\n" } _wrap( $text, 74 - length $pad );
+}
+
+sub _wrap ($text, $width) {
+  my @line;
+  foreach ( split ' ', $text ) {
+    if ( @line && length("$line[-1] $_") <= $width ) { $line[-1] .= " $_" }
+    else						      { push @line, $_ }
+  }
+  return @line;
 }
 
 sub template ($class, $all = 0) {
@@ -652,7 +706,7 @@ sub template ($class, $all = 0) {
     $off //= $e->{indent} unless $e->{value};
     my $pad = defined $off ? ' ' x $off . '# ' . ' ' x ( $e->{indent} - $off ) : ' ' x $e->{indent};
     $out .= "\n" if $all && ! $e->{indent};
-    $out .= ( defined $off && $e->{indent} > $off ? $pad : ' ' x $e->{indent} ) . '# ' . s{^\s*# ?}{}r . "\n" foreach @{$e->{note}};
+    $out .= join '', _comment( $e, defined $off && $e->{indent} > $off ? $pad : ' ' x $e->{indent} );
     my $v = $e->{path}->[0] eq 'secrets' ? _random() : TODO_VALUE;
     $out .= $pad . "$e->{key}:"
       . ( $x->{section}   ? ''
@@ -707,7 +761,7 @@ sub convert ($self) {
 	$text = _yaml( $v, 1 + @path );
       }
       $out .= "\n" if ! @path || $path[-1] eq 'authorizedService' && length $out;
-      $out .= join '', map { $pad . s/^\s+//r . "\n" } $said{$e}++ ? () : @{$e->{note}};
+      $out .= join '', $said{$e}++ ? () : _comment( $e, $pad );
       $out .= $pad . _yaml_word($k) . ":$text";
       $out .= "\n" if $out !~ /\n\z/;
     }
@@ -772,7 +826,39 @@ sub _about ($e) {
   return join '; ', @say;
 }
 
-sub help ($class, $key = '') {
+# LABEL: text, wrapped
+sub _labelled ($label, $text) {
+  return '    ' . join( "\n      ", _wrap( "$label: $text", 72 ) ) . "\n";
+}
+
+# what the file has for a key of the definition, if it is not the default:
+# with the path, if that has other names than $e
+sub _set ($self, $e, $list, @want) {
+  my %named = map { ( join( '.', @{$_->{path}} ) => 1 ) } @$list;
+  my @res;
+  my $walk;
+  $walk = sub ($at, $i, @path) {
+    if ( $i == @{$e->{path}} ) {
+      return if ! defined $at || ref $at eq 'HASH' || exists $e->{x}->{default} && same( $at, $e->{x}->{default} );
+      my $v = $path[-1] eq 'secrets' ? '***' : redact( { $path[-1] => $at } )->{ $path[-1] };
+      $v = ref $v ? join( ', ', map { _quoted( $_ // '' ) } @$v ) || '[]' : $v eq '***' ? '(set)' : _quoted($v);
+      push @res, "@path" eq "@{$e->{path}}" ? $v : join( '.', @path ) . ": $v";
+      return;
+    }
+    return if ref $at ne 'HASH';
+    my $k = $e->{path}->[$i];
+    foreach ( $k ne 'ANY' ? $k : defined $want[$i] && $want[$i] ne 'ANY' ? $want[$i] : sort keys %$at ) {
+      next if ! exists $at->{$_};
+      # a name that has the key by itself is not an ANY
+      next if $k eq 'ANY' && $named{ join '.', @path, $_, @{$e->{path}}[ $i + 1 .. $#{$e->{path}} ] };
+      $walk->( $at->{$_}, $i + 1, @path, $_ );
+    }
+  };
+  $walk->( $self->hash, 0 );
+  return @res;
+}
+
+sub help ($class, $key = '', $c = undef) {
   my @want = split /\./, $key;
   my @list = $class->_definition;
   # ANY stands for every name, unless a neighbour has just this one
@@ -792,9 +878,12 @@ sub help ($class, $key = '') {
   @found = grep { $_->{key} eq $key } @list if ! @found && @want == 1;
   return join '', map {
     my $e = $_;
-    join( '.', @{$e->{path}} ) . "\n    " . _about($e) . "\n"
-      . join '', map { '    ' . s/^\s*# ?//r . "\n" } @{$e->{note}};
-  } grep { ! $_->{x}->{section} || @{$_->{note}} } @found;
+    my $d = _describe( $e, \@list );
+    join( '.', @{$e->{path}} ) . "\n" . _labelled( type => _about($e) )
+      . join( '', map { _labelled( 'in umi.yml', $_ ) } $c && ! $e->{x}->{section} ? $c->_set( $e, \@list, @found && @want > 1 ? @want : () ) : () )
+      . ( defined $d->{text} ? _labelled( description => $d->{text} ) : '' )
+      . join '', map { _labelled( see => $_ ) } @{ $d->{see} // [] };
+  } grep { ! $_->{x}->{section} || defined $_->{text} || $_->{see} } @found;
 }
 
 sub _random () {
@@ -808,251 +897,396 @@ sub _random () {
 __DATA__
 ---
 plugin:
-  # caches of Mojolicious::Plugin::CHI, with the options of CHI. Umi uses
-  # fs: driver is Memory (then add global: 1) or File (add root_dir)
+  # Caches: name => options of CHI. Umi uses the cache fs.
+  # see: CONSTRUCTOR in CHI(3)
   CHI:
+    # Another cache; Umi does not use it.
     ANY: 'STRING :free'
     fs:
+      # Any other option of the driver, as global: 1 for Memory, root_dir
+      # for File.
+      # see: CONSTRUCTOR in CHI(3)
+      # see: CONSTRUCTOR OPTIONS in CHI::Driver::File(3)
       ANY: 'STRING :free'
+      # Where the cache is: Memory (needs global: 1) or File (needs
+      # root_dir).
+      # see: driver in CHI(3)
       driver: STRING :mandatory
   StaticCache:
+    # Let browsers cache the static files in the development mode, too.
+    # see: even_in_dev in Mojolicious::Plugin::StaticCache(3)
     even_in_dev: BOOL 0
 
-# read by hypnotoad(1), not by Umi: options of Mojo::Server::Hypnotoad
+# Options of the server hypnotoad. It reads them, Umi does not.
+# see: SETTINGS in Mojo::Server::Hypnotoad(3)
 hypnotoad: 'STRING :free'
 
-# sign (and encrypt) the session cookie; the first one is used for new
-# cookies, the others are still accepted
+# Secrets that sign the session cookie. The first one is used for new
+# cookies, the others are still accepted. A change of all of them logs
+# everybody out.
+# see: secrets in Mojolicious(3)
 secrets: STRING :array :mandatory
 session:
-  # seconds
+  # Seconds until an unused session ends.
+  # see: default_expiration in Mojolicious::Sessions(3)
   expiration: NUMBER 86400
-  # send the cookie over HTTPS only
+  # Send the session cookie over HTTPS only. With 1 nobody can log in over
+  # plain HTTP.
+  # see: secure in Mojolicious::Sessions(3)
   secure: BOOL 1
 debug:
+  # Lowest level of the messages in the log.
+  # see: level in Mojo::Log(3)
   log_level: STRING :one=trace|debug|info|warn|error|fatal debug
-  # above 0: debug output on STDERR
+  # Above 0: debug output on STDERR.
   level: NUMBER 0
-  # show passwords in the debug output
+  # Show passwords in the debug output. Otherwise they are ***.
   log_secrets: BOOL 0
-# let the variables UMI_CFG_... change values, see Umi(3), ENVIRONMENT
+# Let environment variables, UMI_CFG_KEY, change values of this file.
+# see: ENVIRONMENT in Umi(3)
 remap_env: BOOL 1
 
 ldap:
   conn:
+    # The LDAP server: a name, name:port, or a URI like
+    # ldaps://ldap.example.org.
+    # see: new in Net::LDAP(3)
     host: STRING :mandatory
-    # options of Net::LDAP->new; async and raw are set by Umi
+    # Options of the connection. async and raw are set by Umi.
+    # see: new in Net::LDAP(3)
     options:
-      # seconds, for the connect. Net::LDAP has 120
+      # Seconds to wait for the connection. Net::LDAP has 120, if it is not
+      # set.
+      # see: timeout in Net::LDAP(3)
       timeout: NUMBER
-      # 1 and 2: packets sent and received, 4 and 8: the same decoded, on
-      # STDERR, with passwords; add up what you need
+      # Print the LDAP packets on STDERR, WITH PASSWORDS. 1: sent, 2:
+      # received, 4 and 8: the same, decoded; add up what you need.
+      # see: debug in Net::LDAP(3)
       debug: NUMBER
-      # keep-alive packets of TCP
+      # Send keep-alive packets of TCP.
+      # see: keepalive in Net::LDAP(3)
       keepalive: BOOL
-    # STARTTLS is used, and required, if start_tls is there; without it
-    # the connection is NOT encrypted, unless host is ldaps://
-    # see start_tls in Net::LDAP(3)
+    # If this section is there, STARTTLS is used and required; without it
+    # the connection is NOT encrypted, unless host is ldaps://.
+    # see: start_tls in Net::LDAP(3)
     start_tls:
+      # see: start_tls, verify in Net::LDAP(3)
       verify: STRING
+      # see: start_tls, cafile in Net::LDAP(3)
       cafile: STRING
+      # see: start_tls, checkcrl in Net::LDAP(3)
       checkcrl: STRING
+      # see: start_tls, sslversion in Net::LDAP(3)
       sslversion: STRING
-    # read-only account for the check at startup and for /healthcheck
+    # Account of Umi itself, for the check at startup and for /healthcheck.
+    # It only reads.
     management:
+      # DN of this account.
       binddn: STRING :mandatory
+      # Password of this account.
       bindpw: STRING :mandatory
-      # /healthcheck: this attribute of this entry has this value
+      # /healthcheck asks LDAP if this attribute of this entry has this
+      # value.
       healthcheck:
+        # DN of the entry.
         dn: STRING :mandatory
+        # Name of the attribute.
         attr: STRING :mandatory
+        # Value the attribute has to have.
         value: STRING :mandatory
-  # suffix of the directory
+  # Suffix of the directory, as dc=example,dc=org.
   dc: STRING :mandatory
+  # LDAP base of the log of changes, for the search of the history.
+  # see: logdb in slapo-accesslog(5)
   accesslog: STRING cn=accesslog
-  # one section for each kind of request
+  # Settings for each kind of LDAP request.
   action:
-    # defaults of a search
+    # What a search uses, if the code does not say otherwise.
+    # see: search in Net::LDAP(3)
     search:
+      # see: search, attrs in Net::LDAP(3)
       attrs: STRING :array * createTimestamp creatorsName entryCSN entryDN entryExpireTimestamp entryTtl entryUUID modifiersName modifyTimestamp
+      # see: search, deref in Net::LDAP(3)
       deref: STRING never
+      # see: search, filter in Net::LDAP(3)
       filter: STRING (objectClass=*)
+      # see: search, scope in Net::LDAP(3)
       scope: STRING sub
+      # see: search, sizelimit in Net::LDAP(3)
       sizelimit: NUMBER 0
+      # see: search, timelimit in Net::LDAP(3)
       timelimit: NUMBER 0
     delete:
-      # a delete of more entries than this asks for the DN
+      # A delete of more entries than this asks to type the DN.
       confirm_above: NUMBER 20
-  # one section for each kind of entry. base: the DN they are under; each
-  # one, except acc_*, is a button of the search menu. objectClass: of a
-  # new entry
+  # Settings for each kind of LDAP entry. Each base, except those of acc_*,
+  # is a button of the search menu.
   object:
     ANY:
+      # LDAP base for one more button of the search menu, with the name of
+      # the section.
       base: STRING
-    # root accounts
     acc_root:
+      # LDAP base for root accounts, uid=XXX. The accounts of their services
+      # are below them.
       base: STRING :mandatory
+      # Object classes of a new root account.
       objectClass: STRING :array grayAccount inetLocalMailRecipient inetOrgPerson organizationalPerson person posixAccount umiUser
-      # lowest uidNumber: a new entry gets the largest existing number + 1,
-      # but not less than this. Services have their own uidNumberShift
+      # Lowest uidNumber of root accounts. A new one gets the largest
+      # existing number + 1, but not less than this. Services have their own
+      # uidNumberShift.
       uidNumberShift: NUMBER 10000
-      # groups that show the state of a root account by its gidNumber
+      # Groups that show the state of a root account by its gidNumber.
       group:
         ANY:
+          # gidNumber of the group.
           gidnumber: NUMBER
+          # Name of the state in the profile.
           cn: STRING
+          # Its colour in the profile: a Bootstrap colour, as danger,
+          # warning, info.
           col: STRING
+          # Its icon in the profile: a Font Awesome class, as fa-user-xmark.
           ico: STRING
+        # Group of blocked accounts. A block puts the account in it.
         blocked:
           gidnumber: NUMBER :mandatory
           cn: STRING disabled
           col: STRING danger
           ico: STRING fa-user-xmark
+        # Group of guests.
         occasional:
           gidnumber: NUMBER :mandatory
           cn: STRING guest
           col: STRING warning
           ico: STRING fa-user-clock
-        # new root accounts are in it
+        # Group of new root accounts.
         onboardee:
           gidnumber: NUMBER :mandatory
           cn: STRING nxconboarding
           col: STRING info
           ico: STRING fa-person-circle-question
-      # bytes, pixels, percent
+      # An uploaded photo that is larger is made smaller.
       jpegPhoto:
+        # Largest size in bytes.
         max_size: NUMBER 51200
+        # Largest width and height in pixels.
         max_side: NUMBER 300
+        # JPEG quality of the smaller photo, 0 to 100.
+        # see: jpeg in GD(3)
         quality: NUMBER 87
-    # the entry above the accounts of one service
     acc_svc_branch:
+      # Object classes of a new service branch, the entry above the accounts
+      # of one service.
       objectClass: STRING :array account authorizedServiceObject domainRelatedObject
     acc_svc_common:
-      # RDN of service accounts, if the service has no rdn
+      # Attribute that names a service account, if
+      # ldap.authorizedService.SERVICE.rdn is not set.
       rdn: STRING uid
     group:
+      # LDAP base for groups.
       base: STRING :mandatory
+      # Object classes of a new group.
       objectClass: STRING :array posixGroup
-      # lowest gidNumber, as uidNumberShift
+      # Lowest gidNumber of groups. A new one gets the largest existing
+      # number + 1, but not less than this.
       gidNumberShift: NUMBER 10000
     netgroup:
+      # LDAP base for netgroups.
       base: STRING :mandatory
+      # Object classes of a new netgroup.
       objectClass: STRING :array nisNetgroup
     machines:
+      # LDAP base for machines.
       base: STRING :mandatory
+      # Object classes of a new machine.
       objectClass: STRING :array domainRelatedObject grayMachine uidObject
     project:
+      # LDAP base for projects.
       base: STRING :mandatory
+      # Object classes of a new project.
       objectClass: STRING :array domainRelatedObject organizationalRole
-      # teams of a project
+      # Teams of a project: name of the role => how it looks.
       role:
         ANY:
+          # Icon of the team in the list of projects: a Font Awesome class,
+          # as fa-bug.
           ico: STRING
+          # Text shown when the mouse is over the team.
           title: STRING
     project_groups:
+      # Object classes of a new team, an entry below the project.
       objectClass: STRING :array posixGroup
     pgp:
+      # LDAP base for PGP keys.
       base: STRING :mandatory
     system_role:
+      # LDAP base for system role objects. The one with the user as a member
+      # is the role of the user in Umi.
       base: STRING :mandatory
     system_priv:
+      # LDAP base for system privilege objects.
       base: STRING :mandatory
-    # base is needed only if the feature is used
     docker_registry_group:
+      # LDAP base for groups of the Docker registry. Needed only if you use
+      # them.
       base: STRING
+      # Object classes of a new group of the Docker registry.
       objectClass: STRING :array ostiariusGroup
     docker_registry_namespace:
+      # LDAP base for namespaces of the Docker registry. Needed only if you
+      # use them.
       base: STRING
+      # Object classes of a new namespace of the Docker registry.
       objectClass: STRING :array ostiariusNamespace
     sargon:
+      # LDAP base for ACLs of Sargon. Needed only if you use them.
       base: STRING
+      # Object classes of a new Sargon ACL.
       objectClass: STRING :array sargonACL
     sudo:
+      # LDAP base for sudo rules. Needed only if you use them.
       base: STRING
+      # Object classes of a new sudo rule.
+      # see: sudoRole in sudoers.ldap(5)
       objectClass: STRING :array sudoRole
     org:
+      # LDAP base for organizations.
       base: STRING
     ovpn:
+      # LDAP base for OpenVPN servers and their certificates.
       base: STRING
     rad_groups:
+      # LDAP base for RADIUS groups.
       base: STRING
     rad_profiles:
+      # LDAP base for RADIUS profiles.
       base: STRING
-  # HTML shown instead of an LDAP error, by its code
+  # HTML shown instead of an LDAP error: number of the error => HTML.
+  # see: Net::LDAP::Constant(3)
   err: 'STRING :free'
-  # services of a root account; t/conf/umi.yml has examples
+  # Services a root account can have: name => settings. The file
+  # t/conf/umi.yml has examples.
   authorizedService:
     ANY:
+      # Name of the service in the forms and in the profile.
       descr: STRING :mandatory
-      # not offered for new accounts
+      # Do not offer the service for new accounts.
       disabled: BOOL 0
-      # does it have a password
+      # The accounts have a password, so the profile has a button to change
+      # it.
       auth: BOOL 1
-      # Font Awesome classes
+      # Icon of the service: Font Awesome classes, as fa-solid fa-envelope.
       icon: STRING
-      # fields of the form for a new account. In the name of a binary
-      # attribute like userCertificate;binary put _ instead of ;
+      # Fields of the form for a new account, as login, password. In the
+      # name of a binary attribute like userCertificate;binary put _ instead
+      # of ;. A service without data_fields is not in the form.
       data_fields: STRING :array
-      # the login has to contain this, as @ in user@foo.bar: without it,
-      # it and the domain are added
+      # Text that a login has to contain, as @ in user@foo.bar. A login
+      # without it gets it and the domain at the end.
       login_delim: STRING
-      # RDN of the account, ldap.object.acc_svc_common.rdn if not set
+      # Attribute that names an account of the service, as uid or cn. If it
+      # is not set, ldap.object.acc_svc_common.rdn is used.
       rdn: STRING
-      # lowest uidNumber, required if an objectClass needs a uidNumber
+      # Lowest uidNumber of the accounts. It has to be set, if an object
+      # class of the service needs a uidNumber.
       uidNumberShift: NUMBER
-      # accounts the next uidNumber is counted from
+      # LDAP filter: the next uidNumber is counted from the entries it
+      # finds. If it is not set, these are all accounts of the service with
+      # a uidNumber.
       last_num_filter: STRING
-      # attributes of a new account, %name% is replaced
+      # Attributes of a new account. %name% in a value is replaced, as
+      # %login%, %sn%, %associatedDomain%.
       attr:
+        # Value of the LDAP attribute with this name.
         ANY: 'STRING :free'
+        # Object classes of a new account.
         objectClass: STRING :array
 
-# accounts made by onboarding
 onboarding:
+  # Accounts that onboarding makes: any name, shown on the page => settings.
   services:
     ANY:
-      # a key of ldap.authorizedService
+      # The service, a key of ldap.authorizedService.
       svc: STRING :mandatory
+      # Domains: one account of the service is made for each.
       fqdn: STRING :array :mandatory
+      # Icon on the page of onboarding: Font Awesome classes, as fa-solid
+      # fa-envelope.
       icon: STRING
 
 tool:
   dns:
+    # How Umi asks the name servers.
+    # see: Net::DNS::Resolver(3)
     resolver:
+      # see: debug in Net::DNS::Resolver(3)
       debug: BOOL 0
+      # Ask over IPv4 only.
+      # see: IPv4 TRANSPORT in Net::DNS::Resolver(3)
       force_v4: BOOL 1
-      # ask default_nameservers, not those of the system
+      # Ask the servers of default_nameservers, not those of the system.
       ns_custom: BOOL 1
+      # see: persistent_tcp in Net::DNS::Resolver(3)
       persistent_tcp: BOOL 1
+      # see: persistent_udp in Net::DNS::Resolver(3)
       persistent_udp: BOOL 1
+      # see: recurse in Net::DNS::Resolver(3)
       recurse: BOOL 1
+      # see: retry in Net::DNS::Resolver(3)
       retry: NUMBER 1
-      # seconds
+      # Seconds.
+      # see: tcp_timeout in Net::DNS::Resolver(3)
       tcp_timeout: NUMBER 1
+      # Seconds.
+      # see: udp_timeout in Net::DNS::Resolver(3)
       udp_timeout: NUMBER 1
+    # IP addresses of the name servers that are asked with ns_custom: 1.
     default_nameservers: STRING :array
+    # Zones that Umi reads as a whole (AXFR): name of the zone => settings.
     zones:
       ANY:
+        # IP addresses of the name servers of the zone. They have to allow
+        # AXFR to Umi.
         nameservers: STRING :array
+        # Note for yourself, Umi does not show it.
         description: STRING
+    # The chart of the DNS records.
     chart:
+      # Type of chart, as pie, doughnut, bar. It is a type of Chart.js.
       type: STRING pie
+      # Number of domains in the chart, the largest ones.
       top_number: NUMBER 15
   pwdgen:
-    # number of passwords selected at first
+    # Number of passwords selected at first in the form.
     pnum: NUMBER 1
-    # Crypt::HSXKPasswd
+    # Passwords made of words, by Crypt::HSXKPasswd.
+    # see: Crypt::HSXKPasswd(3)
     xk:
       cfg:
+        # see: MODULE CONFIGURATION in Crypt::HSXKPasswd(3)
         DEBUG: BOOL 0
+        # see: MODULE CONFIGURATION in Crypt::HSXKPasswd(3)
         LOG_ERRORS: BOOL 1
-        # ALL, BLIND, NONE
+        # ALL, BLIND or NONE.
+        # see: MODULE CONFIGURATION in Crypt::HSXKPasswd(3)
         ENTROPY_WARNINGS: STRING NONE
-        # bits, for the colours of the form
+        # Bits. The entropy against brute force is red in the form, if its
+        # minimum is below this.
+        # see: ENTROPY CHECKING in Crypt::HSXKPasswd(3)
         password_entropy_blind_min: NUMBER 150
+        # Bits. The entropy against brute force is red in the form, if its
+        # maximum is below this.
+        # see: ENTROPY CHECKING in Crypt::HSXKPasswd(3)
         password_entropy_blind_max: NUMBER 250
+        # Bits. The entropy against somebody who knows the dictionary and
+        # the settings is red in the form, if it is not above this.
+        # see: ENTROPY CHECKING in Crypt::HSXKPasswd(3)
         password_entropy_seen: NUMBER 52
-      # presets offered, with an example
+      # Presets in the form: name of a preset of Crypt::HSXKPasswd =>
+      # example shown with it.
+      # see: PRESETS in Crypt::HSXKPasswd(3)
+      # each: Example shown with this preset in the form.
       preset:
         ANY: STRING
         APPLEID: 'STRING -25,favor,MANY,BEAR,53-'
@@ -1062,7 +1296,13 @@ tool:
         WEB32: 'STRING +93-took-CASE-money-AHEAD-31+'
         WIFI: 'STRING 2736_ITSELF_PARTIAL_QUICKLY_SCOTLAND_wild_people_7441!!!!!!!!!!'
         XKCD: 'STRING quiet-children-OCTOBER-today-HOPE'
+      # Preset for the passwords that Umi makes without the form, as those
+      # of onboarding.
       preset_default: STRING XKCD
+      # Case transformations in the form: name in Crypt::HSXKPasswd => text
+      # shown with it.
+      # see: Password Generator Configuration Keys in Crypt::HSXKPasswd(3)
+      # each: Text shown with this case transformation in the form.
       case_transforms:
         ALTERNATE: 'STRING alternating WORD case'
         CAPITALISE: 'STRING Capitalise First Letter'
@@ -1071,47 +1311,73 @@ tool:
         NONE: 'STRING as is, no case transformation'
         RANDOM: 'STRING EVERY word randomly CAPITALISED or NOT'
         UPPER: 'STRING UPPER CASE'
+      # Shortest word the form accepts, in letters.
       word_length_min: NUMBER 4
+      # Longest word the form accepts, in letters.
       word_length_max: NUMBER 13
       num_words:
-        # of the new root account password in onboarding
+        # Words in the password of a new root account, made by onboarding.
         val: NUMBER 5
+        # Fewest words the form accepts.
         min: NUMBER 2
+        # Most words the form accepts.
         max: NUMBER 15
-      # digits, characters of padding
       d_padd:
+        # Most digits the form accepts before, and after, the words.
         max: NUMBER 5
       s_padd:
+        # Most padding characters the form accepts before, and after, the
+        # words.
         max: NUMBER 5
+      # Characters in the form for separators and padding.
       symbol_alphabet: 'STRING :array ! @ $ % ^ & * - _ + = : | ~ ? / . ;'
-  # comments of new keys. Umi finds its own keys by them, those made
-  # before a change are not recognized
   ssh:
-    # of the keys made by onboarding, and the first one of the form
+    # Type of the SSH keys made by onboarding, and the first one in the
+    # form.
+    # see: -t in ssh-keygen(1)
     key_type: STRING :one=Ed25519|RSA|ECDSA256|ECDSA384|ECDSA521 Ed25519
+    # Text in the comment of new SSH keys. Umi finds its own keys by it:
+    # after a change it does not recognize the older ones.
     comment: STRING by umi for
   gpg:
-    # the same
+    # Type of the GPG keys made by onboarding, and the first one in the
+    # form.
     key_type: STRING :one=eddsa|RSA eddsa
+    # When new GPG keys expire: 2y, 6m, 30d, a date as 2028-12-31, or 0 for
+    # never.
     expire: STRING 2y
+    # Text in the comment of new GPG keys. Umi finds its own keys by it:
+    # after a change it does not recognize the older ones.
     comment: STRING by umi
-  # LDIF export: options of Net::LDAP::LDIF
+  # How entries are written as LDIF.
+  # see: new in Net::LDAP::LDIF(3)
   ldif:
+    # Any other option.
+    # see: new in Net::LDAP::LDIF(3)
     ANY: STRING
+    # see: onerror in Net::LDAP::LDIF(3)
     onerror: STRING warn
+    # see: sort in Net::LDAP::LDIF(3)
     sort: BOOL 1
+    # see: version in Net::LDAP::LDIF(3)
     version: NUMBER 1
+    # Columns of a line. 40 or less: lines are not wrapped.
+    # see: wrap in Net::LDAP::LDIF(3)
     wrap: NUMBER 30
 
 ui:
-  # Bootstrap and the like from a CDN, not from Umi
+  # Load Bootstrap, Font Awesome and the like from a CDN. 0: from Umi
+  # itself.
   cdn: BOOL 1
-  # Font Awesome classes
   icon:
+    # Icon of a service that has no icon: Font Awesome classes.
     stub: STRING fa-solid fa-shapes
     attr:
+      # Icon of a password: Font Awesome classes.
       userPassword: STRING fa-solid fa-fingerprint
-    # a part of the address => icon
+    # Icons in the list of projects: part of an address => Font Awesome
+    # classes.
+    # each: Icon for addresses that contain this name: Font Awesome classes.
     brands:
       ANY: STRING
       atlas: STRING fa-brands fa-confluence
@@ -1123,30 +1389,38 @@ ui:
       testrail: STRING fa-solid fa-stethoscope
   page:
     header:
+      # CSS classes of the headers of the pages, as py-4 of Bootstrap.
       css: STRING py-4
-    # look of the messages: Bootstrap colour and Font Awesome icon
     debug:
+      # Colours of the messages.
+      # each: Colour of messages of this kind: a Bootstrap colour, as
+      # success, warning, danger, info.
       status:
         ok: STRING success
         warn: STRING warning
         error: STRING danger
         debug: STRING info
+      # Icons of the messages.
+      # each: Icon of messages of this kind: a Font Awesome class without
+      # fa-, as circle-check.
       ico:
         ok: STRING circle-check
         warn: STRING triangle-exclamation
         error: STRING circle-exclamation
         debug: STRING circle-info
     search:
-      # entries on one page of a search result
+      # Entries on one page of a search result.
       pagination_size: NUMBER 120
-      # attributes with long values: wrapped anywhere, or at spaces
       attr:
+        # Attributes with long values that are wrapped anywhere.
         break: STRING :array description mu-sieveOnReceive pgpKey umiUserBackup
+        # Attributes with long values that are wrapped at spaces.
         wrap: STRING :array grayPublicKey reqMod sshPublicKey
-    # attribute => value => text shown instead of it
+    # Texts shown instead of values: attribute => value => text.
     subst: 'STRING :free'
-  # items of the sidebar
   sidebar:
+    # Items of the menu NEW in the sidebar.
+    # each: Show this item in the sidebar, 0 hides it.
     new:
       dhcp: BOOL 1
       docker-registry: BOOL 1
@@ -1155,28 +1429,35 @@ ui:
       project: BOOL 1
       sargon: BOOL 1
       sudo: BOOL 1
+    # Items of the menu AUDIT in the sidebar.
+    # each: Show this item in the sidebar, 0 hides it.
     audit:
       projects: BOOL 1
       server-driven-rows: BOOL 1
       user-driven-rows: BOOL 1
       users-by-server: BOOL 1
+    # Items of the menu TOOLS in the sidebar.
+    # each: Show this item in the sidebar, 0 hides it.
     tools:
       onboarding: BOOL 1
-  # actions for the selected entry
-  #   act       address of the form, or modal
-  #   affinity  kinds of entries; empty: all but history
-  #   class     more CSS classes, disabled: shown, but does nothing
-  #   col, ico  colour and icon, Font Awesome
-  #   re        regular expression the DN has to match
-  #   role      who sees it; empty: all
+  # Actions for an entry in a search result.
   menu:
     ANY:
+      # Address of the page that does it, or modal, if it is a dialog on the
+      # same page.
       act: STRING
+      # Kinds of entries that have the action. Not set: all but history.
       affinity: STRING :array :one=root|branch|leaf|other|history
+      # More CSS classes. disabled: it is shown, but does nothing.
       class: STRING
+      # Colour of the icon: a CSS class, as text-danger of Bootstrap.
       col: STRING
+      # Icon: a Font Awesome class, as fa-clone.
       ico: STRING
+      # Regular expression that the DN of the entry has to match.
+      # see: perlre(1)
       re: STRING
+      # Roles that see the action. Not set: everybody.
       role: STRING :array :one=admin|coadmin|hr|operator
     block:
       act: STRING modal
@@ -1295,11 +1576,19 @@ ui:
       class: STRING :default=
       col: STRING text-info
       ico: STRING fa-address-card
-  # fields of the form for a new service; ph: placeholder
+  # Fields of the form for a new service account: attribute => how it looks.
+  # In the name of a binary attribute like userCertificate;binary put _
+  # instead of ;.
   form_fields:
     ANY:
+      # textarea: more than one line; file: an upload; anything else: one
+      # line. Lists are chosen by Umi itself.
       type: STRING
+      # Text shown when the mouse is over the field. It works for
+      # umiOvpnAddStatus only.
       title: STRING
+      # Example shown in the empty field. In homeDirectory and login the uid
+      # is added to it.
       ph: STRING
     associatedDomain:
       type: 'STRING select'

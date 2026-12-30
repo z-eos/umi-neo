@@ -143,7 +143,7 @@ subtest 'umi-config convert' => sub {
   is_deeply [ $c->errors, $c->warnings, $c->renamed ], [], 'nothing to say about it';
   is_deeply $c->hash, $want, 'the same configuration';
   is_deeply [ grep { Umi::Config::same( @$_[1, 2] ) } $c->changed ], [], 'no value is equal to its default';
-  like $new->slurp, qr/^    # root accounts\n    acc_root:\n/m, 'it has the descriptions';
+  like $new->slurp, qr/^    acc_root:\n      # LDAP base for root accounts, uid=XXX\n/m, 'it has the descriptions';
   open my $err, '>&', \*STDERR; open STDERR, '>', '/dev/null';
   is ( ( run( convert => $file ) )[1], 1, 'it is not written twice' );
   $file->spew("ldap: 1\n"); $new->remove;
@@ -240,19 +240,57 @@ subtest 'umi-config default' => sub {
 };
 
 subtest 'umi-config help' => sub {
-  my ($out, $rc) = run( help => 'ldap.action.delete.confirm_above' );
-  is $out, "ldap.action.delete.confirm_above\n    number; default: 20\n    a delete of more entries than this asks for the DN\n", 'a key';
+  my $file = $dir->child('umi.yml')->spew($good);
+  my $help = sub ($key) { run( help => $key, $file ) };
+  my ($out, $rc) = $help->('ldap.action.delete.confirm_above');
+  is $out, "ldap.action.delete.confirm_above\n    type: number; default: 20\n    in umi.yml: 10\n"
+    . "    description: A delete of more entries than this asks to type the DN.\n", 'a key';
   is $rc, 0, '... exit status';
-  is ( ( run( help => 'confirm_above' ) )[0], $out, 'its name only' );
-  like ( ( run( help => 'ldap.authorizedService.mail.rdn' ) )[0], qr/^ldap\.authorizedService\.ANY\.rdn\n    string\n/, 'below ANY' );
-  ($out) = run( help => 'ui.menu.block' );
-  like $out, qr/^ui\.menu\.block\.role\n    list: one of .*; default: admin, coadmin$/m, 'a section';
+  is ( ( $help->('confirm_above') )[0], $out, 'its name only' );
+  is ( ( $help->('ldap.action.search.sizelimit') )[0],
+       "ldap.action.search.sizelimit\n    type: number; default: 0\n    see: search, sizelimit in Net::LDAP(3)\n", 'a key of a module' );
+  like ( ( $help->('ldap.authorizedService.mail.login_delim') )[0],
+	 qr/^ldap\.authorizedService\.ANY\.login_delim\n    type: string\n    in umi\.yml: ldap\.authorizedService\.mail\.login_delim: '\@'\n    desc/, 'below ANY' );
+  ($out) = $help->('ui.menu.block');
+  like $out, qr/^ui\.menu\.block\.role\n    type: list: one of .*; default: admin, coadmin\n    description: Roles that see/m, 'a section, described in ANY';
   like $out, qr/^ui\.menu\.ANY\.re\n/m, '... with the other keys it can have';
   unlike $out, qr/^ui\.menu\.(?:ANY\.role|clone)/m, '... and no more';
-  like ( ( run( help => 'login_delim' ) )[0], qr/^ldap\.authorizedService\.ANY\.login_delim$/m, 'below ANY, by its name' );
-  is ( ( run( help => 'ldap.nope' ) )[1], 1, 'no such key' );
-  ($out) = run('help');
+  ($out) = $help->('login_delim');
+  like $out, qr/^ldap\.authorizedService\.ANY\.login_delim$/m, 'below ANY, by its name';
+  like $out, qr/: ldap\.authorizedService\.$_\.login_delim: /, "... with the value of $_" foreach qw( mail xmpp );
+  is ( ( $help->('ldap.nope') )[1], 1, 'no such key' );
+  ($out) = $help->('');
   like $out, qr/^secrets\n.*^ui\.form_fields/ms, 'all keys';
+  like $out, qr/^ldap\.conn\.management\.bindpw\n.*\n    in umi\.yml: \(set\)\n/m, '... a password is not shown';
+  unlike $out, qr/test-bind-pw|test-secret/, '... no other secret either';
+  $file->spew( $good =~ s/^    host: ldap\.test/    host: CHANGE-ME/mr );
+  { open my $err, '>&', \*STDERR; open STDERR, '>', '/dev/null';
+    is ( ( $help->('confirm_above') )[1], 0, 'a file with errors' );
+    open STDERR, '>&', $err; }
+};
+
+subtest 'each key has a description' => sub {
+  my @help = split /^(?=\S)/m, Umi::Config->help;
+  cmp_ok scalar @help, '>', 300, 'the keys';
+  is_deeply [ map { /^(\S+)/ } grep { ! /^    (?:description|see): \S/m } @help ], [], 'none without';
+
+  # the manuals that are Perl modules and are installed: what is named is there
+  my (%pod, @wrong);
+  foreach ( map { s/\n\s+/ /gr =~ /^    see: (.*)/mg } @help ) {
+    my ($what, $page) = /^(?:(.*) in )?([\w:.-]+)\(\d\)\z/ or push( @wrong, $_ ), next;
+    next if $page !~ /::|^GD\z/;
+    $pod{$page} //= join '', map { path($_)->slurp } grep { -r } map { my $f = $_; map { "$f/" . $page =~ s{::}{/}gr . $_ } qw( .pm .pod ) } @INC;
+    push @wrong, $_ if length $pod{$page} && grep { $pod{$page} !~ /^=(?:head\d|item) .*\Q$_\E/m } split /, /, $what // '';
+  }
+  is_deeply \@wrong, [], 'the manuals have what "see" names';
+};
+
+subtest 'descriptions in a new file' => sub {
+  my ($out) = run('default');
+  like $out, qr/^ +# A delete of more entries than this asks to type the DN\n +confirm_above: 20$/m, 'a description';
+  like $out, qr/^ +# see: search, sizelimit in Net::LDAP\(3\)\n +sizelimit: 0$/m, 'a manual, where there is no other';
+  like $out, qr/^ +# LDAP base for system role objects\n +base:/m, 'the first sentence only';
+  is_deeply [ grep { length > 80 && /^\s*#/ && ! /: list:/ } split /\n/, $out ], [], 'no long lines';
 };
 
 # each key that lib/ and templates/ name is defined. Keys in variables

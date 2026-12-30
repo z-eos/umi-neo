@@ -31,7 +31,7 @@ B<umi-config> B<new>
 
 B<umi-config> B<default>
 
-B<umi-config> B<help> [I<KEY>]
+B<umi-config> B<help> [I<KEY> [I<FILE>]]
 
 =head1 DESCRIPTION
 
@@ -79,7 +79,9 @@ without a default are commented out.
 =item B<help>
 
 Prints type, default and description of I<KEY> and all keys below it, or
-of all keys. I<KEY> is a path like C<ldap.action.delete>, or a single
+of all keys; C<see> names the manual that describes it. C<in umi.yml> is
+the value in I<FILE>, if it is not the default; a password or other
+secret is only C<(set)>. I<KEY> is a path like C<ldap.action.delete>, or a single
 name like C<confirm_above>.
 
 =back
@@ -121,6 +123,7 @@ GetOptions( 'a|all' => \my $all, 'm|missing' => \my $missing, 'h|help' => \my $h
 pod2usage( -exitval => 0, -verbose => 2, -noperldoc => 1 ) if $help;
 
 my ($cmd, $file, @rest) = @ARGV;
+my $conf = $cmd && $cmd eq 'help' ? shift @rest : undef;
 pod2usage(2) if @rest || ( $cmd // '' ) !~ /^(?:check|diff|convert|new|default|help)$/ || $cmd =~ /^(?:new|default)$/ && defined $file;
 
 binmode $_, ':encoding(UTF-8)' foreach *STDOUT, *STDERR;
@@ -130,7 +133,11 @@ if ( $cmd eq 'new' || $cmd eq 'default' ) {
   exit 0;
 }
 if ( $cmd eq 'help' ) {
-  my $text = Umi::Config->help( $file // '' );
+  fail("$conf: $!") if defined $conf && ! -r $conf;
+  $conf //= 'conf/umi.yml';
+  my $c = -r $conf ? Umi::Config->load($conf) : undef;
+  print STDERR "$conf has errors, see umi-config check\n" if $c && $c->errors;
+  my $text = Umi::Config->help( $file // '', $c );
   print length $text ? $text : "there is no key $file\n";
   exit( length $text ? 0 : 1 );
 }
