@@ -1267,7 +1267,8 @@ tool:
         description: STRING
     # The chart of the DNS records.
     chart:
-      # Type of chart, as pie, doughnut, bar. It is a type of Chart.js.
+      # Type of the chart: a series type of ECharts. The page is made for
+      # pie, which has a hole in the middle; doughnut and bar draw nothing.
       type: STRING pie
       # Number of domains in the chart, the largest ones.
       top_number: NUMBER 15
