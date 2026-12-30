@@ -8,7 +8,7 @@ use Umi::Html;
 use Umi::VCard qw(vcard);
 use Mojo::Util qw( b64_encode b64_decode encode decode url_escape xml_escape );
 
-use Umi::Constants qw(COUNTRIES RE TRANSLIT);
+use Umi::Constants qw(COUNTRIES RE TRANSLIT TRANSLIT_UK);
 
 use Crypt::HSXKPasswd;
 use Crypt::X509 ();
@@ -769,6 +769,46 @@ Transliterates non-ASCII European and Cyrillic characters into Latin equivalents
 		  # $self->h_log($in);
 
 		  return $in;
+		});
+
+=head2 h_translit_name
+
+  my ($gn, $sn) = $c->h_translit_name($givenName, $sn);
+
+Transliterates the parts of the name of one person. A name is taken for
+a Ukrainian one if it has Cyrillic letters and all of them are in the
+Ukrainian alphabet (so none of E<1099>, E<1101>, E<1105>, E<1098>). It
+is transliterated by the official Ukrainian table, C<TRANSLIT_UK> in
+L<Umi::Constants>, any other name by L</h_translit>.
+
+A Russian name without such a letter cannot be told from a Ukrainian
+one.
+
+=over 4
+
+=item B<Inputs>: C<@parts> (Strings) - givenName, sn, ...
+
+=item B<Returns>: List - the parts in ASCII, as L</h_translit> does.
+
+=back
+
+=cut
+
+  $app->helper( h_translit_name => sub {
+		  my ($self, @parts) = @_;
+		  @parts = map { utf8::is_utf8($_) ? $_ : decode('UTF-8', $_ // '') // '' } @parts;
+
+		  my @cyrillic = map { lc } join('', @parts) =~ /\p{Cyrillic}/g;
+		  return map { $self->h_translit($_) } @parts
+		    if ! @cyrillic || grep { ! exists TRANSLIT_UK->{$_} } @cyrillic;
+
+		  foreach ( @parts ) {
+		    s/['\x{2019}\x{02BC}]//g; # apostrophe: Мар'яна is Mariana
+		    s/(?<=з)г/gh/gi;	    # зг is zgh, not zh, which is ж
+		    s/(?<!\p{L})(\p{Cyrillic})/_translit_uk($1, 0)/ge;
+		    s/(\p{Cyrillic})/_translit_uk($1, 1)/ge;
+		  }
+		  return map { $self->h_translit($_) } @parts;
 		});
 
 =head2 h_maybe_percent_decode_utf8
@@ -3420,6 +3460,13 @@ entry in C<o>.
 		});
 
   ### END OF REGISTER --------------------------------------------------------------------------------------------
+}
+
+# a letter of a Ukrainian name in Latin, $i: 0 at the start of a word, 1 elsewhere
+sub _translit_uk {
+  my ($letter, $i) = @_;
+  my $latin = TRANSLIT_UK->{ lc $letter }->[$i];
+  return $letter eq lc $letter ? $latin : ucfirst $latin;
 }
 
 1;

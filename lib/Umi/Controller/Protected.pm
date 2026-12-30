@@ -1585,9 +1585,9 @@ sub profile_new ($self) {
   $v->error(umiUserCountryOfResidence => ['Country is required']) if $v->error('umiUserCountryOfResidence');
   $v->error(umiUserGender => ['Gender is required']) if $v->error('umiUserGender');
 
-  my $nf = lc $self->h_translit($p->{givenName});
-  my $nl = lc $self->h_translit($p->{sn});
-  my $nn = sprintf("%s %s", $self->h_translit($p->{givenName}), $self->h_translit($p->{sn}));
+  my @name = $self->h_translit_name( $p->{givenName}, $p->{sn} );
+  my ($nf, $nl) = map { lc } @name;
+  my $nn = join ' ', @name;
 
   my $ldap = $self->ldap;
   my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
