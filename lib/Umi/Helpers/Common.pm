@@ -1076,11 +1076,6 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 		  my ( $self, $args ) = @_;
 
 		  my $res;
-		  if (!exists $app->{cfg}->{tool}->{ssh}) {
-		    $res->{debug}->{error} = ['Configuration lacks SSH related section. Inform admins.'];
-		    return $res;
-		  }
-
 		  my $arg = {
 			     type => $args->{key_type} // 'Ed25519',
 			     bits => $args->{bits} // 2048,
@@ -1117,7 +1112,7 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 
 		  push @ssh, '-t', $arg->{type}, '-N', '', '-f', $key_file,
 		    '-C', sprintf("%s %s (%s) on %s",
-				  $app->{cfg}->{tool}->{ssh}->{comment} // 'Umi generated for',
+				  $app->{cfg}->{tool}->{ssh}->{comment},
 
 				  $self->session->{user_obj}->{gecos}
 				  // sprintf("%s %s",
@@ -1237,7 +1232,7 @@ MAIL, a key of a namesake is the same too.
 		    return $key eq $new ? 1 : 0;
 		  }
 
-		  my $comment = $app->{cfg}->{tool}->{ssh}->{comment} // 'Umi generated for';	# as in h_keygen_ssh
+		  my $comment = $app->{cfg}->{tool}->{ssh}->{comment};	# as in h_keygen_ssh
 		  utf8::encode($comment) if utf8::is_utf8($comment);
 		  return 0 unless $key =~ /^(|.*[ \t])(?:ssh|ecdsa|sk)-[^ \t"]+[ \t]+AAAA[A-Za-z0-9+\/=]+[ \t]+\Q$comment\E .*\(.*\) on \d{14}\s*\z/;
 		  return $1 =~ /^(?:#\{!\} )?(?:from="0\.0\.0\.0"[ \t]+)?\z/ ? 1 : 'options';
@@ -1328,12 +1323,6 @@ Generates or imports a GPG keypair using system C<gpg(1)>.
 		  my ( $self, $args ) = @_;
 
 		  my $res;
-		  # Check if GPG configuration section exists in app config
-		  if (!exists $app->{cfg}->{tool}->{gpg}) {
-		    $res->{debug}->{error} = ['Configuration lacks GPG related section. Inform admins.'];
-		    return $res;
-		  }
-
 		  # Set default parameters for key generation with fallback values
 		  my $arg = { bits     => $args->{bits}     // 4096,    # Key size in bits (default 4096)
 			      key_type => $args->{key_type} // 'eddsa',	# Crypto algorithm (default EdDSA)

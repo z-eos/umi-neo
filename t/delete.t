@@ -80,8 +80,6 @@ subtest 'ldap.action.delete.confirm_above' => sub {
   is deleted($X, @all), 0, '2: 3 entries are asked about';
   local $cf->{action} = { delete => { confirm_above => 0 } };
   is deleted("cn=m1,$X"), 0, '0: always';
-  local $cf->{action};
-  is deleted($X, @all), 3, 'not set: 10';
 };
 
 subtest 'the entries can not be counted' => sub {

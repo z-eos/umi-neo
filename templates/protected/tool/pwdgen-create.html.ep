@@ -206,7 +206,7 @@
       <div class="row input-group mb-2 calg on-appleid on-default on-ntlm on-securityq on-web16 on-web32 on-wifi on-xkcd">
 	<span class='input-group-text fw-bold text-uppercase col-3' for='pwd_num'><span class="w-100 text-end">Number of passwords</span></span>
 	<div class='col-1'>
-	  % my $pnum = app->{cfg}->{tool}->{pwdgen}->{pnum} // 1;
+	  % my $pnum = app->{cfg}->{tool}->{pwdgen}->{pnum};
 	  %= select_field pwd_num => [ map { [ $_ => $_, ( $_ eq $pnum ? ( selected => 'selected' ) : () ) ] } 1 .. 10 ], id => 'pwd_num', class => 'custom-select form-control text-center'
 	</div>
       </div>

@@ -98,7 +98,8 @@ The attributes C<@STATE> needs.
 
   @names = items($entry, $kind, \%menu, \%x);
 
-Names of the items of the action menu for I<$entry>, sorted. I<$kind> is
+Names of the items of the action menu for I<$entry>, sorted. An item
+that is an empty section, C<{}>, is never shown. I<$kind> is
 the one of L</look>, I<%menu> is C<ui.menu>, I<%x>:
 
   role          role of the user
@@ -148,7 +149,7 @@ sub items ($e, $kind, $menu, $x) {
   return grep {
     my $i   = $menu->{$_};
     my $any = sub ($key) { ! defined $i->{$key} || ref $i->{$key} && ! @{$i->{$key}} };
-    ( $any->('affinity') ? $kind ne 'history' : $has->($i->{affinity}, $kind) )
+    %$i && ( $any->('affinity') ? $kind ne 'history' : $has->($i->{affinity}, $kind) )
       && ( $any->('role') || $has->($i->{role}, $x->{role} // '') )
       && ( ! defined $i->{re} || $dn =~ /$i->{re}/ )
       && ( $_ ne 'password' || $e->exists('userPassword') )

@@ -22,7 +22,7 @@ umi-config - check the configuration of Umi
 
 B<umi-config> B<check> [I<FILE>]
 
-B<umi-config> B<diff> [B<-a>] [I<FILE>]
+B<umi-config> B<diff> [B<-a>|B<-m>] [I<FILE>]
 
 B<umi-config> B<new>
 
@@ -48,7 +48,9 @@ twice), with their lines.
 
 Prints the keys whose value is not the default, with both values. A key
 that has no default is not printed. With B<-a>, B<--all>, it also prints
-the keys that are equal to their default.
+the keys that are equal to their default. With B<-m>, B<--missing>, it
+prints only the keys that are not in I<FILE>, with the default that Umi
+uses for them.
 
 =item B<new>
 
@@ -101,7 +103,7 @@ L<Umi::Config>, L<Umi/ENVIRONMENT>
 
 =cut
 
-GetOptions( 'a|all' => \my $all, 'h|help' => \my $help ) or pod2usage(2);
+GetOptions( 'a|all' => \my $all, 'm|missing' => \my $missing, 'h|help' => \my $help ) or pod2usage(2);
 pod2usage( -exitval => 0, -verbose => 2, -noperldoc => 1 ) if $help;
 
 my ($cmd, $file, @rest) = @ARGV;
@@ -126,6 +128,8 @@ if ( $cmd eq 'check' ) {
   print "error: $_\n"   foreach $c->errors;
   print "warning: $_\n" foreach $c->warnings;
   printf "%s: %d errors, %d warnings\n", $file, scalar @{[ $c->errors ]}, scalar @{[ $c->warnings ]};
+} elsif ( $missing ) {
+  printf "%s: %s\n", $_->[0], show(@$_) foreach $c->missing;
 } else {
   my ($same, $differ) = (0, 0);
   foreach ( $c->changed ) {
@@ -139,8 +143,8 @@ if ( $cmd eq 'check' ) {
     printf "%s:%s: %s\n  yours:   %s\n  default: %s\n", $file, $line // '?', $key, show($key, $value), show($key, $default);
   }
   print "$differ keys differ from the default, $same are equal to it\n";
-  print STDERR "error: $_\n" foreach $c->errors;
 }
+print STDERR "error: $_\n" foreach $cmd eq 'diff' ? $c->errors : ();
 exit( $c->errors ? 1 : 0 );
 
 sub show {

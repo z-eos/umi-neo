@@ -178,7 +178,8 @@ subtest 'action menu: affinity and role (B109, B110)' => sub {
 
 subtest 'keys of an item' => sub {
   my $e = Net::LDAP::Entry->new($J, objectClass => 'top');
-  my $shown = sub ($kind, %i) { scalar Umi::SearchLook::items($e, $kind, { x => \%i }, { role => 'hr', project => 'ou=x' }) };
+  my $shown = sub ($kind, %i) { scalar Umi::SearchLook::items($e, $kind, { x => { ico => 'fa-x', %i } }, { role => 'hr', project => 'ou=x' }) };
+  is scalar Umi::SearchLook::items($e, 'root', { x => {} }, { role => 'hr', project => 'ou=x' }), 0, 'an empty item: never shown';
   is $shown->('root'), 1, 'none: shown';
   is $shown->('history'), 0, '... but not in the access log';
   is $shown->('other', affinity => [qw( root branch )]), 0, 'several kinds, not this one';

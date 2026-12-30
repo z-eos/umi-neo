@@ -4,6 +4,7 @@
 package Umi;
 
 use Umi::Authentication;
+use Umi::Config;
 use Umi::Constants qw(COUNTRIES);
 use Umi::Html;
 use Umi::Ldap;
@@ -42,7 +43,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.23.20';
+our $VERSION = '0.23.21';
 
 has 'cfg' => sub { {} };
 
@@ -50,7 +51,8 @@ has 'cfg' => sub { {} };
 
 Loads the config, helpers and plugins, sets up the routes and the
 session, then checks the services against the LDAP schema
-(L<Umi::Ldap/check_services>). Dies, so Umi does not start, when LDAP can not be reached as
+(L<Umi::Ldap/check_services>). Dies, so Umi does not start, when the
+config has errors, when LDAP can not be reached as
 ldap.conn.management, or when a service that is not disabled needs
 uidNumber or gidNumber and is not configured for it. This applies to
 every C<script/umi> command, C<routes> included.
@@ -61,9 +63,9 @@ sub startup ($self) {
 
   $self->_startup_config;
   $self->secrets($self->cfg->{secrets});
-  $self->log->level($self->cfg->{debug}->{log_level} // 'debug');
+  $self->log->level($self->cfg->{debug}->{log_level});
   $self->log->warn('Umi: debug.log_secrets is on, passwords are written to the debug output')
-    if $self->cfg->{debug}->{log_secrets} && ( $self->cfg->{debug}->{level} // 0 ) > 0;
+    if $self->cfg->{debug}->{log_secrets} && $self->cfg->{debug}->{level} > 0;
 
   $self->plugin('Umi::Helpers');
   $self->plugin('Umi::Helpers::Common');
@@ -178,7 +180,7 @@ sub startup ($self) {
   # unless session.secure is 0
   my $sessions = $self->sessions;
   $sessions->default_expiration($self->cfg->{session}->{expiration});
-  $sessions->secure( $self->cfg->{session}->{secure} // 1 );
+  $sessions->secure( $self->cfg->{session}->{secure} );
   if ( $sessions->can('encrypted') && Mojo::Util->can('CRYPTX') && Mojo::Util->CRYPTX ) {
     $sessions->encrypted(1);
   } else {
@@ -362,15 +364,29 @@ sub _startup_session ($self) {
 
 =head2 startup_config
 
-Reads the configuration file F<conf/umi.yml>. With C<remap_env: 1> in
-it, settings can be changed for one start by environment variables, see
-L</ENVIRONMENT>.
+Reads the configuration file F<conf/umi.yml> through its definition,
+L<Umi::Config>: a key that is not in the file has its default. All
+errors go to the log with their lines, then Umi dies; warnings (a key
+that Umi does not read) only go to the log. B<umi-config>(1) shows the
+same without a start.
+
+Unless C<remap_env> is 0, settings can be changed for one start by
+environment variables, see L</ENVIRONMENT>.
 
 =cut
 
 sub _startup_config ($self) {
-  $self->cfg($self->plugin('NotYAMLConfig', {file => 'conf/umi.yml'}));
-  $self->_remap_env if $self->cfg->{remap_env};
+  # config_override: a hash given to the constructor, as Test::Mojo does
+  my $own = delete $self->config->{config_override} ? { %{$self->config} } : undef;
+  my $c   = Umi::Config->load( $self->home->child('conf/umi.yml'), $own );
+  $self->log->warn("Umi: $_") foreach $c->warnings;
+  if ( my @errors = $c->errors ) {
+    $self->log->fatal("Umi: $_") foreach @errors;
+    die "Umi: refusing to start, see script/umi-config check:\n" . join('', map { "  $_\n" } @errors);
+  }
+  $self->config($c->hash);
+  $self->cfg($self->config);
+  $self->_remap_env($c) if $self->cfg->{remap_env};
 
   $self->app->cfg->{VERSION} = $VERSION;
 
@@ -386,7 +402,7 @@ sub _startup_config ($self) {
 =item B<UMI_CFG_>I<key>[B<__>I<key>...]
 
 Sets one value of F<conf/umi.yml>, until Umi is stopped; the file is not
-changed. Works only with C<remap_env: 1> in the file.
+changed. Does not work with C<remap_env: 0> in the file.
 
 The name is the path to the value: C<UMI_CFG_>, one underscore at the
 end, then the keys from the top of the file, with two underscores
@@ -398,14 +414,12 @@ between them. Upper and lower case are the same.
   UMI_CFG_ldap__conn__host=ldap.foobar     ldap.conn.host
   UMI_CFG_ldap__defaults__uidnumbershift=N ldap.defaults.uidNumberShift
 
-Only a single value that is in the file can be set. A variable that
-names a branch (C<UMI_CFG_DEBUG>), a list, or a key that is not in the
-file is ignored, with a warning in the log. The log has the name of the
-variable only: the value may be a password. To set an optional key, put
-it in the file first, with its default value.
-
-The value is taken as it is, as text. For yes and no use C<1> and C<0>:
-C<false> is a text that is not empty, so it means yes.
+Only a single value that is in the file or has a default can be set. A
+variable that names a branch (C<UMI_CFG_DEBUG>), a list, or any other
+key, or has a value of the wrong type, is ignored, with a warning in the
+log. The log has the name of the variable only: the value may be a
+password. The file has to be without errors by itself, a mandatory key
+can not be left to a variable.
 
 A shell can not assign to a name with C<-> in it, as for a key like
 C<ssh-acc>; env(1) can:
@@ -422,23 +436,25 @@ passwords too; in the file they are safer.
 =cut
 
 # apply the variables of ENVIRONMENT, see above, to the configuration
-sub _remap_env ($self) {
+sub _remap_env ($self, $c) {
   foreach my $env ( sort grep { /^UMI_CFG_/ } keys %ENV ) {
-    my ($at, $leaf, $why) = ($self->cfg);
+    my ($at, $leaf, $why, @path) = ($self->cfg);
     foreach my $name ( split /__/, substr($env, length 'UMI_CFG_'), -1 ) {
       $at = $at->{$leaf} if defined $leaf;
       # the name as it is, or the only one that differs in case
       my @key = ref $at ne 'HASH' ? () : exists $at->{$name} ? $name : grep { lc eq lc $name } keys %$at;
       $why = @key > 1 ? "several keys match '$name'" : "there is no key '$name'" if @key != 1;
       last if $why;
-      $leaf = $key[0];
+      push @path, $leaf = $key[0];
     }
     $why //= 'no key is given' if ! defined $leaf;
     $why = 'it is not a single value' if ! $why && ref($at->{$leaf}) =~ /^(?:HASH|ARRAY)\z/;
+    $why .= ' in conf/umi.yml' if $why;
+    ( my $value, $why ) = $c->single( \@path, $ENV{$env} ) if ! $why;
     if ( $why ) {
-      $self->log->warn("Umi: $env is ignored: $why in conf/umi.yml");
+      $self->log->warn("Umi: $env is ignored: $why");
     } else {
-      $at->{$leaf} = $ENV{$env};
+      $at->{$leaf} = $value;
     }
   }
 }

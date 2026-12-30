@@ -166,7 +166,7 @@ sub delete ($self) {
   return if $self->_refuse(delete => $p->{delete_dn}, 1);
 
   my $recursive = ( $p->{delete_recursive} // '' ) eq 'on';
-  my $above     = $self->{app}->{cfg}->{ldap}->{action}->{delete}->{confirm_above} // 10;
+  my $above     = $self->{app}->{cfg}->{ldap}->{action}->{delete}->{confirm_above};
   my ($what, $failed) = $self->_to_be_deleted($p->{delete_dn}, $recursive);
   return $self->h_render_no_entry($failed, $p->{delete_dn}) unless $what;
   return $self->render(template => 'protected/delete-confirm', dn => $p->{delete_dn}, what => $what, back => $self->_search_url)

@@ -53,6 +53,24 @@ subtest 'defaults' => sub {
   is_deeply $c->hash->{ui}->{menu}->{vCard}->{affinity}, [], 'an empty list stays empty';
 };
 
+subtest 'an empty section has no defaults' => sub {
+  my $c = with( qr/^    vCard:\n(?:      .*\n)+/m, "    vCard: {}\n" );
+  is_deeply [ $c->errors, $c->warnings ], [], 'no error';
+  is_deeply $c->hash->{ui}->{menu}->{vCard}, {}, 'it is empty';
+  is_deeply [ grep { $_->[0] =~ /vCard/ } $c->missing ], [], '... and missing does not list its keys';
+  like join( ' ', with( qr/^  conn:\n(?:    .*\n|\n)+/m, "  conn: {}\n" )->errors ), qr/ldap\.conn\.host: is mandatory/, 'mandatory keys are still needed';
+};
+
+subtest 'missing' => sub {
+  my %m = map { ( $_->[0] => $_->[1] ) } with( qr/^      confirm_above: .*\n/m, '' )->missing;
+  is $m{'ldap.action.delete.confirm_above'}, 20, 'a key and its default';
+  ok ! exists $m{'debug.level'}, 'not a key that is there';
+  my ($out, $rc) = run( diff => '-m', $home->child('t/conf/umi.yml') );
+  is $rc, 0, 'exit status';
+  like $out, qr/^debug\.log_secrets: '0'$/m, 'umi-config diff -m';
+  unlike $out, qr/yours/, '... and nothing else';
+};
+
 subtest 'errors' => sub {
   foreach ( [ qr/^    acc_root: .*\n/m, '',       qr/: ldap\.base\.acc_root: is mandatory and not set$/, 'mandatory' ],
 	    [ qr/expiration: 86400/, 'expiration: 1 day', qr/^:\d+: session\.expiration: must be a number$/, 'number' ],
@@ -184,7 +202,7 @@ subtest 'keys in the code' => sub {
       while ( /\$(\w+)($keys)/g ) { $n++, $look->( "$f:$line", @{$var{$1}}, $path->($2) ) if $var{$1} }
     }
   }
-  delete $seen{VERSION};	# set by Umi
+  delete @seen{qw( VERSION config_override )};	# set by Umi, by Test::Mojo
   is_deeply \%seen, {}, "$n places read keys that are defined";
   cmp_ok $n, '>', 200, '... the search still works';
 };

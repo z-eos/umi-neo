@@ -75,17 +75,19 @@ neighbours have the same key.
 
 =back
 
-A list or a section in F<umi.yml> that is empty (C<[]>) stays empty. A
-key without a value is as if it were absent.
+A list (C<[]>) or a section (C<{}>) in F<umi.yml> that is empty stays
+empty, it gets no defaults. A key without a value is as if it were
+absent.
 
 =head1 METHODS
 
 =head2 load
 
-  $c = Umi::Config->load($file);
+  $c = Umi::Config->load($file, [\%data]);
 
 Reads and checks I<$file>. It always returns an object; if the file can
-not be read or parsed, that is one of L</errors>.
+not be read or parsed, that is one of L</errors>. With I<\%data>, that
+is checked instead, and I<$file> is only its name in the messages.
 
 =head2 errors
 
@@ -104,6 +106,21 @@ defined, that is, one that no code reads, and a key that is there twice.
 
 The configuration as a hash: the file, with defaults for what is not in
 it. Keys that are not defined are kept.
+
+=head2 missing
+
+  @keys = $c->missing;
+
+The keys that are not in the file and have got their default, as
+C<[ $key, $default ]>, sorted.
+
+=head2 single
+
+  ($value, $error) = $c->single(\@path, $text);
+
+Checks a single value for the key at I<\@path>, as if it were in the
+file: C<no> is 0 for a BOOL. I<$error> is what is wrong, without the
+value. A key that is not defined takes any value.
 
 =head2 changed
 
@@ -141,11 +158,17 @@ at all places. Empty, if there is no such key.
 
 use constant TODO_VALUE => 'CHANGE-ME';
 
-sub load ($class, $file) {
+sub load ($class, $file, $data = undef) {
+  local $.;	# or each later message of Perl has "<DATA> line N" in it
   my $self = $class->new;
   _named( $self->lexicon );
-  $self->{umi} = { file => $file, note => [] };
-  $self->commit if $self->parse($file);
+  $self->{umi} = { file => $file, note => [], empty => [] };
+  if ( $data ) {
+    $self->_add( $data, $self->lexicon );
+    $self->commit;
+  } elsif ( $self->parse($file) ) {
+    $self->commit;
+  }
   return $self;
 }
 
@@ -162,7 +185,31 @@ sub _named ($lex) {
 
 sub errors   ($self) { return $self->_notes('error') }
 sub warnings ($self) { return $self->_notes('warning') }
-sub hash     ($self) { return dclone $self->as_hash }
+
+sub hash ($self) {
+  my $hash = dclone $self->as_hash;
+  foreach ( @{$self->{umi}->{empty}} ) {
+    my ($at, @path) = ( $hash, @$_ );
+    my $last = pop @path;
+    $at = $at->{$_} //= {} foreach @path;
+    $at->{$last} = {};
+  }
+  return $hash;
+}
+
+sub single ($self, $path, $text) {
+  my ($x, $lex) = ( undef, $self->lexicon );
+  foreach ( @$path ) {
+    $x = ref $lex ? $lex->{$_} // $lex->{'*'} : undef;
+    return $text if ! $x || $x->{free};
+    $lex = $x->{section};
+  }
+  my $c = ( ref $self )->load( 'value', {} );
+  $c->{umi}->{note} = [];
+  $c->_value( $path, $x, $text );
+  my ($error) = map { $_->[2] =~ s/^\Q@{[ join '.', @$path ]}\E: //r } @{$c->{umi}->{note}};
+  return defined $error ? ( undef, $error ) : $c->get(@$path);
+}
 
 sub _notes ($self, $kind) {
   return map { sprintf '%s%s: %s', $self->{umi}->{file}, $_->[1] ? ":$_->[1]" : '', $_->[2] }
@@ -269,7 +316,7 @@ sub _define ($self, $d, @path) {
 }
 
 sub _add ($self, $d, $lex, @path) {
-  my $line = $self->{umi}->{line};
+  my $line = $self->{umi}->{line} // {};
   foreach my $k ( sort { ( $line->{ join '.', @path, $a } // 0 ) <=> ( $line->{ join '.', @path, $b } // 0 ) } keys %$d ) {
     my $v    = $d->{$k};
     my $x    = $lex->{$k} // $lex->{'*'};
@@ -290,7 +337,8 @@ sub _add ($self, $d, $lex, @path) {
     if ( $x->{free} ) {
       $self->set( @key, $v );
     } elsif ( $x->{section} ) {
-      if    ( ref $v eq 'HASH' )                 { $self->_add( $v, $x->{section}, @key ) }
+      if    ( ref $v eq 'HASH' && ! %$v )        { push @{$self->{umi}->{empty}}, [@key] }
+      elsif ( ref $v eq 'HASH' )                 { $self->_add( $v, $x->{section}, @key ) }
       elsif ( ref $v ? @$v : length $v )         { $bad->('must have keys below it, not a value') }
     } elsif ( $x->{array} ) {
       if    ( ref $v eq 'HASH' ? ! %$v : ref $v && ! @$v ) { $self->set( @key, [] ) }
@@ -363,6 +411,22 @@ sub changed ($self) {
   };
   $walk->( $self->tree, $self->lexicon );
   return sort { ( $a->[3] // 0 ) <=> ( $b->[3] // 0 ) } @res;
+}
+
+sub missing ($self) {
+  my %empty = map { ( join( '.', @$_ ) => 1 ) } @{$self->{umi}->{empty}};
+  my ($walk, @res);
+  $walk = sub ($node, @path) {
+    return if $empty{ join '.', @path };
+    my $sub = $node->subtree;
+    foreach my $k ( sort keys %$sub ) {
+      my $n = $sub->{$k};
+      if    ( $n->is_section ) { $walk->( $n, @path, $k ) }
+      elsif ( $n->default )    { push @res, [ join( '.', @path, $k ), scalar $n->value ] }
+    }
+  };
+  $walk->( $self->tree );
+  return @res;
 }
 
 sub same ($x, $y) {

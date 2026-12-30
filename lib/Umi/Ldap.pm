@@ -852,7 +852,7 @@ bind or schema read is a problem too: Umi does not start without LDAP.
 
 sub check_services {
   my ($class, $app) = @_;
-  my $cf = $app->{cfg}->{ldap}->{conn}->{management} // {};
+  my $cf = $app->{cfg}->{ldap}->{conn}->{management};
 
   my $self = $class->new( $app, $cf->{binddn}, $cf->{bindpw}, 1 );
   return sprintf('LDAP: connect or bind as %s failed (ldap.conn.management)', $cf->{binddn} // 'undef')
