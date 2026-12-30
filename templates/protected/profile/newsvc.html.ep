@@ -41,6 +41,7 @@
   % );
   % foreach my $fld (sort(keys(%$f))) {
     % my $fld_label = $fld =~ s/^umiOvpn(?:Cfg|Add)//r;
+    % my @title = length( $fields->{$fld}->{title} // '' ) ? ( title => $fields->{$fld}->{title} ) : ();
     % if ( exists $required{$fld} ) {
       % my $mark = $fld =~ /^sshKey/ ? h_req_mark(title => 'sshKeyFile or sshKeyText is required, one of them is enough') : h_req_mark;
       % $fld_label = b(sprintf '%s<span data-required="%s">%s</span>', $fld_label, $required{$fld}, $mark);
@@ -51,19 +52,19 @@
 	%= label_for password1 => 'password', class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
 	<div class="col-sm-9">
 	  <div class="row mx-0">
-	    %= password_field 'password1', class => 'col form-control', id => 'password1', placeholder => 'type a password'
-	    %= password_field 'password2', class => 'col form-control', id => 'password2', placeholder => 'confirm the password'
+	    %= password_field 'password1', class => 'col form-control', id => 'password1', @title, placeholder => 'type a password'
+	    %= password_field 'password2', class => 'col form-control', id => 'password2', @title, placeholder => 'confirm the password'
 	  </div>
 	</div>
       </div>
     % }
     % elsif ( $fld eq 'associatedDomain' )
     % {
-      % my $options = [ ['--- choose 1 from ' . scalar @$domains . ' domains ---' => ''], map { [ $_ => $_ ] } @$domains ];
+      % my $options = [ ['--- choose 1 from ' . scalar @$domains . ' domains ---' => '', @title ], map { [ $_ => $_, @title ] } @$domains ]; # select2 shows the title of the option
       <div id="<%= $fld %>Div" class="row my-3 d-none" title="" data-field="<%= $fld %>">
 	%= label_for $fld => $fld_label, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
 	<div class="col-sm-9">
-	  %== select_field $fld => $options, id => $fld, class => 'custom-select form-select w-100 select2'
+	  %== select_field $fld => $options, id => $fld, class => 'custom-select form-select w-100 select2', @title
 	</div>
       </div>
     % }
@@ -73,7 +74,7 @@
       <div id="<%= $fld %>Div" class="row my-3 d-none" title="" data-field="<%= $fld %>">
 	%= label_for $fld => $fld_label, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
 	<div class="col-sm-9">
-	  %= select_field $fld => $options, id => $fld, class => 'custom-select form-select'
+	  %= select_field $fld => $options, id => $fld, class => 'custom-select form-select', @title
 	</div>
       </div>
     % }
@@ -83,7 +84,7 @@
       <div id="<%= $fld %>Div" class="row my-3 d-none" title="" data-field="<%= $fld %>">
 	%= label_for $fld => $fld_label, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
 	<div class="col-sm-9">
-	  %= select_field $fld => $options, id => $fld, class => 'custom-select form-select'
+	  %= select_field $fld => $options, id => $fld, class => 'custom-select form-select', @title
 	</div>
       </div>
     % }
@@ -92,7 +93,7 @@
       <div id="<%= $fld %>Div" class="row my-3 d-none" title="" data-field="<%= $fld %>">
 	<span class="col-sm-3 fw-bold text-end text-uppercase" title="<%= $schema->{$fld}->{desc} %>"><%= $fld_label %>:</span>
 	<div class="col-sm-9">
-	  <select name="umiOvpnAddStatus" class="form-select custom-select" id="umiOvpnAddStatus" title="<%= app->{cfg}->{ui}->{form_fields}->{$fld}->{title} %>">
+	  <select name="umiOvpnAddStatus" class="form-select custom-select" id="umiOvpnAddStatus" title="<%= $fields->{$fld}->{title} // '' %>">
 	    % foreach (sort(keys(%{constant('UMIOVPNADDSTATUS')}))) {
 	      <option value="<%= constant('UMIOVPNADDSTATUS')->{$_} %>"<%= ' selected' if $_ eq 'enabled' %>><%= $_ %></option>
 	    % }
@@ -106,7 +107,7 @@
       <div id="<%= $fld %>Div" class="row my-3 d-none" title="" data-field="<%= $fld %>">
 	%= label_for $fld => $fld_label, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
 	<div class="col-sm-9">
-	  %= select_field $fld => $options, id => $fld, class => 'custom-select form-select'
+	  %= select_field $fld => $options, id => $fld, class => 'custom-select form-select', @title
 	</div>
       </div>
     % }
@@ -115,7 +116,7 @@
       <div id="<%= $fld %>Div" class="row my-3 d-none" title="" data-field="<%= $fld %>">
 	%= label_for $fld => $fld_label, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
 	<div class="col-sm-9">
-	  %= text_area $fld, id => $fld, rows => 3, class => 'text-monospace form-control', placeholder => app->{cfg}->{ui}->{form_fields}->{$fld}->{ph}
+	  %= text_area $fld, id => $fld, rows => 3, class => 'text-monospace form-control', @title, placeholder => app->{cfg}->{ui}->{form_fields}->{$fld}->{ph}
 	</div>
       </div>
     % } elsif ( exists app->{cfg}->{ui}->{form_fields}->{$fld}->{type} && app->{cfg}->{ui}->{form_fields}->{$fld}->{type} eq 'file' )
@@ -123,7 +124,7 @@
       <div id="<%= $fld %>Div" class="row my-3 d-none" title="" data-field="<%= $fld %>">
 	%= label_for $fld => $fld_label, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
 	<div class="col-sm-9">
-	  %= file_field $fld, id => $fld, class => 'form-control form-control'
+	  %= file_field $fld, id => $fld, class => 'form-control form-control', @title
 	</div>
       </div>
     % } else {
@@ -135,7 +136,7 @@
       <div id="<%= $fld %>Div" class="row my-3 d-none" title="" data-field="<%= $fld %>">
 	%= label_for $fld => $fld_label, class => 'col-sm-3 fw-bold text-end text-uppercase', title => $schema->{$fld}->{desc}
 	<div class="col-sm-9">
-	  %= text_field $fld, class => 'form-control', id => $fld, placeholder => $ph
+	  %= text_field $fld, class => 'form-control', id => $fld, @title, placeholder => $ph
 	</div>
       </div>
     % }

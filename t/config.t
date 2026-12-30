@@ -173,6 +173,17 @@ subtest 'errors' => sub {
   is conf('')->errors, 1, 'an empty file';
 };
 
+subtest 'type of a form field' => sub {
+  my $type = sub ($f, $t) {
+    my $c = with( qr/^    \Q$f\E:\n(?:      type: .*\n)?/m, "    $f:\n      type: $t\n" );
+    return [ $c->hash->{ui}->{form_fields}->{$f}->{type}, @{ notes($c, 'errors') }, map { s/^:\d+: //r } @{ notes($c, 'warnings') } ];
+  };
+  is_deeply $type->( login       => $_ ), [undef], "$_ has no effect: it is dropped, nothing is said" foreach qw( text select );
+  is_deeply $type->( login       => 'textarea' ), ['textarea'], 'textarea';
+  is_deeply $type->( description => $_ ), ['text'], "$_ where the default is textarea: one line, as before" foreach qw( text select );
+  is_deeply $type->( login       => 'number' ), [ undef, 'ui.form_fields.login.type: has no effect, use text, textarea or file' ], 'another one: a warning, no error';
+};
+
 subtest 'yes and no' => sub {
   foreach ( [ no => 0 ], [ false => 0 ], [ yes => 1 ], [ on => 1 ] ) {
     my $c = with( qr/secure: 0 /, "secure: $_->[0] " );

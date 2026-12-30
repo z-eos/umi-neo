@@ -876,57 +876,40 @@ ui:
       type: 'textarea'
       ph: ''
     associatedDomain:
-      type: 'select'
       ph: ''
     homeDirectory:
-      type: 'text'
       title: 'Absolute path to home directory'
       ph: /home/
     login:
-      type: 'text'
       ph: ''
     loginShell:
-      type: 'text'
       title: 'Absolute path to login shell'
       ph: /bin/sh
     umiOvpnAddStatus:
-      type: 'select'
       ph: ''
     umiOvpnCfgConfig:
-      type: 'text'
       ph: ''
     umiOvpnAddDevMake:
-      type: 'text'
       ph: ''
     umiOvpnAddDevModel:
-      type: 'text'
       ph: ''
     umiOvpnAddDevOS:
-      type: 'select'
       ph: ''
     umiOvpnAddDevOSVer:
-      type: 'text'
       ph: ''
     umiOvpnCfgIfconfigPush:
-      type: 'text'
       ph: ''
     umiOvpnCfgIroute:
-      type: 'text'
       ph: ''
     umiOvpnCfgPush:
-      type: 'text'
       ph: ''
     umiOvpnAddDevType:
-      type: 'select'
       ph: ''
     userPassword:
-      type: 'text'
       ph: ''
     radiusGroupName:
-      type: 'select'
       ph: ''
     radiusProfileDn:
-      type: 'select'
       ph: ''
     sshKeyFile:
       type: 'file'
@@ -935,7 +918,6 @@ ui:
       type: 'textarea'
       ph: 'ssh-rsa AAAAB3Nza ... sdfKg my key @ my host'
     status:
-      type: 'select'
       ph: ''
     userCertificate:
       type: 'file'

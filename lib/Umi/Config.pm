@@ -477,6 +477,17 @@ sub _move ($self, $data) {
     }
   }
 
+  # a type of a form field that has no effect, as select. It is text where
+  # the field has another default
+  my $types = $self->lexicon->{ui}->{section}->{form_fields}->{section};
+  foreach ( $ff ? sort keys %$ff : () ) {
+    my $f = ref $ff->{$_} eq 'HASH' ? $ff->{$_} : next;
+    next if ! defined $f->{type} || ref $f->{type} || $f->{type} =~ /^(?:textarea|file)\z/;
+    my $type = delete $f->{type};
+    $f->{type} = 'text' if exists( ( $types->{$_} // {} )->{section}->{type}->{default} );
+    $note->( warning => "ui.form_fields.$_.type", 'has no effect, use text, textarea or file' ) if $type !~ /^(?:text|select)\z/;
+  }
+
   foreach my $twice ( '', '=' ) {
     foreach ( @MOVED ) {
       my ($old, $new, $same) = @$_;
@@ -1249,7 +1260,7 @@ tool:
         # IP addresses of the name servers of the zone. They have to allow
         # AXFR to Umi.
         nameservers: STRING :array
-        # Note for yourself, Umi does not show it.
+        # Shown after the name of the zone in the list of DNS zones.
         description: STRING
     # The chart of the DNS records.
     chart:
@@ -1581,37 +1592,30 @@ ui:
   # instead of ;.
   form_fields:
     ANY:
-      # textarea: more than one line; file: an upload; anything else: one
-      # line. Lists are chosen by Umi itself.
-      type: STRING
-      # Text shown when the mouse is over the field. It works for
-      # umiOvpnAddStatus only.
+      # text: one line, also if it is not set; textarea: more lines; file:
+      # an upload. Umi knows itself which fields are a list to choose from.
+      type: STRING :one=text|textarea|file
+      # Text shown when the mouse is over the field.
       title: STRING
       # Example shown in the empty field. In homeDirectory and login the uid
       # is added to it.
       ph: STRING
     associatedDomain:
-      type: 'STRING select'
       ph: 'STRING :default='
     description:
       type: 'STRING textarea'
       ph: 'STRING :default='
     homeDirectory:
-      type: 'STRING text'
       title: 'STRING Absolute path to home directory'
       ph: STRING /home/
     login:
-      type: 'STRING text'
       ph: 'STRING :default='
     loginShell:
-      type: 'STRING text'
       title: 'STRING Absolute path to login shell'
       ph: STRING /bin/sh
     radiusGroupName:
-      type: 'STRING select'
       ph: 'STRING :default='
     radiusProfileDn:
-      type: 'STRING select'
       ph: 'STRING :default='
     sshKeyFile:
       type: 'STRING file'
@@ -1620,37 +1624,26 @@ ui:
       type: 'STRING textarea'
       ph: 'STRING ssh-rsa AAAAB3Nza ... sdfKg my key @ my host'
     status:
-      type: 'STRING select'
       ph: 'STRING :default='
     umiOvpnAddDevMake:
-      type: 'STRING text'
       ph: 'STRING :default='
     umiOvpnAddDevModel:
-      type: 'STRING text'
       ph: 'STRING :default='
     umiOvpnAddDevOS:
-      type: 'STRING select'
       ph: 'STRING :default='
     umiOvpnAddDevOSVer:
-      type: 'STRING text'
       ph: 'STRING :default='
     umiOvpnAddDevType:
-      type: 'STRING select'
       ph: 'STRING :default='
     umiOvpnAddStatus:
-      type: 'STRING select'
       ph: 'STRING :default='
     umiOvpnCfgConfig:
-      type: 'STRING text'
       ph: 'STRING :default='
     umiOvpnCfgIfconfigPush:
-      type: 'STRING text'
       ph: 'STRING :default='
     umiOvpnCfgIroute:
-      type: 'STRING text'
       ph: 'STRING :default='
     umiOvpnCfgPush:
-      type: 'STRING text'
       ph: 'STRING :default='
     userCertificate:
       type: 'STRING file'
@@ -1659,5 +1652,4 @@ ui:
       type: 'STRING file'
       ph: 'STRING :default='
     userPassword:
-      type: 'STRING text'
       ph: 'STRING :default='
