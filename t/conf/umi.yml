@@ -13,8 +13,6 @@ secrets:
 session:
   expiration: 86400
   secure: 0   # tests talk plain HTTP
-jwt:
-  secret: test-jwt-secret
 debug:
   log_level: fatal
   level: 0
@@ -23,11 +21,6 @@ remap_env: 1
 ldap:
   conn:
     host: ldap.test
-    options:
-      timeout: 120
-      async: 1
-      onerror: warn
-      debug: 0
     management:
       # ro credentials
       binddn: cn=umi-ro,ou=bind,ou=system,dc=example,dc=org
@@ -35,9 +28,6 @@ ldap:
       healthcheck_dn: dc=example,dc=org
       healthcheck_attr: o
       healthcheck_value: 'Example Org'
-      cidr_allowed:
-        - 127.0.0.1
-        - 192.0.2.0/24
   defaults:
     ldif:
       # options are all options "new" in Net::LDAP::LDIF allows
@@ -91,19 +81,16 @@ ldap:
     scope: 'sub'
     sizelimit: 0
     timelimit: 0
-    typesonly: 0
 
     rdn: uid
     attr:
       associatedDomain:
         - .example.org
       jpegPhoto:
-        stub: 'user-6-128x128.jpg'
         max_size: 51200
         max_side: 300
         quality: 87
       gidNumber:
-        acc_root: 10000
         onboarding: 10001
       homeDirectory:
         val: /home/
@@ -156,35 +143,18 @@ ldap:
       - account
       - authorizedServiceObject
       - domainRelatedObject
-    acc_svc_common:
-      - authorizedServiceObject
-      - domainRelatedObject
-      - inetOrgPerson
-      - posixAccount
-      - shadowAccount
     docker_registry_group:
       - ostiariusGroup
     docker_registry_namespace:
       - ostiariusNamespace
-    gitacl:
-      - gitACL
     group:
       - posixGroup
-    dhcp:
-      - dhcpHost
-      - uidObject
     machines:
       - domainRelatedObject
       - grayMachine
       - uidObject
-    matrix:
-      - simpleSecurityObject
-      - uidObject
     netgroup:
       - nisNetgroup
-    org:
-      - domainRelatedObject
-      - organizationalUnit
     project:
       - domainRelatedObject
       - organizationalRole
@@ -206,7 +176,6 @@ ldap:
     ##                        for logins with domain part
     ##   descr:           --- description
     ##   disabled:        --- enabled or disabled
-    ##   login_delim:     --- the very delimiter like '@'
     ##   homeDirectory_prefix:
     ##   gidNumber:
     ##   icon:            --- fontawesome class 'fa-solid fa-...'
@@ -214,7 +183,6 @@ ldap:
     ##                        like 'login,login_complex,password1,password2'
     ##                        if original LDAP attribute is binary like `XXXX;binary`
     ##                        then `;` must be changed to `_`
-    ##   data_relation:   --- which field data_fields are bound to, like 'passw'
     ##   attr             --- mandatory attributes of objectClasses and
     ##                        sup classes of theirs
     ##     attr:          --- attributes and values which can contain
@@ -229,11 +197,9 @@ ldap:
         - login
         - userPassword
         - description
-      data_relation: "passw"
       delim_mandatory: 1
       descr: "Email Account"
       disabled: 0
-      login_delim: "@"
       icon: "fa-solid fa-envelope"
       # WARNING: here must be present all of attributes used by email software stack
       # absent attributes here must be mentioned in ldap {} section of mailutils.conf
@@ -260,15 +226,12 @@ ldap:
       delim_mandatory: 1
       descr: "XMPP Account"
       disabled: 0
-      login_delim: "@"
-      jpegPhoto_noavatar: "/assets/images/avatar-xmpp.png"
       icon: "fa-solid fa-lightbulb"
       data_fields:
         - associatedDomain
         - login
         - userPassword
         - description
-      data_relation: "passw"
       attr:
         cn:  "%login%"
         homeDirectory: "/home/nonexistent"
@@ -293,7 +256,6 @@ ldap:
         - login
         - userPassword
         - description
-      data_relation: "passw"
       attr:
         gidNumber: 10113
         objectClass:
@@ -313,7 +275,6 @@ ldap:
         - radiusGroupName
         - radiusProfileDn
         - description
-      data_relation: "dot1x"
       attr:
         cn: "%uid%"
         objectClass:
@@ -336,7 +297,6 @@ ldap:
         - radiusProfileDn
         - userCertificate_binary
         - description
-      data_relation: "dot1x-eap-tls"
       attr:
         cn: "%cn%"
         umiUserCertificateSn: "%umiUserCertificateSn%"
@@ -396,13 +356,11 @@ ldap:
       descr: "GitLab Account"
       disabled: 0
       icon: "fa-brands fa-gitlab"
-      login_delim: "@"
       data_fields:
         - associatedDomain
         - login
         - userPassword
         - description
-      data_relation: "passw"
       attr:
         cn: "%cn%"
         mailLocalAddress: "%mailLocalAddress%"
@@ -429,13 +387,11 @@ ldap:
       descr: "Web Account"
       disabled: 0
       icon: "fa-solid fa-globe-europe"
-      login_delim: "@"
       data_fields:
         - associatedDomain
         - login
         - userPassword
         - description
-      data_relation: "passw"
       attr:
         cn: "%gecos%"
         objectClass:
@@ -461,7 +417,6 @@ ldap:
         - login
         - userPassword
         - description
-      data_relation: "passw"
     ssh-acc:
       auth: 1
       data_fields:
@@ -473,11 +428,9 @@ ldap:
         - homeDirectory
         - loginShell
         - description
-      data_relation: "sshacc"
       descr: "SSH Account"
       disabled: 0
       last_num_filter: "(&(uid=*)(authorizedService=ssh-acc@*))"
-      login_delim: "_"
       uidNumberShift: 30000   # lowest uidNumber for this service
       icon: "fa-solid fa-terminal"
       attr:
@@ -542,9 +495,6 @@ tool:
     #   lib/Umi/Helpers/Common.pm helper pwdgen
     #   templates/protected/tool/pwdgen.html.ep
     pnum: 1
-    sha: # look Digest::SHA
-      alg: 1
-      salt: test-salt
 
     xk:
       # POD Crypt::HSXKPasswd -> MODULE CONFIGURATION
@@ -576,17 +526,9 @@ tool:
 
       preset_default: 'XKCD'
 
-      allow_accents: 0
       word_length_min: 4
       word_length_max: 13
       # num_words: 5
-      case_transform: RANDOM
-      padding_characters_before: 0
-      padding_characters_after: 0
-      padding_digits_before: 0
-      padding_digits_after: 0
-      padding_type: NONE
-      separator_character: '-'
 
       num_words:
         val: 5
@@ -594,16 +536,9 @@ tool:
         max: 15
 
       d_padd:
-        min: 0
         max: 5
       s_padd:
-        min: 0
         max: 5
-        type:
-          - NONE
-          - FIXED
-          - ADAPTIVE
-        type_default: NONE
 
       symbol_alphabet:
         - '!'
@@ -626,25 +561,11 @@ tool:
         - ';'
 
   ssh:
-    type: qr/ssh-rsa|ssh-dss|ssh-ed25519|ecdsa-\S+/
-    id: "[a-zA-Z_][a-zA-Z0-9_-]+"
-    base64: "[A-Za-z0-9+/]"
     comment: "by umi for"
   gpg:
     expire: '2y'
     comment: 'by umi'
-    type:
-      1: 'RSA'
-      22: 'ed25519'
 
-  translit:
-    default: 'GOST 7.79 UKR'
-    tables:
-      - 'ISO 9'
-      - 'DIN 1460 RUS'
-      - 'DIN 1460 UKR'
-      - 'GOST 7.79 RUS'
-      - 'GOST 7.79 UKR'
 
 ui:
   cdn: 1
@@ -728,9 +649,6 @@ ui:
         fqdn:
           - .example.org
         icon: "fa-solid fa-terminal"
-    keys:
-      - gpg
-      - ssh
 
   # sidebar elements state
   sidebar:
@@ -739,7 +657,6 @@ ui:
       docker-registry: 1
       group: 1
       netgroup: 1
-      org: 1
       project: 1
       sargon: 1
       sudo: 1

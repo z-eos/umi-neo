@@ -1,0 +1,932 @@
+package Umi::Config;
+
+# -*- mode: cperl; eval: (follow-mode 1); -*-
+
+use Mojo::Base -strict, -signatures;
+
+use parent 'Config::Parser';
+
+use CPAN::Meta::YAML;
+use Storable qw( dclone );
+use Text::Locus;
+
+=head1 NAME
+
+Umi::Config - definition and check of F<conf/umi.yml>
+
+=head1 SYNOPSIS
+
+  my $c = Umi::Config->load('conf/umi.yml');
+  say for $c->errors, $c->warnings;
+  my $cfg = $c->hash;
+
+=head1 DESCRIPTION
+
+Every key of F<umi.yml> that Umi reads is defined at the end of this
+file, after C<__DATA__>, in the format of F<umi.yml> itself: instead of
+a value there is its type, options and default. It is the default
+configuration, too. It holds no value that belongs to one site; those
+keys are marked C<:mandatory>, or have no default.
+
+A new key is added there in the same patch as the code that reads it
+(F<t/config.t> looks for keys that are read and not defined).
+
+B<umi-config>(1), F<script/umi-config>, is the command line for this
+module.
+
+=head1 DEFINITION
+
+  key: TYPE [OPTION...] [DEFAULT]
+
+=over 4
+
+=item B<STRING>, B<NUMBER>, B<BOOL>
+
+The type. BOOL takes 1, yes, true, on and 0, no, false, off, and becomes
+1 or 0. To the YAML parser alone C<no> and C<false> are texts that are
+not empty, that is, true.
+
+=item B<:mandatory>
+
+The key has to be in F<umi.yml>.
+
+=item B<:array>
+
+A list, one C<- item> on a line. The default is a list of words; quote a
+word with spaces.
+
+=item B<:one=>I<A>B<|>I<B>...
+
+The value, or each one of a list, is one of these words.
+
+=item B<:free>
+
+Anything below this key is accepted, as it is.
+
+=item B<:default=>
+
+The default is an empty text.
+
+=item B<ANY>
+
+As the name of a key: any name. The keys of a section ANY can be used in
+its named neighbours, too. They must not have a default there, if the
+neighbours have the same key.
+
+=back
+
+A list or a section in F<umi.yml> that is empty (C<[]>) stays empty. A
+key without a value is as if it were absent.
+
+=head1 METHODS
+
+=head2 load
+
+  $c = Umi::Config->load($file);
+
+Reads and checks I<$file>. It always returns an object; if the file can
+not be read or parsed, that is one of L</errors>.
+
+=head2 errors
+
+The list of errors, as texts in the order of lines.
+
+=head2 warnings
+
+The same for warnings. A text is C<FILE:LINE: KEY: what is wrong>.
+No text contains a value from the file, it may be a password.
+
+Errors: a mandatory key is not set or still C<CHANGE-ME>, a value of the
+wrong type, a file that can not be parsed. Warnings: a key that is not
+defined, that is, one that no code reads, and a key that is there twice.
+
+=head2 hash
+
+The configuration as a hash: the file, with defaults for what is not in
+it. Keys that are not defined are kept.
+
+=head2 changed
+
+  @keys = $c->changed;
+
+The keys of the file that have a default, as
+C<[ $key, $value, $default, $line ]>. I<$value> is equal to I<$default> or not,
+see L</same>. Lists are references.
+
+=head2 same
+
+  $bool = Umi::Config::same($x, $y);
+
+True if two values, single or lists, are equal.
+
+=head2 template
+
+  $yaml = Umi::Config->template;
+
+A starting F<umi.yml>: the mandatory keys with their comments. Their
+values are C<CHANGE-ME>, C<secrets> gets a random one.
+
+=cut
+
+use constant TODO_VALUE => 'CHANGE-ME';
+
+sub load ($class, $file) {
+  my $self = $class->new;
+  _named( $self->lexicon );
+  $self->{umi} = { file => $file, note => [] };
+  $self->commit if $self->parse($file);
+  return $self;
+}
+
+# named sections know the keys of their neighbour ANY
+sub _named ($lex) {
+  my $any = ref $lex->{'*'} ? $lex->{'*'}->{section} : undef;
+  foreach my $k ( keys %$lex ) {
+    my $s = ref $lex->{$k} ? $lex->{$k}->{section} : undef;
+    next unless $s;
+    $s->{$_} //= $any->{$_} foreach keys %{ $any // {} };
+    _named($s);
+  }
+}
+
+sub errors   ($self) { return $self->_notes('error') }
+sub warnings ($self) { return $self->_notes('warning') }
+sub hash     ($self) { return dclone $self->as_hash }
+
+sub _notes ($self, $kind) {
+  return map { sprintf '%s%s: %s', $self->{umi}->{file}, $_->[1] ? ":$_->[1]" : '', $_->[2] }
+    sort { $a->[1] <=> $b->[1] || $a->[2] cmp $b->[2] }
+    grep { $_->[0] eq $kind } @{$self->{umi}->{note}};
+}
+
+sub _note ($self, $kind, $line, $text) {
+  push @{$self->{umi}->{note}}, [ $kind, $line // 0, $text ];
+  return;
+}
+
+# Config::AST reports through this. While a value is added, _add knows
+# the whole key and says more; what is left comes from commit
+sub error ($self, $text, %o) {
+  return $self->SUPER::error($text, %o) unless $self->{umi};	# our own definition is broken
+  return if $self->{umi}->{adding};
+  $text = "$1: is mandatory and not set" if $text =~ /^mandatory (?:variable "|section \[)(.+?)["\]]/;
+  my $line = $o{locus} && $o{locus} =~ /:(\d+)/ ? $1 : 0;
+  $self->_note( error => $line, $text );
+}
+
+# a section ANY without any entry has nothing to check
+sub fixup_tree ($self, $section, $params, @path) {
+  if ( ref $params->{'*'} && $params->{'*'}->{section} && ! $section->keys ) {
+    $params = { %$params };
+    delete $params->{'*'};
+  }
+  return $self->SUPER::fixup_tree($section, $params, @path);
+}
+
+# called for the definition (with fh) by Config::Parser::new, then for
+# the file
+sub parse ($self, $file, %o) {
+  my $fh = $o{fh};
+  if ( ! $fh && ! open $fh, '<:encoding(UTF-8)', $file ) {
+    $self->_note( error => 0, "can not be read: $!" );
+    return 0;
+  }
+  my $text = do { local $/; <$fh> } // '';
+
+  my ($data, @warn);
+  my $ok = eval {
+    local $SIG{__WARN__} = sub { push @warn, $_[0] };
+    local $SIG{__DIE__};
+    $data = CPAN::Meta::YAML->read_string($text);
+    1;
+  };
+  my $died = $@;
+  my ($lines, $twice) = _lines($text);
+
+  if ( ! $self->{umi} ) {
+    die "Umi::Config: broken definition: $died" unless $ok;
+    $self->_define( $data->[0] );
+    return 1;
+  }
+
+  if ( ! $ok ) {
+    # the message quotes the line, which may hold a password
+    my ($what, $quote) = $died =~ /^(?:CPAN::Meta::YAML )?(.*?)(?: in line)?:? '(.*)'/s;
+    my $n = 0;
+    if ( defined $quote ) {
+      my ($i, @text) = ( 0, split /\n/, $text );
+      ($n) = map { $_ + 1 } grep { index($text[$_], $quote) >= 0 } 0 .. $#text;
+    }
+    $what //= 'can not be parsed';
+    $self->_note( error => $n // 0, "YAML: $what" );
+    return 0;
+  }
+  $self->_note( warning => $_->[1], "$_->[0]: is there twice, the last one counts" ) foreach @warn ? @$twice : ();
+
+  if ( ref $data->[0] ne 'HASH' ) {
+    $self->_note( error => 0, 'has no keys' );
+    return 0;
+  }
+  $self->{umi}->{line} = $lines;
+  $self->_add( $data->[0], $self->lexicon );
+  return 1;
+}
+
+# the lines of the keys, by their paths: CPAN::Meta::YAML does not tell
+sub _lines ($text) {
+  my ($n, @at, %line, @twice) = (0);
+  foreach ( split /\n/, $text ) {
+    $n++;
+    next unless /^(\s*)('[^']*'|"[^"]*"|[^\s#'"-][^:]*?)\s*:(?:\s|$)/;
+    my ($indent, $key) = ( length $1, $2 );
+    $key =~ s/^(['"])(.*)\1$/$2/;
+    pop @at while @at && $at[-1]->[0] >= $indent;
+    push @at, [ $indent, $key ];
+    my $path = join '.', map { $_->[1] } @at;
+    push @twice, [ $path, $n ] if $line{$path};
+    $line{$path} = $n;
+  }
+  return ( \%line, \@twice );
+}
+
+sub _define ($self, $d, @path) {
+  my $at = Text::Locus->new( __FILE__, 1 );
+  foreach my $k ( keys %$d ) {
+    if ( ref $d->{$k} eq 'HASH' ) { $self->_define( $d->{$k}, @path, $k ) }
+    else                          { $self->add_value( [ @path, $k ], $d->{$k}, $at ) }
+  }
+}
+
+sub _add ($self, $d, $lex, @path) {
+  my $line = $self->{umi}->{line};
+  foreach my $k ( sort { ( $line->{ join '.', @path, $a } // 0 ) <=> ( $line->{ join '.', @path, $b } // 0 ) } keys %$d ) {
+    my $v    = $d->{$k};
+    my $x    = $lex->{$k} // $lex->{'*'};
+    my @key  = ( @path, $k );
+    my $key  = join '.', @key;
+    my $bad  = sub ($why) { $self->_note( error => $line->{$key}, "$key: $why" ) };
+
+    if ( ! $x || ! $k ) {
+      my $like = _like( $k, grep { $_ ne '*' } keys %$lex );
+      $self->_note( warning => $line->{$key}, "$key: is unknown, Umi does not read it"
+		    . ( defined $like ? ", did you mean $like?" : '' ) );
+      # Config::AST can not have a key 0
+      $self->set( @key, $v ) if $k;
+      next;
+    }
+    next unless defined $v;
+
+    if ( $x->{free} ) {
+      $self->set( @key, $v );
+    } elsif ( $x->{section} ) {
+      if    ( ref $v eq 'HASH' )                 { $self->_add( $v, $x->{section}, @key ) }
+      elsif ( ref $v ? @$v : length $v )         { $bad->('must have keys below it, not a value') }
+    } elsif ( $x->{array} ) {
+      if    ( ref $v eq 'HASH' ? ! %$v : ref $v && ! @$v ) { $self->set( @key, [] ) }
+      elsif ( ref $v ne 'ARRAY' )                { $bad->('must be a list, one "- item" on a line') }
+      elsif ( grep { ref } @$v )                 { $bad->('must be a list of single values') }
+      else  { $self->_value( \@key, $x, $_ ) || last foreach grep { defined } @$v }
+    } elsif ( ref $v ) {
+      $bad->('must be a single value');
+    } else {
+      $self->_value( \@key, $x, $v );
+    }
+  }
+}
+
+sub _value ($self, $key, $x, $v) {
+  my $name = join '.', @$key;
+  my $line = $self->{umi}->{line}->{$name} // 0;
+  if ( $v eq TODO_VALUE ) {
+    $self->_note( error => $line, "$name: is still " . TODO_VALUE );
+    $self->set( @$key, $v );
+    return 0;
+  }
+  if ( $x->{one} && ! grep { $_ eq $v } split /\|/, $x->{one} ) {
+    $self->_note( error => $line, "$name: must be " . ( $x->{array} ? 'a list of: ' : 'one of: ' ) . $x->{one} =~ s/\|/, /gr );
+    $self->set( @$key, undef );
+    return 0;
+  }
+  local $self->{umi}->{adding} = 1;
+  return 1 if $self->add_value( $key, $v, Text::Locus->new( $self->{umi}->{file}, $line || 1 ) );
+  $self->_note( error => $line, "$name: must be " . ( $x->{check} ? 'yes or no (1 or 0)' : 'a number' ) );
+  # commit is not to call it missing
+  $self->set( @$key, undef );
+  return 0;
+}
+
+# the name most like $name, if it is like enough
+sub _like ($name, @names) {
+  my ($best, $min) = ( undef, 1 + int( length($name) / 3 ) );
+  foreach my $n ( sort @names ) {
+    my @d = 0 .. length $n;
+    foreach my $i ( 1 .. length $name ) {
+      my @e = ($i);
+      foreach my $j ( 1 .. length $n ) {
+	my $c = $d[$j - 1] + ( lc substr($name, $i - 1, 1) ne lc substr($n, $j - 1, 1) );
+	foreach ( $d[$j] + 1, $e[$j - 1] + 1 ) { $c = $_ if $_ < $c }
+	push @e, $c;
+      }
+      @d = @e;
+    }
+    ( $best, $min ) = ( $n, $d[-1] ) if $d[-1] < $min;
+  }
+  return $best;
+}
+
+sub changed ($self) {
+  my ($line, @res) = ( $self->{umi}->{line} // {} );
+  my $walk;
+  $walk = sub ($node, $lex, @path) {
+    my $sub = $node->subtree;
+    foreach my $k ( sort keys %$sub ) {
+      my $x = $lex->{$k} // $lex->{'*'} // next;
+      my $n = $sub->{$k};
+      if ( $x->{section} ) {
+	$walk->( $n, $x->{section}, @path, $k ) if $n->is_section;
+      } elsif ( exists $x->{default} && ! $n->default && ! $n->is_section ) {
+	my $key = join '.', @path, $k;
+	push @res, [ $key, scalar $n->value, $x->{default}, $line->{$key} ];
+      }
+    }
+  };
+  $walk->( $self->tree, $self->lexicon );
+  return sort { ( $a->[3] // 0 ) <=> ( $b->[3] // 0 ) } @res;
+}
+
+sub same ($x, $y) {
+  my ($p, $q) = map { ref $_ ? $_ : [$_] } $x, $y;
+  return @$p == @$q && ! grep { ( $p->[$_] // '' ) ne ( $q->[$_] // '' ) } 0 .. $#$p;
+}
+
+sub template ($class) {
+  my (undef, undef, $data) = $class->findsynt;
+  my ($out, @open, @note) = ('');
+  foreach ( split /\n/, $data ) {
+    if ( /^\s*#/ ) { push @note, $_; next }
+    if ( ! /^(\s*)([^:]+):\s*(.*)$/ ) { @note = (); next }
+    my ($indent, $key, $def) = ( length $1, $2, $3 );
+    pop @open while @open && $open[-1]->[0] >= $indent;
+    if ( ! length $def ) {
+      push @open, [ $indent, $key, join '', map { "$_\n" } @note, $_ ];
+    } elsif ( $def =~ /:mandatory/ && ! grep { $_->[1] eq 'ANY' } @open ) {
+      $out .= $_->[2] foreach @open;
+      $_->[2] = '' foreach @open;	# printed once
+      $out .= join '', map { "$_\n" } @note;
+      my $v = $key eq 'secrets' ? _random() : TODO_VALUE;
+      $out .= ' ' x $indent . "$key:" . ( $def =~ /:array/ ? "\n" . ' ' x ( $indent + 2 ) . "- $v\n" : " $v\n" );
+    }
+    @note = ();
+  }
+  return $out;
+}
+
+sub _random () {
+  open my $fh, '<:raw', '/dev/urandom' or die "/dev/urandom: $!\n";
+  read( $fh, my $r, 32 ) == 32 or die "/dev/urandom: too short\n";
+  return unpack 'H*', $r;
+}
+
+1;
+
+__DATA__
+---
+plugin:
+  # caches of Mojolicious::Plugin::CHI, with the options of CHI. Umi uses
+  # fs: driver is Memory (then add global: 1) or File (add root_dir)
+  CHI:
+    ANY: 'STRING :free'
+    fs:
+      ANY: 'STRING :free'
+      driver: STRING :mandatory
+  StaticCache:
+    even_in_dev: BOOL 0
+
+# read by hypnotoad(1), not by Umi: options of Mojo::Server::Hypnotoad
+hypnotoad: 'STRING :free'
+
+# sign (and encrypt) the session cookie; the first one is used for new
+# cookies, the others are still accepted
+secrets: STRING :array :mandatory
+session:
+  # seconds
+  expiration: NUMBER 86400
+  # send the cookie over HTTPS only
+  secure: BOOL 1
+debug:
+  log_level: STRING :one=trace|debug|info|warn|error|fatal debug
+  # above 0: debug output on STDERR
+  level: NUMBER 0
+  # show passwords in the debug output
+  log_secrets: BOOL 0
+# let the variables UMI_CFG_... change values, see Umi(3), ENVIRONMENT
+remap_env: BOOL 1
+
+ldap:
+  conn:
+    host: STRING :mandatory
+    # STARTTLS is used, and required, if start_tls is there; without it
+    # the connection is NOT encrypted, unless host is ldaps://
+    # see start_tls in Net::LDAP(3)
+    start_tls:
+      verify: STRING
+      cafile: STRING
+      checkcrl: STRING
+      sslversion: STRING
+    # read-only account for the check at startup and for /healthcheck
+    management:
+      binddn: STRING :mandatory
+      bindpw: STRING :mandatory
+      # /healthcheck: this attribute of this entry has this value
+      healthcheck_dn: STRING :mandatory
+      healthcheck_attr: STRING :mandatory
+      healthcheck_value: STRING :mandatory
+  defaults:
+    # options of Net::LDAP::LDIF
+    ldif:
+      ANY: STRING
+      onerror: STRING warn
+      sort: BOOL 1
+      version: NUMBER 1
+      wrap: NUMBER 30
+    # defaults of an LDAP search
+    attrs: STRING :array * createTimestamp creatorsName entryCSN entryDN entryExpireTimestamp entryTtl entryUUID modifiersName modifyTimestamp
+    deref: STRING never
+    filter: STRING (objectClass=*)
+    scope: STRING sub
+    sizelimit: NUMBER 0
+    timelimit: NUMBER 0
+    # lowest uidNumber of root accounts and lowest gidNumber of groups: a
+    # new entry gets the largest existing number + 1, but not less than
+    # this. Services have their own uidNumberShift
+    uidNumberShift: NUMBER 10000
+    gidNumberShift: NUMBER 10000
+    # RDN of service accounts, if the service has no rdn
+    rdn: STRING uid
+    # groups that show the state of a root account by its gidNumber
+    group:
+      ANY:
+        gidnumber: NUMBER
+        cn: STRING
+        col: STRING
+        ico: STRING
+      blocked:
+        gidnumber: NUMBER :mandatory
+        cn: STRING disabled
+        col: STRING danger
+        ico: STRING fa-user-xmark
+      occasional:
+        gidnumber: NUMBER :mandatory
+        cn: STRING guest
+        col: STRING warning
+        ico: STRING fa-user-clock
+      onboardee:
+        gidnumber: NUMBER :mandatory
+        cn: STRING nxconboarding
+        col: STRING info
+        ico: STRING fa-person-circle-question
+    attr:
+      # val: placeholder of the field in the form for a new service
+      ANY: 'STRING :free'
+      jpegPhoto:
+        # bytes, pixels, percent
+        max_size: NUMBER 51200
+        max_side: NUMBER 300
+        quality: NUMBER 87
+      gidNumber:
+        # of a new root account
+        onboarding: NUMBER :mandatory
+      homeDirectory:
+        val: STRING /home/
+      loginShell:
+        val: STRING /bin/sh
+  accesslog: STRING cn=accesslog
+  action:
+    delete:
+      # a delete of more entries than this asks for the DN
+      confirm_above: NUMBER 20
+  # each one, except dc and acc_*, is a button of the search menu, too
+  base:
+    ANY: STRING
+    dc: STRING :mandatory
+    # root accounts
+    acc_root: STRING :mandatory
+    people: STRING :mandatory
+    # domains for new services are looked up here
+    acc_svc_common: STRING :mandatory
+    group: STRING :mandatory
+    netgroup: STRING :mandatory
+    machines: STRING :mandatory
+    project: STRING :mandatory
+    pgp: STRING :mandatory
+    system_role: STRING :mandatory
+    system_priv: STRING :mandatory
+    # needed only if the feature is used
+    docker_registry_group: STRING
+    docker_registry_namespace: STRING
+    org: STRING
+    ovpn: STRING
+    rad_groups: STRING
+    rad_profiles: STRING
+    sargon: STRING
+  # objectClasses of new entries
+  objectClass:
+    acc_root: STRING :array grayAccount inetLocalMailRecipient inetOrgPerson organizationalPerson person posixAccount umiUser
+    acc_svc_branch: STRING :array account authorizedServiceObject domainRelatedObject
+    docker_registry_group: STRING :array ostiariusGroup
+    docker_registry_namespace: STRING :array ostiariusNamespace
+    group: STRING :array posixGroup
+    machines: STRING :array domainRelatedObject grayMachine uidObject
+    netgroup: STRING :array nisNetgroup
+    project: STRING :array domainRelatedObject organizationalRole
+    project_groups: STRING :array posixGroup
+    sargon: STRING :array sargonACL
+    sudo: STRING :array sudoRole
+  # HTML shown instead of an LDAP error, by its code
+  err: 'STRING :free'
+  # services of a root account; t/conf/umi.yml has examples
+  authorizedService:
+    ANY:
+      descr: STRING :mandatory
+      # not offered for new accounts
+      disabled: BOOL 0
+      # does it have a password
+      auth: BOOL 1
+      # Font Awesome classes
+      icon: STRING
+      # fields of the form for a new account. In the name of a binary
+      # attribute like userCertificate;binary put _ instead of ;
+      data_fields: STRING :array
+      # the login has to contain @
+      delim_mandatory: BOOL 0
+      # RDN of the account, ldap.defaults.rdn if not set
+      rdn: STRING
+      # lowest uidNumber, required if an objectClass needs a uidNumber
+      uidNumberShift: NUMBER
+      # accounts the next uidNumber is counted from
+      last_num_filter: STRING
+      # attributes of a new account, %name% is replaced
+      attr:
+        ANY: 'STRING :free'
+        objectClass: STRING :array
+
+tool:
+  dns:
+    resolver:
+      debug: BOOL 0
+      force_v4: BOOL 1
+      # ask default_nameservers, not those of the system
+      ns_custom: BOOL 1
+      persistent_tcp: BOOL 1
+      persistent_udp: BOOL 1
+      recurse: BOOL 1
+      retry: NUMBER 1
+      # seconds
+      tcp_timeout: NUMBER 1
+      udp_timeout: NUMBER 1
+    default_nameservers: STRING :array
+    zones:
+      ANY:
+        nameservers: STRING :array
+        description: STRING
+    chart:
+      type: STRING pie
+      top_number: NUMBER 15
+  pwdgen:
+    # number of passwords selected at first
+    pnum: NUMBER 1
+    # Crypt::HSXKPasswd
+    xk:
+      cfg:
+        DEBUG: BOOL 0
+        LOG_ERRORS: BOOL 1
+        # ALL, BLIND, NONE
+        ENTROPY_WARNINGS: STRING NONE
+        # bits, for the colours of the form
+        password_entropy_blind_min: NUMBER 150
+        password_entropy_blind_max: NUMBER 250
+        password_entropy_seen: NUMBER 52
+      # presets offered, with an example
+      preset:
+        ANY: STRING
+        APPLEID: 'STRING -25,favor,MANY,BEAR,53-'
+        NTLM: 'STRING 0=mAYAN=sCART@'
+        SECURITYQ: 'STRING Wales outside full month minutes gentle?'
+        WEB16: 'STRING tube+NICE+iron+02'
+        WEB32: 'STRING +93-took-CASE-money-AHEAD-31+'
+        WIFI: 'STRING 2736_ITSELF_PARTIAL_QUICKLY_SCOTLAND_wild_people_7441!!!!!!!!!!'
+        XKCD: 'STRING quiet-children-OCTOBER-today-HOPE'
+      preset_default: STRING XKCD
+      case_transforms:
+        ALTERNATE: 'STRING alternating WORD case'
+        CAPITALISE: 'STRING Capitalise First Letter'
+        INVERT: 'STRING cAPITALISE eVERY lETTER eXCEPT tHe fIRST'
+        LOWER: 'STRING lower case'
+        NONE: 'STRING as is, no case transformation'
+        RANDOM: 'STRING EVERY word randomly CAPITALISED or NOT'
+        UPPER: 'STRING UPPER CASE'
+      word_length_min: NUMBER 4
+      word_length_max: NUMBER 13
+      num_words:
+        # of the new root account password in onboarding
+        val: NUMBER 5
+        min: NUMBER 2
+        max: NUMBER 15
+      # digits, characters of padding
+      d_padd:
+        max: NUMBER 5
+      s_padd:
+        max: NUMBER 5
+      symbol_alphabet: 'STRING :array ! @ $ % ^ & * - _ + = : | ~ ? / . ;'
+  # comments of new keys. Umi finds its own keys by them, those made
+  # before a change are not recognized
+  ssh:
+    comment: STRING by umi for
+  gpg:
+    expire: STRING 2y
+    comment: STRING by umi
+
+ui:
+  # Bootstrap and the like from a CDN, not from Umi
+  cdn: BOOL 1
+  # Font Awesome classes
+  icon:
+    stub: STRING fa-solid fa-shapes
+    attr:
+      userPassword: STRING fa-solid fa-fingerprint
+    # a part of the address => icon
+    brands:
+      ANY: STRING
+      atlas: STRING fa-brands fa-confluence
+      github: STRING fa-brands fa-github
+      gitlab: STRING fa-brands fa-gitlab
+      google: STRING fa-brands fa-google
+      jenkins: STRING fa-brands fa-jenkins
+      portus: STRING fa-brands fa-docker
+      testrail: STRING fa-solid fa-stethoscope
+  page:
+    header:
+      css: STRING py-4
+    # look of the messages: Bootstrap colour and Font Awesome icon
+    debug:
+      status:
+        ok: STRING success
+        warn: STRING warning
+        error: STRING danger
+        debug: STRING info
+      ico:
+        ok: STRING circle-check
+        warn: STRING triangle-exclamation
+        error: STRING circle-exclamation
+        debug: STRING circle-info
+    search:
+      # entries on one page of a search result
+      pagination_size: NUMBER 120
+      # attributes with long values: wrapped anywhere, or at spaces
+      attr:
+        break: STRING :array description mu-sieveOnReceive pgpKey umiUserBackup
+        wrap: STRING :array grayPublicKey reqMod sshPublicKey
+    # attribute => value => text shown instead of it
+    subst: 'STRING :free'
+  # accounts made by onboarding
+  onboarding:
+    services:
+      ANY:
+        # a key of ldap.authorizedService
+        svc: STRING :mandatory
+        fqdn: STRING :array :mandatory
+        icon: STRING
+  # items of the sidebar
+  sidebar:
+    new:
+      dhcp: BOOL 1
+      docker-registry: BOOL 1
+      group: BOOL 1
+      netgroup: BOOL 1
+      project: BOOL 1
+      sargon: BOOL 1
+      sudo: BOOL 1
+    audit:
+      projects: BOOL 1
+      server-driven-rows: BOOL 1
+      user-driven-rows: BOOL 1
+      users-by-server: BOOL 1
+    tools:
+      onboarding: BOOL 1
+  # actions for the selected entry
+  #   act       address of the form, or modal
+  #   affinity  kinds of entries; empty: all but history
+  #   class     more CSS classes, disabled: shown, but does nothing
+  #   col, ico  colour and icon, Font Awesome
+  #   re        regular expression the DN has to match
+  #   role      who sees it; empty: all
+  menu:
+    ANY:
+      act: STRING
+      affinity: STRING :array :one=root|branch|leaf|other|history
+      class: STRING
+      col: STRING
+      ico: STRING
+      re: STRING
+      role: STRING :array :one=admin|coadmin|hr|operator
+    block:
+      act: STRING modal
+      class: STRING :default=
+      col: STRING text-danger
+      ico: STRING fa-user-slash
+      role: STRING :array :one=admin|coadmin|hr|operator admin coadmin
+    clone:
+      act: STRING /tool/clone
+      class: STRING :default=
+      col: STRING umi-text-orange
+      ico: STRING fa-clone
+      role: STRING :array :one=admin|coadmin|hr|operator admin
+    delete:
+      act: STRING modal
+      class: STRING :default=
+      col: STRING text-danger
+      ico: STRING fa-skull
+      role: STRING :array :one=admin|coadmin|hr|operator admin coadmin
+    dhcp:
+      act: STRING /tool/dhcp
+      affinity: STRING :array :one=root|branch|leaf|other|history root
+      class: STRING disabled
+      col: STRING text-info
+      ico: STRING fa-ethernet
+    fire:
+      act: STRING modal
+      affinity: STRING :array :one=root|branch|leaf|other|history root
+      class: STRING :default=
+      col: STRING text-danger
+      ico: STRING fa-fire
+      role: STRING :array :one=admin|coadmin|hr|operator admin coadmin
+    group:
+      act: STRING /profile/groups
+      affinity: STRING :array :one=root|branch|leaf|other|history root
+      class: STRING :default=
+      col: STRING text-warning
+      ico: STRING fa-users-gear
+      role: STRING :array :one=admin|coadmin|hr|operator admin coadmin
+    history:
+      act: STRING /search/common
+      class: STRING :default=
+      col: STRING text-info
+      ico: STRING fa-history
+    ldif:
+      act: STRING modal
+      class: STRING :default=
+      col: STRING text-info
+      ico: STRING fa-code
+      role: STRING :array :one=admin|coadmin|hr|operator admin
+    moddn:
+      act: STRING modal
+      affinity: STRING :array :one=root|branch|leaf|other|history branch leaf other
+      class: STRING :default=
+      col: STRING text-danger
+      ico: STRING fa-recycle
+      role: STRING :array :one=admin|coadmin|hr|operator admin coadmin
+    modify:
+      act: STRING /tool/modify
+      class: STRING :default=
+      col: STRING text-warning
+      ico: STRING fa-screwdriver-wrench
+    modify_docker_registry_group:
+      act: STRING /docker/registry/group/new
+      affinity: STRING :array :one=root|branch|leaf|other|history other
+      class: STRING :default=
+      col: STRING umi-text-orange
+      ico: STRING fa-wand-magic-sparkles
+      re: STRING ou=Group,ou=DockerRegistry
+      role: STRING :array :one=admin|coadmin|hr|operator admin coadmin
+    modify_docker_registry_namespace:
+      act: STRING /docker/registry/namespace
+      affinity: STRING :array :one=root|branch|leaf|other|history other
+      class: STRING :default=
+      col: STRING umi-text-orange
+      ico: STRING fa-wand-magic-sparkles
+      re: STRING ou=Namespace,ou=DockerRegistry
+      role: STRING :array :one=admin|coadmin|hr|operator admin coadmin
+    modify_netgr:
+      act: STRING /netgroup/new
+      affinity: STRING :array :one=root|branch|leaf|other|history other
+      class: STRING :default=
+      col: STRING umi-text-orange
+      ico: STRING fa-wand-magic-sparkles
+      re: STRING ou=Netgroups
+      role: STRING :array :one=admin|coadmin|hr|operator admin coadmin
+    new_svc:
+      act: STRING /profile/newsvc
+      affinity: STRING :array :one=root|branch|leaf|other|history root
+      class: STRING :default=
+      col: STRING text-success
+      ico: STRING fa-file-circle-plus
+      role: STRING :array :one=admin|coadmin|hr|operator admin coadmin
+    password:
+      act: STRING /tool/pwdgen
+      affinity: STRING :array :one=root|branch|leaf|other|history root leaf
+      class: STRING :default=
+      col: STRING text-danger
+      ico: STRING fa-fingerprint
+    profile:
+      act: STRING :default=
+      affinity: STRING :array :one=root|branch|leaf|other|history root other
+      class: STRING :default=
+      col: STRING text-success
+      ico: STRING fa-stethoscope
+    undo:
+      act: STRING /tool/undo
+      affinity: STRING :array :one=root|branch|leaf|other|history history
+      class: STRING :default=
+      col: STRING umi-text-orange
+      ico: STRING fa-rotate-left
+      role: STRING :array :one=admin|coadmin|hr|operator admin
+    vCard:
+      act: STRING modal
+      affinity: STRING :array :one=root|branch|leaf|other|history root
+      class: STRING :default=
+      col: STRING text-info
+      ico: STRING fa-address-card
+  # team roles of a project
+  project:
+    team:
+      roles:
+        ANY:
+          ico: STRING
+          title: STRING
+  # fields of the form for a new service; ph: placeholder
+  form_fields:
+    ANY:
+      type: STRING
+      title: STRING
+      ph: STRING
+    associatedDomain:
+      type: 'STRING select'
+      ph: 'STRING :default='
+    description:
+      type: 'STRING textarea'
+      ph: 'STRING :default='
+    homeDirectory:
+      type: 'STRING text'
+      title: 'STRING Absolute path to home directory'
+      ph: 'STRING :default='
+    login:
+      type: 'STRING text'
+      ph: 'STRING :default='
+    loginShell:
+      type: 'STRING text'
+      title: 'STRING Absolute path to login shell'
+      ph: 'STRING :default='
+    radiusGroupName:
+      type: 'STRING select'
+      ph: 'STRING :default='
+    radiusProfileDn:
+      type: 'STRING select'
+      ph: 'STRING :default='
+    sshKeyFile:
+      type: 'STRING file'
+      ph: 'STRING Publick key file'
+    sshKeyText:
+      type: 'STRING textarea'
+      ph: 'STRING ssh-rsa AAAAB3Nza ... sdfKg my key @ my host'
+    status:
+      type: 'STRING select'
+      ph: 'STRING :default='
+    umiOvpnAddDevMake:
+      type: 'STRING text'
+      ph: 'STRING :default='
+    umiOvpnAddDevModel:
+      type: 'STRING text'
+      ph: 'STRING :default='
+    umiOvpnAddDevOS:
+      type: 'STRING select'
+      ph: 'STRING :default='
+    umiOvpnAddDevOSVer:
+      type: 'STRING text'
+      ph: 'STRING :default='
+    umiOvpnAddDevType:
+      type: 'STRING select'
+      ph: 'STRING :default='
+    umiOvpnAddStatus:
+      type: 'STRING select'
+      ph: 'STRING :default='
+    umiOvpnCfgConfig:
+      type: 'STRING text'
+      ph: 'STRING :default='
+    umiOvpnCfgIfconfigPush:
+      type: 'STRING text'
+      ph: 'STRING :default='
+    umiOvpnCfgIroute:
+      type: 'STRING text'
+      ph: 'STRING :default='
+    umiOvpnCfgPush:
+      type: 'STRING text'
+      ph: 'STRING :default='
+    userCertificate:
+      type: 'STRING file'
+      ph: 'STRING :default='
+    userCertificate_binary:
+      type: 'STRING file'
+      ph: 'STRING :default='
+    userPassword:
+      type: 'STRING text'
+      ph: 'STRING :default='

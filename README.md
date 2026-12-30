@@ -12,6 +12,16 @@ Mojo reincarnation of [umi](https://github.com/z-eos/umi)
 
 config file is expected to reside in `conf/`
 
+all its keys, with their types and defaults, are at the end of
+`lib/Umi/Config.pm`; `script/umi-config` compares a file with them, see
+`perldoc script/umi-config`
+
+```
+#> script/umi-config new > conf/umi.yml   # a file to start with
+#> script/umi-config check                # errors and unknown keys
+#> script/umi-config diff                 # what differs from the defaults
+```
+
 a single value of it can be set for one start by an environment variable
 (needs `remap_env: 1` in the file), see ENVIRONMENT in `perldoc lib/Umi.pm`
 
