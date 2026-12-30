@@ -10,6 +10,6 @@
     % while ( my ($name, $value) = splice @f, 0, 2 ) {
       <input type="hidden" name="<%= $name %>" value="<%= $value %>">
     % }
-    %= include 'protected/pages', p => $found, url => undef, label => 'pages of the search result'
+    %= include 'protected/pages', p => $found, url => undef, label => 'pages of the search result', option => 'ui.page.search.pagination_size'
   % end
 % }

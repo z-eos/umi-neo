@@ -116,6 +116,8 @@
 	<%= $pwd->{stats}->{password_entropy_blind} =%>
       </b> bits & seen (given dict and config) <b class="text-<%= $en_seen %>"><%= $pwd->{stats}->{password_entropy_seen} %></b>
       <small>
+	<!-- see 'umi-config help tool.pwdgen.xk.cfg.password_entropy_blind_min' for the limit of blind entropy -->
+	<!-- see 'umi-config help tool.pwdgen.xk.cfg.password_entropy_seen' for the limit of seen entropy -->
 	<em class="">(keep blind entropy above <%= app->{cfg}->{tool}->{pwdgen}->{xk}->{cfg}->{password_entropy_blind_min} %> & seen above <%= app->{cfg}->{tool}->{pwdgen}->{xk}->{cfg}->{password_entropy_seen} %> bits)</em>
 	<button type="button" class="btn btn-link" data-bs-toggle="collapse" href="#pwdStatus"
 		role="button" aria-expanded="false" aria-controls="pwdStatus">
@@ -144,6 +146,7 @@
       % push @alg, [ 'USERDEFINED: input from user asis' => 'alg-userdefined' ] if is_role 'admin,coadmin', {cmp => 'or'};
 
 	<div class='col-9'>
+	<!-- see 'umi-config help tool.pwdgen.xk.preset' for presets -->
 	%= select_field pwd_alg => \@alg, id => 'pwd_alg', class => 'ps-2 custom-select form-control text-center'
       </div>
     </div>
@@ -207,6 +210,7 @@
 	<span class='input-group-text fw-bold text-uppercase col-3' for='pwd_num'><span class="w-100 text-end">Number of passwords</span></span>
 	<div class='col-1'>
 	  % my $pnum = app->{cfg}->{tool}->{pwdgen}->{pnum};
+	  <!-- see 'umi-config help tool.pwdgen.pnum' for the number selected first -->
 	  %= select_field pwd_num => [ map { [ $_ => $_, ( $_ eq $pnum ? ( selected => 'selected' ) : () ) ] } 1 .. 10 ], id => 'pwd_num', class => 'custom-select form-control text-center'
 	</div>
       </div>
@@ -224,6 +228,7 @@
 	  %   [ $_ => $_, ($par->{xk_num_words} && $par->{xk_num_words} == $_ ? (selected => 'selected') : ()) ]
 	% } app->{cfg}->{tool}->{pwdgen}->{xk}->{num_words}->{min} .. app->{cfg}->{tool}->{pwdgen}->{xk}->{num_words}->{max};
 	<div class='col-1'>
+	  <!-- see 'umi-config help tool.pwdgen.xk.num_words' for limits of the list -->
 	  %= select_field xk_num_words => \@num_words, id => 'xk_num_words', maxlength => 2, class => 'custom-select form-control text-center'
 	</div>
 
@@ -231,6 +236,7 @@
 	  %   [ $_ => $_, ($par->{xk_word_length_min} && $par->{xk_word_length_min} == $_ ? (selected => 'selected') : ()) ]
 	% } app->{cfg}->{tool}->{pwdgen}->{xk}->{word_length_min} .. app->{cfg}->{tool}->{pwdgen}->{xk}->{word_length_max};
 	<div class='col-1 ps-0'>
+	  <!-- see 'umi-config help tool.pwdgen.xk.word_length_min' for the shortest word -->
 	  %= select_field xk_word_length_min => \@word_length_min, id => 'xk_word_length_min', maxlength => 2, class => 'custom-select form-control text-center'
 	</div>
 
@@ -238,6 +244,7 @@
 	  %   [ $_ => $_, ($par->{xk_word_length_max} && $par->{xk_word_length_max} == $_ ? (selected => 'selected') : ()) ]
 	% } app->{cfg}->{tool}->{pwdgen}->{xk}->{word_length_min} .. app->{cfg}->{tool}->{pwdgen}->{xk}->{word_length_max};
 	<div class='col-1 ps-0'>
+	  <!-- see 'umi-config help tool.pwdgen.xk.word_length_max' for the longest word -->
 	  %= select_field xk_word_length_max => \@word_length_max, id => 'xk_word_length_max', maxlength => 2, class => 'custom-select form-control text-center'
 	</div>
       </div>
@@ -254,6 +261,7 @@
 	  %   [ $_ . ': ' . $ct->{$_} => $_, ($par->{xk_case_transform} && $par->{xk_case_transform} eq $_ ? (selected => 'selected') : ()) ]
 	% } sort keys %$ct;
 	<div class='col'>
+	  <!-- see 'umi-config help tool.pwdgen.xk.case_transforms' for transformations -->
 	  %= select_field xk_case_transform => \@case_transform, id => 'xk_case_transform', class => 'custom-select form-control text-center'
 	</div>
       </div>
@@ -282,6 +290,7 @@
 	</div>
 
 	<div class='col-3 csep on-sep-random'>
+	  <!-- see 'umi-config help tool.pwdgen.xk.symbol_alphabet' for symbols allowed -->
 	  %== text_field 'xk_separator_alphabet', id => 'xk_separator_alphabet', class => 'custom-select form-control text-center', title => 'Padding character will be randomly chosen from this alphabet, symbols allowed: ' . $symbol_alphabet, placeholder => $symbol_alphabet, 'data-bs-toggle' => 'tooltip', 'data-bs-title' => $symbol_alphabet
 	</div>
       </div>
@@ -361,6 +370,7 @@
 	    %= text_field 'xk_padding_character_char', id => 'xk_padding_character_char', class => 'custom-select form-control text-center'
 	  </div>
 	  <div class='col-3 ps-0 cpch on-pch-random'>
+	    <!-- see 'umi-config help tool.pwdgen.xk.symbol_alphabet' for symbols allowed -->
 	    %== text_field 'xk_padding_alphabet', id => 'xk_padding_alphabet', class => 'custom-select form-control text-center', title => 'Padding character will be randomly chosen from this alphabet, symbols allowed: ' . $symbol_alphabet, placeholder => $symbol_alphabet
 	  </div>
 	  <div id='pchCharHelpBlock' class ='form-control border-0 text-secondary'></div>

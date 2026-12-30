@@ -36,6 +36,7 @@
 	      </a>
 
 	      <ul class="dropdown-menu px-2">
+		<!-- see 'umi-config help ui.sidebar.audit.user-driven-rows' for the item user-driven-rows -->
 		% if ( app->{cfg}->{ui}->{sidebar}->{audit}->{'user-driven-rows'} == 1 ) {
 		  <li>
 		    <a class="dropdown-item text-lowercase px-0" href="/audit/users/user-driven-rows">
@@ -43,6 +44,7 @@
 		    </a>
 		  </li>
 		% }
+		<!-- see 'umi-config help ui.sidebar.audit.server-driven-rows' for the item server-driven-rows -->
 		% if ( app->{cfg}->{ui}->{sidebar}->{audit}->{'server-driven-rows'} == 1 ) {
 		  <li>
 		    <a class="dropdown-item text-lowercase px-0" href="/audit/users/server-driven-rows">
@@ -51,6 +53,7 @@
 		  </li>
 		% }
 		<li><hr class="dropdown-divider"></li>
+		<!-- see 'umi-config help ui.sidebar.audit.users-by-server' for the item users-by-server -->
 		% if ( app->{cfg}->{ui}->{sidebar}->{audit}->{'users-by-server'} == 1 ) {
 		  <li>
 		    <a class="dropdown-item text-lowercase px-0" href="/audit/users/users-by-server">
@@ -126,6 +129,7 @@
 	      </ul>
 	    </li>
 
+	    <!-- see 'umi-config help ui.sidebar.audit.projects' for the item projects -->
 	    % if ( app->{cfg}->{ui}->{sidebar}->{audit}->{projects} == 1 && is_role 'admin,coadmin,hr', {cmp => 'or'} ) {
 	      <li class="nav-item dropdown">
 		<a class="nav-link dropdown-toggle text-secondary text-start text-lowercase"
@@ -235,6 +239,7 @@
 		<i class="fa-solid fa-fw fa-user-plus fa-sm me-1"></i> User<%== h_rest_mark %>
 	      </a>
 	    </li>
+	    <!-- see 'umi-config help ui.sidebar.new.project' for the item project -->
 	    % if ( app->{cfg}->{ui}->{sidebar}->{new}->{project} == 1 ) {
 	      <li class="nav-item">
 		<a class="nav-link btn btn-link text-secondary text-start text-lowercase" href="/project/new" tabindex="2">
@@ -243,6 +248,7 @@
 	      </li>
 	    % }
 	    % if ( is_role 'admin,coadmin', {cmp => 'or'} ) {
+	      <!-- see 'umi-config help ui.sidebar.new.dhcp' for the item dhcp -->
 	      % if ( app->{cfg}->{ui}->{sidebar}->{new}->{dhcp} == 1 ) {
 		<li class="nav-item disabled">
 		  <a class="nav-link btn btn-link text-secondary text-start text-lowercase disabled" href="/dhcp" tabindex="7">
@@ -252,6 +258,7 @@
 	      % }
 
 	      % if ( is_role 'admin,coadmin', {cmp => 'or'} ) {
+		<!-- see 'umi-config help ui.sidebar.new.docker-registry' for the item docker-registry -->
 		% if ( app->{cfg}->{ui}->{sidebar}->{new}->{'docker-registry'} == 1 ) {
 		  <li class="nav-item dropdown">
 		    <a class="nav-link dropdown-toggle text-secondary text-start text-lowercase"
@@ -279,6 +286,7 @@
 		% }
 	      % }
 
+	      <!-- see 'umi-config help ui.sidebar.new.sudo' for the item sudo -->
 	      % if ( app->{cfg}->{ui}->{sidebar}->{new}->{sudo} == 1 ) {
 		<li class="nav-item">
 		  <a class="nav-link btn btn-link text-secondary text-start text-lowercase" href="/sudo/new" tabindex="5">
@@ -286,6 +294,7 @@
 		  </a>
 		</li>
 	      % }
+	      <!-- see 'umi-config help ui.sidebar.new.group' for the item group -->
 	      % if ( app->{cfg}->{ui}->{sidebar}->{new}->{group} == 1 ) {
 		<li class="nav-item">
 		  <a class="nav-link btn btn-link text-secondary text-start text-lowercase" href="/group/new" tabindex="3">
@@ -293,6 +302,7 @@
 		  </a>
 		</li>
 	      % }
+	      <!-- see 'umi-config help ui.sidebar.new.netgroup' for the item netgroup -->
 	      % if ( app->{cfg}->{ui}->{sidebar}->{new}->{netgroup} == 1 ) {
 		<li class="nav-item">
 		  <a class="nav-link btn btn-link text-secondary text-start text-lowercase" href="/netgroup/new" tabindex="3">
@@ -300,6 +310,7 @@
 		  </a>
 		</li>
 	      % }
+	      <!-- see 'umi-config help ui.sidebar.new.sargon' for the item sargon -->
 	      % if ( app->{cfg}->{ui}->{sidebar}->{new}->{sargon} == 1 ) {
 		<li class="nav-item">
 		  <a class="nav-link btn btn-link text-secondary text-start text-lowercase" href="/sargon/new" tabindex="3">
@@ -332,6 +343,7 @@
 	  <div class="sidebar-left-item d-inline-flex text-uppercase fw-bold">Tools</div>
 	</a>
 	<ul class="nav flex-column collapse show ms-3 p-0" id="submenuTools" style="--bs-nav-link-padding-y: .2rem;">
+	  <!-- see 'umi-config help ui.sidebar.tools.onboarding' for the item onboarding -->
 	  % if ( app->{cfg}->{ui}->{sidebar}->{tools}->{onboarding} == 1 ) {
 	    <li class="nav-item">
 	      <a class="nav-link btn btn-link text-secondary text-start text-lowercase" href="/onboarding">

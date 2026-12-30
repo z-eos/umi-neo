@@ -4,6 +4,7 @@
 %#   url     sub ($n), address of page $n; undef: the links are buttons, to
 %#           be put in a form
 %#   label   what it is, for screen readers
+%#   option  its option in umi.yml, the size of a page
 
 % my ($page, $pages) = ( $p->{page} // 1, $p->{pages} // 1 );
 % if ( $pages > 1 ) {
@@ -29,6 +30,7 @@
   % my $icon = begin
     <i class="fa-solid <%= shift %>"></i>
   % end
+  <!-- see 'umi-config help <%= $option %>' for page size -->
   <nav aria-label="<%= $label %>">
     <ul class="pagination pagination-sm mb-2">
       %= $link->( 1, $icon->('fa-angles-left'), 'first page', $page == 1 ? 'disabled' : '' )

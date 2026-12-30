@@ -16,7 +16,7 @@
   <div id="profile-problem" class="alert alert-warning" role="alert">The list is not complete: LDAP did not give all profiles.</div>
 % }
 
-%= include 'protected/pages', p => $pages, url => $page_url, label => 'pages of the profiles'
+%= include 'protected/pages', p => $pages, url => $page_url, label => 'pages of the profiles', option => 'ui.page.profile.pagination_size'
 
 % use Net::LDAP::Util qw(generalizedTime_to_time);
 % use POSIX qw(strftime);
@@ -307,4 +307,4 @@
 
 % }
 
-%= include 'protected/pages', p => $pages, url => $page_url, label => 'pages of the profiles'
+%= include 'protected/pages', p => $pages, url => $page_url, label => 'pages of the profiles', option => 'ui.page.profile.pagination_size'

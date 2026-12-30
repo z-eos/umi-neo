@@ -130,6 +130,7 @@ subtest 'pages' => sub {
   $t->get_ok('/profile/Ann')->status_is(200)->text_like( '#profile-page', qr/^1 to 10, page 1 of 5$/ );
   is_deeply $names->(), [ map { sprintf 'Ann Many%02d', $_ } 5 .. 14 ], 'by last name';
   is_deeply $links->(), [ ( [ map { "/profile/Ann?page=$_" } 1, 2, 3, 2, 5 ] ) x 2 ], 'links above and below';
+  $t->content_like( qr/<!-- see 'umi-config help ui\.page\.profile\.pagination_size' for page size -->\s*<nav aria-label="pages of the profiles">/, 'a comment names the option' );
   $t->get_ok( $links->()->[0]->[-1] )->status_is(200)->text_like( '#profile-page', qr/^41 to 45, page 5 of 5$/ );
   is_deeply $names->(), [ map { sprintf 'Ann Many%02d', $_ } 45 .. 49 ], 'the last page';
 
@@ -149,6 +150,10 @@ subtest 'pages' => sub {
   $t->post_ok( '/profile' => form => { uid => 'An*', csrf_token => $tok } )->status_is(200);
   is $links->()->[0]->[1], '/profile/An*?page=2', 'the search field: its pages have an address';
   $t->get_ok('/profile/An*?page=2')->status_is(200)->text_like( '#profile-page', qr/page 2 of 5/ );
+
+  $t->app->cfg->{ui}->{sidebar}->{new}->{sudo} = 0;
+  $t->get_ok('/profile/Ann')->element_exists_not('a[href="/sudo/new"]')
+    ->content_like( qr/umi-config help ui\.sidebar\.new\.sudo'/, 'a hidden item of the sidebar keeps its comment' );
 
   is scalar keys %{ json( $t, '/profile/Ann?page=2' )->{profiled_user} }, 45, 'JSON has all';
 };

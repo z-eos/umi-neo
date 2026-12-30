@@ -28,6 +28,7 @@
       %    ];
       % my $first = app->{cfg}->{tool}->{ssh}->{key_type};
       % $options = [ sort { ( $b->[1] eq $first ) <=> ( $a->[1] eq $first ) } @$options ];
+      <!-- see 'umi-config help tool.ssh.key_type' for the type selected first -->
       %= select_field key_type => $options, id => 'keyType', class => 'custom-select form-control', onchange => 'toggleInputField()'
     </div>
   </div>

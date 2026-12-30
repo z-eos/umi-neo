@@ -37,6 +37,7 @@
     </div>
   </div>
 
+  <!-- see 'umi-config help ldap.object.project.role' for roles of a project -->
   % foreach ( @{[sort keys %{app->{cfg}->{ldap}->{object}->{project}->{role}}]} ) {
     % $option_checked .= sprintf("#%s option:checked {\n     background-color: #808080;\n}\n\n", $_);
     <div class="row mb-3" title="<%= app->{cfg}->{ldap}->{object}->{project}->{role}->{$_}->{title} %>">

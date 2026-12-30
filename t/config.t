@@ -338,4 +338,19 @@ subtest 'keys in the code' => sub {
   cmp_ok $n, '>', 200, '... the search still works';
 };
 
+subtest 'options named in the comments of the HTML' => sub {
+  my ( $n, @unknown ) = (0);
+  foreach my $f ( $home->child('templates')->list_tree->each ) {
+    next if $f !~ /\.ep\z/;
+    my $text = $f->slurp;
+    while ( $text =~ /umi-config help ([\w.-]+)|\boption => '([\w.-]+)'/g ) {
+      my $key = $1 // $2;
+      $n++;
+      push @unknown, $f->basename . ": $key" if $key !~ /\./ || ! length Umi::Config->help($key);
+    }
+  }
+  is_deeply \@unknown, [], "$n comments name options that exist";
+  cmp_ok $n, '>', 30, '... the search still works';
+};
+
 done_testing;
