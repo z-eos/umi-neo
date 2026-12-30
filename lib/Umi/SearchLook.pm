@@ -85,8 +85,8 @@ it:
 Returns
 
   kind          name of the first match in @KIND
-  edge, indent  its colour and indent, a class or ''
-  color         danger if there is a state, else the same as edge
+  indent        its indent, a class or ''
+  color         danger if there is a state, else its colour in @KIND
   states        [ { text, icon }, ... ]
   rows          { attribute => 1 }, lower case, attributes to mark red
 
@@ -136,7 +136,6 @@ sub look ($e, $x) {
     $rows{lc $_} = 1 foreach @hit;
   }
   return { kind   => $kind->[0],
-	   edge   => $kind->[1],
 	   indent => $kind->[2],
 	   color  => @states ? 'danger' : $kind->[1],
 	   states => \@states,

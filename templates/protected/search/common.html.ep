@@ -109,7 +109,7 @@
     %# #                            NEW CARD                               #
     %# #####################################################################
     %# border-5 is for all sides, so the thick edge is a div around the card
-    <div class="border-start border-5 border-<%= $look->{edge} %> my-1">
+    <div class="border-start border-5 border-<%= $col %> my-1">
     <div class="card border-<%= $col %>-subtle" id="card-<%= $i %>" data-kind="<%= $look->{kind} %>">
 
       <div class="card-header bg-<%= $col %>-subtle p-0 m-0 fs-6 d-flex flex-wrap align-items-center">

@@ -143,7 +143,7 @@
   % }
 
   <div class="row m-0">
-    %= submit_button 'Submit', class => 'col-1 btn btn-success fw-bold text-uppercase'
+    %= submit_button 'Submit', class => 'col-auto btn btn-success fw-bold text-uppercase'
   </div>
 % end
 
