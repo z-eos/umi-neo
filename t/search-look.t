@@ -57,16 +57,14 @@ subtest 'tables' => sub {
 };
 
 subtest 'certificates of one CA or two' => sub {
-  my $t = Test::Umi->new;	# loads the controllers
-  require_ok 'Umi::Controller::Search' unless Umi::Controller::Search->can('_other_ca');
-  my $other = \&Umi::Controller::Search::_other_ca;
+  my $other = \&Umi::SearchLook::other_ca;
   my $c = sub ($serial, $key) { return { 'AKI keyid' => $serial // { error => 'none' }, 'AKI serial' => $key // { error => 'none' } } };
   ok ! $other->($c->('1', 'A'), $c->('1', 'A')), 'the same';
   ok   $other->($c->('1', 'A'), $c->('2', 'B')), 'different serial number';
   ok ! $other->($c->('1', 'A'), $c->(undef, 'A')), 'no serial number in one: the same key';
   ok   $other->($c->(undef, 'A'), $c->(undef, 'B')), '... another key';
-  ok ! $other->(undef, $c->('1', 'A')), 'no server certificate: nothing to compare';
-  ok ! $other->($c->('1', 'A'), { error => 'x' }), '... nor in one that can not be read';
+  is $other->(undef, $c->('1', 'A')), undef, 'no server certificate: nothing to compare';
+  is $other->($c->('1', 'A'), { error => 'x' }), undef, '... nor in one that can not be read';
 };
 
 my $J  = "uid=jdoe,$P";

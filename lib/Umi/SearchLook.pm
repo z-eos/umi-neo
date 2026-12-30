@@ -94,6 +94,17 @@ Returns
 
 The attributes C<@STATE> needs.
 
+=head2 other_ca
+
+  $bool = other_ca($cert1, $cert2);
+
+Are two certificates, results of h_cert_info, from different CAs: by the
+serial number of the CA, or by its key, if a certificate does not have the
+first. undef if there is nothing to compare.
+
+h_cert_info calls the serial number C<AKI keyid> and the key C<AKI
+serial>, and has a hash instead of a value that is missing.
+
 =head2 items
 
   @names = items($entry, $kind, \%menu, \%x);
@@ -154,6 +165,15 @@ sub items ($e, $kind, $menu, $x) {
       && ( $_ ne 'password' || $e->exists('userPassword') )
       && ( $_ ne 'profile' || $kind ne 'other' || $dn =~ /^cn=[^,]+,\Q$x->{project}\E$/i );
   } sort keys %$menu;
+}
+
+sub other_ca ($one, $two) {
+  foreach my $k ('AKI keyid', 'AKI serial') {
+    my ($a, $b) = map { ( $_ // {} )->{$k} } $one, $two;
+    next if grep { ! defined || ref } $a, $b;
+    return $a ne $b ? 1 : 0;
+  }
+  return undef;
 }
 
 sub attrs () { return map { @{$_->[1]} } @STATE }

@@ -43,7 +43,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.23.26';
+our $VERSION = '0.23.27';
 
 has 'cfg' => sub { {} };
 
@@ -787,6 +787,10 @@ sub _startup_routes ($self) {
     ->requires(is_role => ['admin,coadmin,hr', {cmp => 'or'}])
     ->to('protected#profile');
 #    ->to('audit#users');
+  $protected_root
+    ->get( '/audit/service/ovpn')
+    ->requires(is_role => ['admin,coadmin,hr', {cmp => 'or'}])
+    ->to('audit#service_ovpn');
   $protected_root
     ->get( '/audit/dns/zones')
     ->requires(is_role => ['admin,coadmin,hr', {cmp => 'or'}])

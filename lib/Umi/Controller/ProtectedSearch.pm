@@ -415,7 +415,7 @@ sub _looks ($self, @entries) {
     my $wrong_ca;
     if ( $e->dn =~ /,authorizedService=(ovpn@[^,]+)/i ) {
       my $svc = $1;
-      $wrong_ca = sub ($cert) { _other_ca($server->($svc), $self->h_cert_info({ cert => $cert })) };
+      $wrong_ca = sub ($cert) { Umi::SearchLook::other_ca($server->($svc), $self->h_cert_info({ cert => $cert })) };
     }
     return Umi::SearchLook::look($e, { %x, wrong_ca => $wrong_ca,
 				       blocked => $blocked{ lc( $self->h_get_root_dn($e->dn) // '' ) } });
@@ -444,19 +444,6 @@ sub _looks ($self, @entries) {
 # RDN value as it is in a DN, to be used in a filter
 sub _dn_to_filter ($self, $v) {
   return escape_filter_value( $v =~ s/\\([0-9a-f]{2}|.)/length $1 == 2 ? chr hex $1 : $1/gier );
-}
-
-# are two certificates (h_cert_info) from different CAs: by the serial
-# number of the CA, or by its key if a certificate does not have the first.
-# h_cert_info calls the serial number 'AKI keyid' and the key 'AKI serial',
-# and has a hash instead of a value that is missing
-sub _other_ca ($one, $two) {
-  foreach my $k ('AKI keyid', 'AKI serial') {
-    my ($a, $b) = map { ( $_ // {} )->{$k} } $one, $two;
-    next if grep { ! defined || ref } $a, $b;
-    return $a ne $b;
-  }
-  return 0;
 }
 
 =head1 advanced

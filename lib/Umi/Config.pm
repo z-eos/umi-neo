@@ -1167,6 +1167,9 @@ ldap:
     ovpn:
       # LDAP base for OpenVPN servers and their certificates.
       base: STRING
+      # Days before a certificate expires, when AUDIT, service, OpenVPN
+      # starts to show it in yellow. 0: never.
+      expire_soon: NUMBER 30
     rad_groups:
       # LDAP base for RADIUS groups.
       base: STRING

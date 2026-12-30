@@ -37,7 +37,7 @@ const columnDefs = [
 
 if (type != "users-by-server") {
     columnDefs.push({
-	targets: 3,
+	targets: window.appContext?.icons ?? 3,
 	render: function (data, type, row, meta) {
             if (type === 'sort' || type === 'filter') {
 		const div = document.createElement('div');
@@ -190,7 +190,7 @@ var table = $('#dataTableToDraw').DataTable({
 	regex: true,
 	smart: true, },
     responsive: false,
-    order: [
+    order: window.appContext?.order ?? [
 	[ 3, 'desc' ],
     	[ 1, 'asc' ]
     ],
