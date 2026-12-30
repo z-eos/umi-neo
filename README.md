@@ -20,6 +20,8 @@ all its keys, with their types and defaults, are at the end of
 #> script/umi-config new > conf/umi.yml   # a file to start with
 #> script/umi-config check                # errors and unknown keys
 #> script/umi-config diff                 # what differs from the defaults
+#> script/umi-config help KEY             # what a key means, its type and default
+#> script/umi-config default              # a complete file with all defaults
 ```
 
 a single value of it can be set for one start by an environment variable

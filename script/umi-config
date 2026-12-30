@@ -26,6 +26,10 @@ B<umi-config> B<diff> [B<-a>] [I<FILE>]
 
 B<umi-config> B<new>
 
+B<umi-config> B<default>
+
+B<umi-config> B<help> [I<KEY>]
+
 =head1 DESCRIPTION
 
 Compares I<FILE>, F<conf/umi.yml> by default, with the definition of all
@@ -52,6 +56,18 @@ Prints a starting F<umi.yml>: the keys that have to be set, with a new
 random secret. Replace each C<CHANGE-ME>, add your services, then run
 B<check>.
 
+=item B<default>
+
+Prints a complete F<umi.yml>: every key with its default and
+description. Keys that have to be set are C<CHANGE-ME>, optional keys
+without a default are commented out.
+
+=item B<help>
+
+Prints type, default and description of I<KEY> and all keys below it, or
+of all keys. I<KEY> is a path like C<ldap.action.delete>, or a single
+name like C<confirm_above>.
+
 =back
 
 =head1 EXIT STATUS
@@ -64,7 +80,7 @@ No errors. There may be warnings.
 
 =item B<1>
 
-B<check> or B<diff> found errors.
+B<check> or B<diff> found errors, or B<help> no such key.
 
 =item B<2>
 
@@ -77,6 +93,7 @@ Wrong usage.
   script/umi-config new > conf/umi.yml
   script/umi-config check
   script/umi-config diff /etc/umi/umi.yml
+  script/umi-config help ldap.authorizedService.mail
 
 =head1 SEE ALSO
 
@@ -88,13 +105,18 @@ GetOptions( 'a|all' => \my $all, 'h|help' => \my $help ) or pod2usage(2);
 pod2usage( -exitval => 0, -verbose => 2, -noperldoc => 1 ) if $help;
 
 my ($cmd, $file, @rest) = @ARGV;
-pod2usage(2) if @rest || ( $cmd // '' ) !~ /^(?:check|diff|new)$/ || $cmd eq 'new' && defined $file;
+pod2usage(2) if @rest || ( $cmd // '' ) !~ /^(?:check|diff|new|default|help)$/ || $cmd =~ /^(?:new|default)$/ && defined $file;
 
 binmode $_, ':encoding(UTF-8)' foreach *STDOUT, *STDERR;
 
-if ( $cmd eq 'new' ) {
-  print Umi::Config->template;
+if ( $cmd eq 'new' || $cmd eq 'default' ) {
+  print Umi::Config->template( $cmd eq 'default' );
   exit 0;
+}
+if ( $cmd eq 'help' ) {
+  my $text = Umi::Config->help( $file // '' );
+  print length $text ? $text : "there is no key $file\n";
+  exit( length $text ? 0 : 1 );
 }
 
 $file //= 'conf/umi.yml';

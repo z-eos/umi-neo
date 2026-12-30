@@ -121,10 +121,21 @@ True if two values, single or lists, are equal.
 
 =head2 template
 
-  $yaml = Umi::Config->template;
+  $yaml = Umi::Config->template([$all]);
 
 A starting F<umi.yml>: the mandatory keys with their comments. Their
-values are C<CHANGE-ME>, C<secrets> gets a random one.
+values are C<CHANGE-ME>, C<secrets> gets a random one. With I<$all>
+every key is there: those with a default have it, those without are
+commented out.
+
+=head2 help
+
+  $text = Umi::Config->help([$key]);
+
+Type, options, default and comment of I<$key> and all keys below it, of
+all keys without it. The path of a key can have any name where the
+definition has ANY. A single name that is not at the top is looked for
+at all places. Empty, if there is no such key.
 
 =cut
 
@@ -359,26 +370,102 @@ sub same ($x, $y) {
   return @$p == @$q && ! grep { ( $p->[$_] // '' ) ne ( $q->[$_] // '' ) } 0 .. $#$p;
 }
 
-sub template ($class) {
+# the definition as a list, in its order: path, indent, the line, the
+# comment above it, and the entry of the lexicon
+sub _definition ($class) {
   my (undef, undef, $data) = $class->findsynt;
-  my ($out, @open, @note) = ('');
+  my $lex = $class->new->lexicon;
+  my (@list, @open, @note);
   foreach ( split /\n/, $data ) {
     if ( /^\s*#/ ) { push @note, $_; next }
     if ( ! /^(\s*)([^:]+):\s*(.*)$/ ) { @note = (); next }
     my ($indent, $key, $def) = ( length $1, $2, $3 );
-    pop @open while @open && $open[-1]->[0] >= $indent;
-    if ( ! length $def ) {
-      push @open, [ $indent, $key, join '', map { "$_\n" } @note, $_ ];
-    } elsif ( $def =~ /:mandatory/ && ! grep { $_->[1] eq 'ANY' } @open ) {
-      $out .= $_->[2] foreach @open;
-      $_->[2] = '' foreach @open;	# printed once
-      $out .= join '', map { "$_\n" } @note;
-      my $v = $key eq 'secrets' ? _random() : TODO_VALUE;
-      $out .= ' ' x $indent . "$key:" . ( $def =~ /:array/ ? "\n" . ' ' x ( $indent + 2 ) . "- $v\n" : " $v\n" );
-    }
+    pop @open while @open && $open[-1]->{indent} >= $indent;
+    my $x = @open ? $open[-1]->{x}->{section} : $lex;
+    my $e = { path   => [ map { $_->{key} } @open ],
+	      key    => $key, indent => $indent, note => [@note],
+	      type   => $def =~ /^'?(STRING|NUMBER|BOOL)/ ? $1 : '',
+	      x      => $x->{ $key eq 'ANY' ? '*' : $key } };
+    push @{$e->{path}}, $key;
+    push @list, $e;
+    push @open, $e unless length $def;
     @note = ();
   }
-  return $out;
+  return @list;
+}
+
+sub template ($class, $all = 0) {
+  my @list = $class->_definition;
+  # the lines to print: a mandatory key, or all that have a value, and
+  # the sections above them
+  my @above;
+  foreach my $e (@list) {
+    pop @above while @above && $above[-1]->{indent} >= $e->{indent};
+    if ( $e->{x}->{section} ) { push @above, $e; next }
+    $e->{value} = $e->{x}->{mandatory} ? 1 : $all && exists $e->{x}->{default};
+    $e->{value} = 0 if grep { $_ eq 'ANY' } @{$e->{path}};
+    $_->{value} ||= $e->{value} foreach @above;
+  }
+  my $out = '';
+  my $off;	# indent of the outermost section that is commented out
+  foreach my $e (@list) {
+    next unless $all || $e->{value};
+    my $x = $e->{x};
+    $off = undef if defined $off && ( $e->{value} || $e->{indent} <= $off );
+    $off //= $e->{indent} unless $e->{value};
+    my $pad = defined $off ? ' ' x $off . '# ' . ' ' x ( $e->{indent} - $off ) : ' ' x $e->{indent};
+    $out .= "\n" if $all && ! $e->{indent};
+    $out .= ( defined $off && $e->{indent} > $off ? $pad : ' ' x $e->{indent} ) . '# ' . s{^\s*# ?}{}r . "\n" foreach @{$e->{note}};
+    my $v = $e->{path}->[0] eq 'secrets' ? _random() : TODO_VALUE;
+    $out .= $pad . "$e->{key}:"
+      . ( $x->{section}   ? ''
+	: ! $e->{value}   ? ' ' . _about($e)
+	: $x->{mandatory} ? ( $x->{array} ? "\n$pad  - $v" : " $v" )
+	: $x->{array}     ? join( '', map { "\n$pad  - " . _quoted($_) } @{$x->{default}} )
+	: ' ' . _quoted( $x->{default} ) ) . "\n";
+  }
+  return $out =~ s/^\n//r;
+}
+
+sub _quoted ($v) { return $v =~ m{^[\w/][\w/. -]*\z} && $v !~ / \z/ ? $v : "'" . $v =~ s/'/''/gr . "'" }
+
+# type, options and default in words
+sub _about ($e) {
+  my $x = $e->{x};
+  return 'section' if $x->{section};
+  my @say = $x->{free} ? 'anything' : lc $e->{type};
+  $say[0] = 'yes or no (1 or 0)' if $e->{type} eq 'BOOL';
+  $say[0] = 'one of ' . $x->{one} =~ s/\|/, /gr if $x->{one};
+  $say[0] = "list: $say[0]" if $x->{array};
+  push @say, 'mandatory' if $x->{mandatory};
+  push @say, 'default: ' . join ', ', map { _quoted($_) } ref $x->{default} ? @{$x->{default}} : $x->{default}
+    if exists $x->{default};
+  return join '; ', @say;
+}
+
+sub help ($class, $key = '') {
+  my @want = split /\./, $key;
+  my @list = $class->_definition;
+  # ANY stands for every name, unless a neighbour has just this one
+  my $like = sub ($path, $exact) {
+    return 0 if @$path < @want;
+    foreach my $i ( 0 .. $#want ) {
+      next if $path->[$i] eq $want[$i];
+      return 0 if $exact || $path->[$i] ne 'ANY';
+    }
+    return 1;
+  };
+  my @found = grep { $like->( $_->{path}, 1 ) } @list;
+  # and the keys that a section has from its neighbour ANY
+  my %seen = map { ( join( '.', @{$_->{path}}[ @want .. $#{$_->{path}} ] ) => 1 ) } @found;
+  push @found, grep { $like->( $_->{path}, 0 ) && ! $seen{ join '.', @{$_->{path}}[ @want .. $#{$_->{path}} ] }++ } @list if @want;
+  # not a path: any key of this name
+  @found = grep { $_->{key} eq $key } @list if ! @found && @want == 1;
+  return join '', map {
+    my $e = $_;
+    join( '.', @{$e->{path}} ) . "\n    " . _about($e) . "\n"
+      . join '', map { '    ' . s/^\s*# ?//r . "\n" } @{$e->{note}};
+  } grep { ! $_->{x}->{section} || @{$_->{note}} } @found;
 }
 
 sub _random () {

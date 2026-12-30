@@ -126,6 +126,35 @@ subtest 'umi-config' => sub {
     open STDERR, '>&', $err; }
 };
 
+subtest 'umi-config default' => sub {
+  my ($out, $rc) = run('default');
+  is $rc, 0, 'exit status';
+  unlike $out, qr/^\s*start_tls:/m, 'start_tls is commented out: it would change the connection';
+  $out =~ s/(gidnumber|onboarding): CHANGE-ME/$1: 1/g;
+  my $c = conf( $out =~ s/CHANGE-ME/x/gr );
+  is_deeply [ $c->errors, $c->warnings ], [], 'nothing to say, once it is filled in';
+  is_deeply [ grep { ! Umi::Config::same( @$_[1, 2] ) } $c->changed ], [], 'all values are the defaults';
+  my $min = conf( ( run('new') )[0] =~ s/(gidnumber|onboarding): CHANGE-ME/$1: 1/gr =~ s/CHANGE-ME/x/gr )->hash;
+  my $all = $c->hash;
+  delete $_->{secrets} foreach $min, $all;
+  is_deeply $all, $min, 'the same as new with the defaults';
+};
+
+subtest 'umi-config help' => sub {
+  my ($out, $rc) = run( help => 'ldap.action.delete.confirm_above' );
+  is $out, "ldap.action.delete.confirm_above\n    number; default: 20\n    a delete of more entries than this asks for the DN\n", 'a key';
+  is $rc, 0, '... exit status';
+  is ( ( run( help => 'confirm_above' ) )[0], $out, 'its name only' );
+  like ( ( run( help => 'ldap.authorizedService.mail.rdn' ) )[0], qr/^ldap\.authorizedService\.ANY\.rdn\n    string\n/, 'below ANY' );
+  ($out) = run( help => 'ui.menu.block' );
+  like $out, qr/^ui\.menu\.block\.role\n    list: one of .*; default: admin, coadmin$/m, 'a section';
+  like $out, qr/^ui\.menu\.ANY\.re\n/m, '... with the other keys it can have';
+  unlike $out, qr/^ui\.menu\.(?:ANY\.role|clone)/m, '... and no more';
+  is ( ( run( help => 'ldap.nope' ) )[1], 1, 'no such key' );
+  ($out) = run('help');
+  like $out, qr/^secrets\n.*^ui\.form_fields/ms, 'all keys';
+};
+
 # each key that lib/ and templates/ name is defined. Keys in variables
 # match any; $cf and the like are followed to what they were set to
 subtest 'keys in the code' => sub {
