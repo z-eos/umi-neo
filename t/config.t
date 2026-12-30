@@ -33,8 +33,8 @@ sub run (@args) {
 subtest 'the config of the tests' => sub {
   my $c = conf($good);
   is_deeply [ $c->errors, $c->warnings ], [], 'nothing to say';
-  is $c->hash->{ldap}->{base}->{acc_root}, 'ou=People,dc=example,dc=org', 'a value';
-  is_deeply $c->hash->{ldap}->{objectClass}->{netgroup}, ['nisNetgroup'], 'a list';
+  is $c->hash->{ldap}->{object}->{acc_root}->{base}, 'ou=People,dc=example,dc=org', 'a value';
+  is_deeply $c->hash->{ldap}->{object}->{netgroup}->{objectClass}, ['nisNetgroup'], 'a list';
   is $c->hash->{ldap}->{authorizedService}->{'ssh-acc'}->{attr}->{homeDirectory}, '/usr/local/home/%uid%', 'below :free';
   is_deeply [ sort keys %{ CPAN::Meta::YAML->read_string($good)->[0]->{ldap}->{authorizedService} } ],
     [ sort keys %{ $c->hash->{ldap}->{authorizedService} } ], 'no service is added';
@@ -43,7 +43,7 @@ subtest 'the config of the tests' => sub {
 };
 
 subtest 'defaults' => sub {
-  my $h = conf( $good =~ s/^tool:.*?(?=^  onboarding:)/ui:\n/msr =~ s/^  menu:.*?(?=^  # project)//msr )->hash;
+  my $h = conf( $good =~ s/^tool:.*//msr )->hash;
   is_deeply $h->{ui}->{menu}->{block},
     { act => 'modal', class => '', col => 'text-danger', ico => 'fa-user-slash', role => [qw( admin coadmin )] }, 'a menu item';
   is $h->{ui}->{page}->{search}->{pagination_size}, 120, 'a number';
@@ -61,6 +61,13 @@ subtest 'an empty section has no defaults' => sub {
   like join( ' ', with( qr/^  conn:\n(?:    .*\n|\n)+/m, "  conn: {}\n" )->errors ), qr/ldap\.conn\.host: is mandatory/, 'mandatory keys are still needed';
 };
 
+subtest 'start_tls without a value is there: the connection is encrypted' => sub {
+  foreach ( '', "\n      verify:", ' {}', "\n      verify: none" ) {
+    my $c = with( qr/^    host: ldap\.test/m, "    host: ldap.test\n    start_tls:$_" );
+    is_deeply $c->hash->{ldap}->{conn}->{start_tls}, /none/ ? { verify => 'none' } : {}, "start_tls:$_";
+  }
+};
+
 subtest 'missing' => sub {
   my %m = map { ( $_->[0] => $_->[1] ) } with( qr/^      confirm_above: .*\n/m, '' )->missing;
   is $m{'ldap.action.delete.confirm_above'}, 20, 'a key and its default';
@@ -71,8 +78,82 @@ subtest 'missing' => sub {
   unlike $out, qr/yours/, '... and nothing else';
 };
 
+# the good file with some keys where they were in 0.23.21
+my %OLD = ( base        => "    dc: 'dc=old'\n    acc_root: 'ou=People,dc=old'\n    people: 'ou=people,dc=old'\n    acc_svc_common: 'ou=other,dc=old'\n    group: 'ou=group,dc=old'\n    mta: 'ou=mta,dc=old'\n"
+	                 . join( '', map { "    $_: 'ou=$_,dc=old'\n" } qw( machines netgroup pgp project system_priv system_role ) ),
+	    objectClass => "    group:\n      - posixGroup\n      - top\n    gitacl:\n      - top\n",
+	    defaults    => "    group:\n      blocked:\n        gidnumber: 7\n      occasional:\n        gidnumber: 8\n      onboardee:\n        gidnumber: 9\n"
+	                 . "    rdn: cn\n    typesonly: 0\n    sizelimit: 5\n    ldif:\n      wrap: 40\n    gidNumberShift: 600\n"
+	                 . "    attr:\n      gidNumber:\n        onboarding: 9\n      homeDirectory:\n        val: /usr/home/\n" );
+sub old_conf (%o) {
+  %o = ( %OLD, %o );
+  my $yaml = $good =~ s/^  dc: .*\n//mr =~ s/^    search:\n(?:      .*\n)+//mr =~ s/^  ldif:\n(?:    .*\n)+//mr =~ s/^  object:\n.*?(?=^  err:)/join '', map { "  $_:\n$o{$_}" } sort keys %o/msre
+    =~ s/^onboarding:\n.*?(?=^tool:)//msr =~ s/^      healthcheck:\n        dn: (.*)\n        attr: (.*)\n        value: (.*)/      healthcheck_dn: $1\n      healthcheck_attr: $2\n      healthcheck_value: $3/mr
+    =~ s/login_delim: '\@'/login_delim: '\@'\n      delim_mandatory: 1/gr =~ s/^    gitlab:\n(?=      )/    gitlab:\n      login_delim: '_'\n/mr
+    =~ s/^(    homeDirectory:\n(?:      .*\n)*?      ph:) .*/$1 ''/mr
+    =~ s/^ui:\n/ui:\n  onboarding:\n    services:\n      git:\n        svc: gitlab\n        fqdn:\n          - git.old\n  project:\n    team:\n      roles:\n        qa:\n          title: QA\n/mr;
+  return conf($yaml);
+}
+
+subtest 'names of the old hierarchy' => sub {
+  my $c = old_conf();
+  is_deeply notes($c, 'errors'), [], 'no errors';
+  my ($l, $h) = map { ( $_->{ldap}, $_ ) } $c->hash;
+  my $o = $l->{object};
+  is_deeply [ $l->{dc}, $o->{acc_root}->{base}, $o->{group}->{base}, $o->{mta}->{base}, $o->{group}->{objectClass}, $o->{group}->{gidNumberShift},
+	      $o->{acc_root}->{group}->{blocked}, $o->{acc_svc_common}->{rdn}, $l->{action}->{search}->{sizelimit}, $h->{tool}->{ldif}->{wrap},
+	      $l->{conn}->{management}->{healthcheck}->{attr}, $h->{onboarding}->{services}->{git}->{svc}, $o->{project}->{role}->{qa}->{title} ],
+    [ 'dc=old', 'ou=People,dc=old', 'ou=group,dc=old', 'ou=mta,dc=old', [qw( posixGroup top )], 600,
+      { gidnumber => 7, cn => 'disabled', col => 'danger', ico => 'fa-user-xmark' }, 'cn', 5, 40, 'o', 'gitlab', 'QA' ], 'the values are at the new places';
+  ok ! ( grep { exists $l->{$_} } qw( base objectClass defaults ) ) && ! exists $h->{ui}->{project}, '... and not at the old ones';
+  is $h->{ui}->{form_fields}->{homeDirectory}->{ph}, '/usr/home/', 'val fills an empty placeholder';
+  is $h->{ui}->{form_fields}->{loginShell}->{ph}, '/bin/sh', '... the other one is as it was';
+  is $l->{authorizedService}->{mail}->{login_delim}, '@', 'delim_mandatory is login_delim @';
+  ok ! exists $l->{authorizedService}->{gitlab}->{login_delim}, 'login_delim alone had no effect, and has none';
+
+  my $re = notes($c, 'renamed');
+  ok( ( grep { /^:\d+: ldap\.base\.group: is now ldap\.object\.group\.base$/ } @$re ), 'told, with the line' );
+  ok( ( grep { /ldap\.base\.people: is gone, .* is the same/ } @$re ), 'a DN that differs in case only is the same' );
+  my @w = @{ notes($c, 'warnings') };
+  is_deeply [ sort map { /^:\d+: (\S+): (is \w+)/ ? "$1 $2" : $_ } @w ],
+    [ 'ldap.base.acc_svc_common is ignored', 'ldap.defaults.typesonly is unknown', 'ldap.objectClass.gitacl is unknown' ], 'warnings';
+
+  $c = old_conf( defaults => $OLD{defaults} =~ s/onboarding: 9/onboarding: 5/r );
+  like join( ' ', $c->warnings ), qr/gidNumber\.onboarding: is ignored, ldap\.object\.acc_root\.group\.onboardee\.gidnumber is used and is different/, 'two different gidNumbers';
+  $c = old_conf( defaults => $OLD{defaults} =~ s/gidNumberShift: 600/gidNumberShift: S3cret/r );
+  like $c->errors ? ( $c->errors )[0] : '', qr/:\d+: ldap\.object\.group\.gidNumberShift: must be a number$/, 'an error, with the line';
+  $c = with( qr/^  err:/m, "  base:\n    group: 'ou=x'\n  err:" );
+  is $c->hash->{ldap}->{object}->{group}->{base}, 'ou=group,dc=example,dc=org', 'both names: the new one counts';
+  like join( ' ', $c->warnings ), qr/ldap\.base\.group: is ignored/, '... with a warning';
+};
+
+subtest 'umi-config convert' => sub {
+  old_conf( objectClass => $OLD{objectClass} . "    netgroup: []\n" );
+  my $file = $dir->child('umi.yml');
+  $file->spew( $file->slurp =~ s/^  err:\n/  err:\n    49: "it's\\n<b class=\\"x\\">: # \x{457}<\/b> "\n/mr, 'UTF-8' );
+  my $want = Umi::Config->load($file)->hash;
+  delete $want->{ldap}->{object}->{gitacl};
+  is $want->{ldap}->{err}->{49}, qq{it's\n<b class="x">: # \x{457}</b> }, 'a value that needs quotes';
+  my ($out, $rc) = run( convert => $file );
+  is $rc, 0, 'exit status';
+  like $out, qr/left out: .*typesonly.*umi\.yml\.new is written/s, 'says what is left out';
+  my $new = $dir->child('umi.yml.new');
+  is $new->stat->mode & 0777, 0600, 'only the owner can read it';
+  my $c = Umi::Config->load($new);
+  is_deeply [ $c->errors, $c->warnings, $c->renamed ], [], 'nothing to say about it';
+  is_deeply $c->hash, $want, 'the same configuration';
+  is_deeply [ grep { Umi::Config::same( @$_[1, 2] ) } $c->changed ], [], 'no value is equal to its default';
+  like $new->slurp, qr/^    # root accounts\n    acc_root:\n/m, 'it has the descriptions';
+  open my $err, '>&', \*STDERR; open STDERR, '>', '/dev/null';
+  is ( ( run( convert => $file ) )[1], 1, 'it is not written twice' );
+  $file->spew("ldap: 1\n"); $new->remove;
+  is ( ( run( convert => $file ) )[1], 1, 'errors in the file' );
+  open STDERR, '>&', $err;
+  ok ! -e $new, '... nothing written';
+};
+
 subtest 'errors' => sub {
-  foreach ( [ qr/^    acc_root: .*\n/m, '',       qr/: ldap\.base\.acc_root: is mandatory and not set$/, 'mandatory' ],
+  foreach ( [ qr/^    acc_root:\n      base: .*\n/m, "    acc_root:\n", qr/: ldap\.object\.acc_root\.base: is mandatory and not set$/, 'mandatory' ],
 	    [ qr/expiration: 86400/, 'expiration: 1 day', qr/^:\d+: session\.expiration: must be a number$/, 'number' ],
 	    [ qr/secure: 0 /, 'secure: nope ',    qr/^:\d+: session\.secure: must be yes or no/,           'bool' ],
 	    [ qr/(    block:\n.*?role:)\n\s+- admin\n\s+- coadmin/s, "    block:\n      role: [admin, coadmin]",
@@ -125,7 +206,7 @@ subtest 'umi-config' => sub {
   my $file = $dir->child('umi.yml')->spew( $good =~ s/^      act: modal\n(.*?)(?=^    clone:)/      act: modal\n      class: disabled\n/msr );
   my ($out, $rc) = run( check => $file );
   is $rc, 0, 'check: no errors';
-  like $out, qr/: 0 errors, 0 warnings$/, '... count';
+  like $out, qr/: 0 errors, 0 warnings, 0 old names$/, '... count';
   ($out, $rc) = run( diff => $file );
   like $out, qr/ui\.menu\.block\.class\n  yours:   'disabled'\n  default: ''\n/, 'diff: a changed value';
   unlike $out, qr/test-bind-pw|test-secret/, '... no secrets';
@@ -168,6 +249,7 @@ subtest 'umi-config help' => sub {
   like $out, qr/^ui\.menu\.block\.role\n    list: one of .*; default: admin, coadmin$/m, 'a section';
   like $out, qr/^ui\.menu\.ANY\.re\n/m, '... with the other keys it can have';
   unlike $out, qr/^ui\.menu\.(?:ANY\.role|clone)/m, '... and no more';
+  like ( ( run( help => 'login_delim' ) )[0], qr/^ldap\.authorizedService\.ANY\.login_delim$/m, 'below ANY, by its name' );
   is ( ( run( help => 'ldap.nope' ) )[1], 1, 'no such key' );
   ($out) = run('help');
   like $out, qr/^secrets\n.*^ui\.form_fields/ms, 'all keys';

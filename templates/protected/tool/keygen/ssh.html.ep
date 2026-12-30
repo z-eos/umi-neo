@@ -26,6 +26,8 @@
       %      ['ECDSA384 (elliptic curve, 384 bit key)' => 'ECDSA384'],
       %      ['ECDSA521 (elliptic curve, 521 bit key)' => 'ECDSA521']
       %    ];
+      % my $first = app->{cfg}->{tool}->{ssh}->{key_type};
+      % $options = [ sort { ( $b->[1] eq $first ) <=> ( $a->[1] eq $first ) } @$options ];
       %= select_field key_type => $options, id => 'keyType', class => 'custom-select form-control', onchange => 'toggleInputField()'
     </div>
   </div>

@@ -44,7 +44,7 @@ subtest 'all profiles' => sub {
   is_deeply $j->{servers}->{$jdoe}, [ map { "host$_.example.org" } 1 .. 3 ], 'servers from netgroups';
   is_deeply $j->{servers}->{$boss}, [ 'host1.example.org', 'host2.example.org' ], '... all hosts of the netgroup';
   is_deeply $j->{server_alive}->{$boss}, { 'host1.example.org' => 1, 'host2.example.org' => 0 },
-    '... and which exist under ldap.base.machines';
+    '... and which exist under ldap.object.machines.base';
 
   is $j->{pgp}->{$jdoe}->{'John Doe <jdoe@example.org>'}->{keyid}, 'AAAA1111', 'PGP key by givenName and sn';
   is $j->{pgp}->{$boss}->{'Big Boss <boss@example.org>'}->{keyid}, 'BBBB2222', 'PGP key by name or mail';

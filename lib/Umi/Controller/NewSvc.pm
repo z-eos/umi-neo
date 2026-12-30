@@ -36,7 +36,7 @@ sub newsvc ($self) {
   ########################
   # RADIUS related stuff #
   ########################
-  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{rad_groups},
+  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{rad_groups}->{base},
 		  filter => '(cn=*)' };
   # $self->h_log($search_arg);
   my $search = $ldap->search( $search_arg );
@@ -46,7 +46,7 @@ sub newsvc ($self) {
   %$rad_groups = map { $_->dn => $_->exists('description') ? $_->get_value('description') : $_->get_value('cn') } $search->entries;
   # $self->h_log($rad_groups);
 
-  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{rad_profiles},
+  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{rad_profiles}->{base},
 		  filter => '(cn=*)' };
   # $self->h_log($search_arg);
   $search = $ldap->search( $search_arg );

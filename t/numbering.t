@@ -62,10 +62,10 @@ subtest 'groups: one sequence' => sub {
   tree($D, gidNumber => 10106, 26, 11102);
   is_deeply $l->next_gid, [ 11103, undef ], 'after the largest gidNumber of any posixGroup';
   is_deeply last_search(), [ search => $D, '(&(objectClass=posixGroup)(gidNumber=*))', 'sub' ],
-    '... under ldap.base.dc';
+    '... under ldap.dc';
 
   tree($D, gidNumber => 26);
-  is_deeply $l->next_gid, [ 10000, undef ], 'all below gidNumberShift: ldap.defaults.gidNumberShift';
+  is_deeply $l->next_gid, [ 10000, undef ], 'all below gidNumberShift: ldap.object.group.gidNumberShift';
 };
 
 subtest 'must_attrs' => sub {

@@ -74,9 +74,9 @@ The icon of a service is not here but in ldap.authorizedService.*.icon.
 I<$entry> is a L<Net::LDAP::Entry>. I<%x> is what can not be seen from
 it:
 
-  people        ldap.base.acc_root
+  people        ldap.object.acc_root.base
   accesslog     ldap.accesslog
-  blocked_gid   ldap.defaults.group.blocked.gidnumber
+  blocked_gid   ldap.object.acc_root.group.blocked.gidnumber
   now           current time, UTC, YYYYmmddHHMMSS
   blocked       true if its root account is blocked
   wrong_ca      sub ($certificate), true if the certificate is not from
@@ -103,7 +103,7 @@ that is an empty section, C<{}>, is never shown. I<$kind> is
 the one of L</look>, I<%menu> is C<ui.menu>, I<%x>:
 
   role          role of the user
-  project       ldap.base.project
+  project       ldap.object.project.base
 
 These keys of an item decide whether it is shown, each one can be left
 out:

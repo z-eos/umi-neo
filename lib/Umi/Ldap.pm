@@ -46,7 +46,7 @@ our $READ_ONLY = 0;
   $ldap = Umi::Ldap->new($app, $uid, $pwd [, $uid_is_dn]);
 
 Connect to the configured server and bind as I<$uid>. I<$uid> is a
-bare C<uid> placed under C<ldap.base.acc_root>, or a full DN if
+bare C<uid> placed under C<ldap.object.acc_root.base>, or a full DN if
 I<$uid_is_dn> is 1.
 
 If C<ldap.conn.start_tls> is present in the config, STARTTLS is
@@ -90,9 +90,10 @@ sub new {
   #                                            #
   ##############################################
 
+  my $options = $cf->{conn}->{options} // {};
   my $ldap = Net::LDAP->new( $cf->{conn}->{host},
+			     ( map { ( $_ => $options->{$_} ) } grep { defined $options->{$_} } qw( debug keepalive timeout ) ),
 			     async => 1,
-			     debug => 0,
 			     raw => qr/(?i:^jpegPhoto|;binary)/
 			   );
   if ( ! defined $ldap ) {
@@ -102,7 +103,7 @@ sub new {
 
   my $dn = $self->{uid_is_dn}
     ? $self->{uid}
-    : sprintf("uid=%s,%s", escape_dn_value($self->{uid}), $cf->{base}->{acc_root});
+    : sprintf("uid=%s,%s", escape_dn_value($self->{uid}), $cf->{object}->{acc_root}->{base});
 
   my $m;
   # STARTTLS is mandatory once ldap.conn.start_tls is present in the
@@ -234,13 +235,13 @@ sub search {
   my $cf = $self->{app}->{cfg}->{ldap};
   my $o =
     {
-     base      => $a->{base}      // $cf->{base}->{dc},
-     attrs     => $a->{attrs}     // $cf->{defaults}->{attrs},
-     deref     => $a->{deref}     // $cf->{defaults}->{deref}     // 'never',
-     filter    => $a->{filter}    // $cf->{defaults}->{filter}    // '(objectClass=*)',
-     scope     => $a->{scope}     // $cf->{defaults}->{scope}     // 'sub',
-     sizelimit => $a->{sizelimit} // $cf->{defaults}->{sizelimit} // 0,
-     timelimit => $a->{timelimit} // $cf->{defaults}->{timelimit} // 0,
+     base      => $a->{base}      // $cf->{dc},
+     attrs     => $a->{attrs}     // $cf->{action}->{search}->{attrs},
+     deref     => $a->{deref}     // $cf->{action}->{search}->{deref},
+     filter    => $a->{filter}    // $cf->{action}->{search}->{filter},
+     scope     => $a->{scope}     // $cf->{action}->{search}->{scope},
+     sizelimit => $a->{sizelimit} // $cf->{action}->{search}->{sizelimit},
+     timelimit => $a->{timelimit} // $cf->{action}->{search}->{timelimit},
      # attributes not to decode, instead of those set in new()
      ( defined $a->{raw} ? ( raw => $a->{raw} ) : () ),
     };
@@ -626,7 +627,7 @@ sub compare {
 
 =head2 get_contextCSN
 
-get current contextCSN of top most object $self->{app}->{cfg}->{ldap}->{base}->{dc}
+get current contextCSN of top most object $self->{app}->{cfg}->{ldap}->{dc}
 
 returns the number of seconds since the Epoch, UTC, or undef if it can
 not be read
@@ -635,7 +636,7 @@ not be read
 
 sub get_contextCSN ($self) {
   my $res;
-  my $search_arg = { base   => $self->{app}->{cfg}->{ldap}->{base}->{dc},
+  my $search_arg = { base   => $self->{app}->{cfg}->{ldap}->{dc},
 		     scope  => 'base',
 		     attrs  => [ 'contextCSN' ], };
   my $mesg = $self->search( $search_arg );
@@ -697,7 +698,7 @@ The largest numeric value of I<$attr> among the entries found.
 Values are compared as numbers; values that are not whole numbers are
 skipped.
 
-  base     default ldap.base.acc_root
+  base     default ldap.object.acc_root.base
   filter   default (uid=*)
   attr     default uidNumber
   scope    default one
@@ -711,7 +712,7 @@ C<[ undef, $err ]>: a partial result can not give the maximum.
 sub last_num {
   my ($self, $base, $filter, $attr, $scope) = @_;
   $attr //= 'uidNumber';
-  my $search_arg = { base   => $base   // $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+  my $search_arg = { base   => $base   // $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		     filter => $filter // '(uid=*)',
 		     scope  => $scope  // 'one',
 		     attrs  => [ $attr ], };
@@ -744,8 +745,8 @@ sub last_num {
 The number for a new entry: L</last_num> plus one, but not less than
 I<$shift>. Arguments as for L</last_num>.
 
-  shift    default ldap.defaults.uidNumberShift, or
-           ldap.defaults.gidNumberShift when attr is gidNumber;
+  shift    default ldap.object.acc_root.uidNumberShift, or
+           ldap.object.group.gidNumberShift when attr is gidNumber;
            10000 if not configured
 
 Returns C<[ $num, undef ]>, or C<[ undef, $err ]> as last_num does.
@@ -756,8 +757,8 @@ Two requests at the same time can get the same number.
 sub next_num {
   my ($self, $base, $filter, $attr, $scope, $shift) = @_;
   $attr //= 'uidNumber';
-  $shift //= $self->{app}->{cfg}->{ldap}->{defaults}->{ $attr eq 'gidNumber' ? 'gidNumberShift' : 'uidNumberShift' }
-    // 10000;
+  $shift //= $self->{app}->{cfg}->{ldap}->{object}->{ $attr eq 'gidNumber' ? 'group' : 'acc_root' }
+    ->{ $attr eq 'gidNumber' ? 'gidNumberShift' : 'uidNumberShift' };
 
   my ($last, $err) = @{ $self->last_num($base, $filter, $attr, $scope) };
   return [ undef, $err ] if defined $err;
@@ -769,14 +770,14 @@ sub next_num {
   ($gid, $err) = @{ $ldap->next_gid };
 
 The gidNumber for a new group. All groups share one sequence: the
-largest gidNumber of any posixGroup under ldap.base.dc plus one, not
-less than ldap.defaults.gidNumberShift. See L</next_num>.
+largest gidNumber of any posixGroup under ldap.dc plus one, not
+less than ldap.object.group.gidNumberShift. See L</next_num>.
 
 =cut
 
 sub next_gid {
   my ($self) = @_;
-  return $self->next_num($self->{app}->{cfg}->{ldap}->{base}->{dc},
+  return $self->next_num($self->{app}->{cfg}->{ldap}->{dc},
 			 '(&(objectClass=posixGroup)(gidNumber=*))',
 			 'gidNumber', 'sub');
 }
@@ -793,7 +794,7 @@ than its uidNumberShift.
   accounts         last_num_filter, or
                    (&(authorizedService=SERVICE@*)(uidNumber=*)):
                    under every SERVICE@* service branch of
-                   ldap.base.acc_root
+                   ldap.object.acc_root.base
   uidNumberShift   required
 
 Returns C<[ undef, $err ]> when the service has no uidNumberShift, or
@@ -885,7 +886,7 @@ sub check_services {
 
   ($role, $err) = @{ $ldap->get_role($uid) };
 
-Look up the role group (under C<ldap.base.system_role>) that has
+Look up the role group (under C<ldap.object.system_role.base>) that has
 I<$uid> as C<memberUid>.
 
   one role        [ $cn,   undef ]
@@ -900,7 +901,7 @@ sub get_role {
   my ($self, $uid) = @_;
   return [ undef, undef ] unless defined $uid;
 
-  my $search_arg = { base   => $self->{app}->{cfg}->{ldap}->{base}->{system_role},
+  my $search_arg = { base   => $self->{app}->{cfg}->{ldap}->{object}->{system_role}->{base},
 		     filter => sprintf('(memberUid=%s)', escape_filter_value($uid)),
 		     attrs  => [ 'cn' ], };
   my $msg = $self->search( $search_arg );
@@ -979,7 +980,7 @@ sub all_hosts {
     ####################################
     # collecting domains from machines #
     ####################################
-    $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{machines},
+    $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{machines}->{base},
 		    scope => 'one', attrs => [qw(cn associatedDomain)] };
     # $self->{app}->h_log( $search_arg );
     $mesg = $self->search( $search_arg );
@@ -1002,7 +1003,7 @@ sub all_hosts {
     #####################################
     # collecting domains from netgroups #
     #####################################
-    $search_arg = { base => 'ou=access,' . $self->{app}->{cfg}->{ldap}->{base}->{netgroup},
+    $search_arg = { base => 'ou=access,' . $self->{app}->{cfg}->{ldap}->{object}->{netgroup}->{base},
 		    filter => '(nisNetgroupTriple=*)',
 		    scope => 'one',
 		    attrs => [qw(cn nisNetgroupTriple)] };
@@ -1026,7 +1027,7 @@ sub all_hosts {
     ####################################
     # collecting domains from projects #
     ####################################
-    $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{project},
+    $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{project}->{base},
 		    scope => 'one',
 		    filter => '(cn=*)',
 		    attrs => ['associatedDomain'] };
@@ -1049,7 +1050,7 @@ sub all_hosts {
 
     ### !!! WARNING: this query is VERY HEAVY, we need manage that somehow ... !!!
 
-    $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_svc_common},
+    $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		    ### filter => '(&(authorizedService=*@*)(|(objectClass=inetOrgPerson)(objectClass=uidObject)(objectClass=umiOvpnCfg)(objectClass=umiUserCertificate)))',
 		    filter => '(associatedDomain=*)',
 		    attrs => ['associatedDomain'] };
@@ -1092,14 +1093,14 @@ sub all_hosts {
 
   ($groups, $err) = $ldap->all_groups;
 
-The names of all groups under ldap.base.group. I<$err> as for
+The names of all groups under ldap.object.group.base. I<$err> as for
 L</all_hosts>.
 
 =cut
 
 sub all_groups ($self) {
   my ($search_arg, $mesg, $res, $err);
-  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{group}, attrs => ['cn'] };
+  $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{group}->{base}, attrs => ['cn'] };
   $mesg = $self->search( $search_arg );
   if ( $mesg->code && $mesg->code != 32 ) {
     $self->{app}->h_log( $self->{app}->h_ldap_err($mesg, $search_arg) );
@@ -1132,33 +1133,33 @@ sub all_users {
 	    };
   my $o = {
 	   root => {
-		    base   => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+		    base   => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		    filter => sprintf("(&(uid=*)(!(gidNumber=%s))(!(objectClass=authorizedServiceObject)))",
-				      $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber}),
+				      $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber}),
 		    scope  => 'sub',
 		    attrs  => [qw(givenName sn uid)]
 		   },
 	   root_and_ssh => {
-			    base   => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+			    base   => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 			    filter => sprintf("(|(&(uid=*)(!(gidNumber=%s))(!(objectClass=authorizedServiceObject)))(&(objectClass=posixAccount)(authorizedService=ssh-acc@*)))",
-					      $self->{app}->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber}),
+					      $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber}),
 			    scope  => 'sub',
 			    attrs  => [qw(givenName sn uid)]
 			},
 	   ssh => {
-		   base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+		   base => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		   filter => "(&(objectClass=posixAccount)(authorizedService=ssh-acc@*))",
 		   scope => 'sub',
 		   attrs => [qw(givenName sn uid)]
 		  },
 	   web => {
-		   base => $self->{app}->{cfg}->{ldap}->{base}->{people},
+		   base => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		   filter => "(&(objectClass=uidObject)(authorizedService=web@*))",
 		   scope => 'sub',
 		   attrs => ['uid']
 		  },
 	   svc => {
-		   base => $self->{app}->{cfg}->{ldap}->{base}->{people},
+		   base => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		   filter => sprintf('(&(authorizedService=%s)%s)',
 				     $arg->{svc}->{as},
 				     $arg->{svc}->{rest}),

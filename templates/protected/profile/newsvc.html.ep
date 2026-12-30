@@ -127,11 +127,7 @@
 	</div>
       </div>
     % } else {
-      % my $ph = exists app->{cfg}->{ui}->{form_fields}->{$fld}->{ph} && app->{cfg}->{ui}->{form_fields}->{$fld}->{ph} ne '' ?
-      %            app->{cfg}->{ui}->{form_fields}->{$fld}->{ph} :
-      %            exists app->{cfg}->{ldap}->{defaults}->{attr}->{$fld}->{val} ?
-      %              app->{cfg}->{ldap}->{defaults}->{attr}->{$fld}->{val} :
-      %              '';
+      % my $ph = app->{cfg}->{ui}->{form_fields}->{$fld}->{ph} // '';
 
       %# $ph .= lc sprintf('%s.%s', $root->get_value('givenName'), $root->get_value('sn')) if $fld eq 'homeDirectory' || $fld eq 'login';
       % $ph .= $root->get_value('uid') if $fld eq 'homeDirectory' || $fld eq 'login';

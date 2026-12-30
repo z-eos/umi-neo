@@ -10,7 +10,7 @@
   %= csrf_field
   <div class="input-group mb-3">
     <span class="input-group-text">Key Type</span>
-    %= select_field key_type => ['eddsa', 'RSA'], id => 'key_type', class => 'form-select'
+    %= select_field key_type => [ sort { ( $b eq app->{cfg}->{tool}->{gpg}->{key_type} ) <=> ( $a eq app->{cfg}->{tool}->{gpg}->{key_type} ) } 'eddsa', 'RSA' ], id => 'key_type', class => 'form-select'
   </div>
 
   <div class="form-check">

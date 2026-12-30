@@ -43,7 +43,7 @@ use Data::Printer {
 		}],
   };
 
-our $VERSION = '0.23.21';
+our $VERSION = '0.23.22';
 
 has 'cfg' => sub { {} };
 
@@ -380,6 +380,9 @@ sub _startup_config ($self) {
   my $own = delete $self->config->{config_override} ? { %{$self->config} } : undef;
   my $c   = Umi::Config->load( $self->home->child('conf/umi.yml'), $own );
   $self->log->warn("Umi: $_") foreach $c->warnings;
+  if ( my @old = $c->renamed ) {
+    $self->log->warn( sprintf 'Umi: %d keys of conf/umi.yml have old names, see script/umi-config check and convert', scalar @old );
+  }
   if ( my @errors = $c->errors ) {
     $self->log->fatal("Umi: $_") foreach @errors;
     die "Umi: refusing to start, see script/umi-config check:\n" . join('', map { "  $_\n" } @errors);
@@ -412,14 +415,15 @@ between them. Upper and lower case are the same.
   UMI_CFG_debug__level=1                   debug.level
   UMI_CFG_DEBUG__LOG_LEVEL=info            debug.log_level
   UMI_CFG_ldap__conn__host=ldap.foobar     ldap.conn.host
-  UMI_CFG_ldap__defaults__uidnumbershift=N ldap.defaults.uidNumberShift
+  UMI_CFG_ldap__conn__options__timeout=9   ldap.conn.options.timeout
 
 Only a single value that is in the file or has a default can be set. A
 variable that names a branch (C<UMI_CFG_DEBUG>), a list, or any other
 key, or has a value of the wrong type, is ignored, with a warning in the
 log. The log has the name of the variable only: the value may be a
 password. The file has to be without errors by itself, a mandatory key
-can not be left to a variable.
+can not be left to a variable. A name of the hierarchy before 0.23.22
+still works.
 
 A shell can not assign to a name with C<-> in it, as for a key like
 C<ssh-acc>; env(1) can:
@@ -439,7 +443,9 @@ passwords too; in the file they are safer.
 sub _remap_env ($self, $c) {
   foreach my $env ( sort grep { /^UMI_CFG_/ } keys %ENV ) {
     my ($at, $leaf, $why, @path) = ($self->cfg);
-    foreach my $name ( split /__/, substr($env, length 'UMI_CFG_'), -1 ) {
+    my @name = split /__/, substr($env, length 'UMI_CFG_'), -1;
+    if ( my @new = $c->new_path(@name) ) { @name = @new }
+    foreach my $name ( @name ) {
       $at = $at->{$leaf} if defined $leaf;
       # the name as it is, or the only one that differs in case
       my @key = ref $at ne 'HASH' ? () : exists $at->{$name} ? $name : grep { lc eq lc $name } keys %$at;

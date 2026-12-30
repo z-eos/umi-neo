@@ -218,9 +218,9 @@
 
 		  % } elsif ( $attr eq 'gidNumber' )
 		  % {
-		    <a href="/search/common?search_filter=(gidNumber=<%= $attr_val %>)&search_base_case=<%= app->{cfg}->{ldap}->{base}->{group} %>"
+		    <a href="/search/common?search_filter=(gidNumber=<%= $attr_val %>)&search_base_case=<%= app->{cfg}->{ldap}->{object}->{group}->{base} %>"
 		       class="btn btn-link btn-sm px-0<%= ' text-danger fw-bold'
-						      if $attr_val eq app->{cfg}->{ldap}->{defaults}->{group}->{blocked}->{gidnumber} %>"
+						      if $attr_val eq app->{cfg}->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber} %>"
 		    >
 		      <%= h_subst_attr_value 'groups', $attr_val, { groups => $groups }, 'gr.num.' %>
 		    </a>

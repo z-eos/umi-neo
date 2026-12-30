@@ -61,7 +61,7 @@ subtest 'next_num' => sub {
   is_deeply $l->next_num, [ 10002, undef ], 'last + 1';
 
   tree($P, uidNumber => 500);
-  is_deeply $l->next_num, [ 10000, undef ], 'below uidNumberShift: ldap.defaults.uidNumberShift';
+  is_deeply $l->next_num, [ 10000, undef ], 'below uidNumberShift: ldap.object.acc_root.uidNumberShift';
 
   tree($P, 'uidNumber');
   is_deeply $l->next_num, [ 10000, undef ], 'nothing found: uidNumberShift';
@@ -70,14 +70,10 @@ subtest 'next_num' => sub {
   is_deeply $l->next_num(undef, undef, undef, undef, 30000), [ 30000, undef ], 'shift argument (a service uidNumberShift)';
   is_deeply $l->next_num(undef, undef, undef, undef, 100),   [ 20006, undef ], 'shift argument below last';
 
-  my $d = $t->app->{cfg}->{ldap}->{defaults};
-  local $d->{gidNumberShift} = 50000;
+  my $d = $t->app->{cfg}->{ldap}->{object};
+  local $d->{group}->{gidNumberShift} = 50000;
   tree($G, gidNumber => 10);
-  is_deeply $l->next_num($G, '(cn=*)', 'gidNumber'), [ 50000, undef ], 'gidNumber: ldap.defaults.gidNumberShift';
-
-  delete local $d->{uidNumberShift};
-  tree($P, uidNumber => 3);
-  is_deeply $l->next_num, [ 10000, undef ], 'not configured: 10000';
+  is_deeply $l->next_num($G, '(cn=*)', 'gidNumber'), [ 50000, undef ], 'gidNumber: ldap.object.group.gidNumberShift';
 
   $S->{fail} = qr/^ou=People,/;
   my ($n, $err) = @{$l->next_num};
@@ -91,7 +87,7 @@ subtest 'new group' => sub {
   my $tok = $t->tx->res->dom->at('meta[name="csrf-token"]')->{content};
 
   fake_ldap->reset;
-  tree($D, gidNumber => 9999, 10001);	# every posixGroup under ldap.base.dc
+  tree($D, gidNumber => 9999, 10001);	# every posixGroup under ldap.dc
   $t->post_ok('/group/new' => form => { cn => 'devs', csrf_token => $tok })->status_is(200);
   my $add = fake_ldap->calls('add');
   is scalar @$add, 1, 'added';

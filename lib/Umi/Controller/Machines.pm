@@ -190,7 +190,7 @@ sub create_or_update ($self) {
   $self->log->warn(sprintf('host %s: fields not known, or of the wrong kind: %s', $data->{hostname}, join(', ', sort keys %unknown)))
     if %unknown;
 
-  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{machines},
+  my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{machines}->{base},
 		     filter => sprintf("(cn=%s)", escape_filter_value($data->{hostname})),
 		     attrs => [qw(
 				   associatedDomain
@@ -218,7 +218,7 @@ sub create_or_update ($self) {
   $self->h_log($search->error);
 
   my ($msg, $diff, $add, $delete, $replace, $changes, $e_orig, $e_tmp);
-  my $dn = sprintf("cn=%s,%s", escape_dn_value($data->{hostname}), $self->{app}->{cfg}->{ldap}->{base}->{machines});
+  my $dn = sprintf("cn=%s,%s", escape_dn_value($data->{hostname}), $self->{app}->{cfg}->{ldap}->{object}->{machines}->{base});
   if ($search->count) {
     foreach ($search->entry->attributes) {
       next if $_ eq $self->h_get_rdn($dn);
@@ -262,7 +262,7 @@ sub create_or_update ($self) {
   } else {
 
     $host_data->{description} = \@unknown if @unknown;
-    $host_data->{objectClass} = $self->{app}->{cfg}->{ldap}->{objectClass}->{machines};
+    $host_data->{objectClass} = $self->{app}->{cfg}->{ldap}->{object}->{machines}->{objectClass};
     $host_data->{cn} = $data->{hostname};
     $host_data->{uid} = $data->{hostname};
     $msg = $ldap->add($dn, $host_data);

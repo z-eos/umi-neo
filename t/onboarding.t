@@ -106,7 +106,7 @@ subtest 'service account refused' => sub {
   is scalar( () = $t->tx->res->body =~ /BEGIN PGP MESSAGE/g ), 4, 'no password for it';
 };
 
-# ui.onboarding.services for one onboarding
+# onboarding.services for one onboarding
 sub services ($services, $code) {
   my $c = $t->app->cfg->{ui}->{onboarding};
   local $c->{services} = $services;
@@ -160,7 +160,7 @@ subtest 'SSH key goes to all ssh-acc accounts found (B21)' => sub {
   branch( 'ssh-acc@.a.org', plain => {}, robot => {} );
   branch( 'ssh-acc@.b.org', other => {},
 	  gone => { userPassword => '{!}{SSHA}x' },
-	  off  => { gidNumber => $t->app->cfg->{ldap}->{defaults}->{group}->{blocked}->{gidnumber} } );
+	  off  => { gidNumber => $t->app->cfg->{ldap}->{object}->{acc_root}->{group}->{blocked}->{gidnumber} } );
   services( $ssh, sub { onboard() } );
   my @m = grep { $_->[0] eq 'modify' && $_->[1] ne $ME } @{ writes() };
   is_deeply [ sort map { $_->[1] } @m ],

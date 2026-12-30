@@ -27,7 +27,7 @@ if there was nothing (status 502, or 404 for no such entry).
 =cut
 
 sub obj ($self) {
-  my $base  = $self->param('base') || $self->{app}->{cfg}->{ldap}->{base}->{dc};
+  my $base  = $self->param('base') || $self->{app}->{cfg}->{ldap}->{dc};
   my $whole = ( $self->param('scope') // '' ) eq 'sub';
 
   my $search_arg = { base      => $base,
@@ -94,7 +94,7 @@ sub ipa ($self) {
   my $ipam = Umi::Ipam->new;
 
   # ipHostNumber has no SUBSTR rule, so ask for all and compare here
-  my $search_arg = { base      => $self->{app}->{cfg}->{ldap}->{base}->{dc},
+  my $search_arg = { base      => $self->{app}->{cfg}->{ldap}->{dc},
 		     filter    => sprintf('(|%s)', join '', map { "($_=*)" } @Umi::Ipam::ATTRS),
 		     sizelimit => 0,
 		     attrs     => [ @Umi::Ipam::ATTRS ] };

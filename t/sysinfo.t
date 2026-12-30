@@ -24,7 +24,7 @@ subtest 'h_cfg_redacted' => sub {
   is $r->{jwt}->{secret}, '***', 'jwt secret';
   is $r->{tool}->{pwdgen}->{sha}->{salt}, '***', 'password salt';
   is ref $r->{ui}, ref $cfg->{ui}, 'other branches kept';
-  is $r->{ldap}->{base}->{dc}, $cfg->{ldap}->{base}->{dc}, 'other values kept';
+  is $r->{ldap}->{dc}, $cfg->{ldap}->{dc}, 'other values kept';
 
   my $d = $t->app->build_controller->h_cfg_redacted({
     a => { password => { act => '/tool/pwdgen' }, api_key => 'k', userPassword => '%uid%' },

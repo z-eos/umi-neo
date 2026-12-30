@@ -22,6 +22,7 @@ default; with an error in the file Umi does not start
 #> script/umi-config check                # errors and unknown keys
 #> script/umi-config diff                 # what differs from the defaults
 #> script/umi-config diff -m              # keys not in the file, with their defaults
+#> script/umi-config convert              # write umi.yml.new with the present key names
 #> script/umi-config help KEY             # what a key means, its type and default
 #> script/umi-config default              # a complete file with all defaults
 ```

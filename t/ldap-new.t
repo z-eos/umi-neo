@@ -19,6 +19,19 @@ my $tls = Test::Umi->new(config => sub {
 
 sub fresh { fake_ldap->reset }
 
+subtest 'ldap.conn.options' => sub {
+  my @args;
+  no warnings 'redefine';
+  my $new = \&Net::LDAP::new;
+  local *Net::LDAP::new = sub { @args = @_; goto &$new };
+  local $app->cfg->{ldap}->{conn}->{options} = { timeout => 7, keepalive => 1 };
+  fresh;
+  isa_ok( Umi::Ldap->new($app, 'jdoe', 'secret'), 'Umi::Ldap' );
+  my %o = @args[2 .. $#args];
+  is_deeply [ @o{qw( timeout keepalive async )} ], [ 7, 1, 1 ], 'given to Net::LDAP';
+  ok ! exists $o{debug}, '... only those that are set';
+};
+
 subtest 'bind' => sub {
   fresh;
   my $l = Umi::Ldap->new($app, 'jdoe', 'secret');

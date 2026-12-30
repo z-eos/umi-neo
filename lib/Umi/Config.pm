@@ -7,6 +7,7 @@ use Mojo::Base -strict, -signatures;
 use parent 'Config::Parser';
 
 use CPAN::Meta::YAML;
+use Encode qw( encode );
 use Storable qw( dclone );
 use Text::Locus;
 
@@ -77,7 +78,7 @@ neighbours have the same key.
 
 A list (C<[]>) or a section (C<{}>) in F<umi.yml> that is empty stays
 empty, it gets no defaults. A key without a value is as if it were
-absent.
+absent; a section without defaults, as start_tls, is there and empty.
 
 =head1 METHODS
 
@@ -95,7 +96,10 @@ The list of errors, as texts in the order of lines.
 
 =head2 warnings
 
-The same for warnings. A text is C<FILE:LINE: KEY: what is wrong>.
+=head2 renamed
+
+The same for warnings, and for keys with a name of the old hierarchy:
+they still work, L</load> moves them. A text is C<FILE:LINE: KEY: what is wrong>.
 No text contains a value from the file, it may be a password.
 
 Errors: a mandatory key is not set or still C<CHANGE-ME>, a value of the
@@ -106,6 +110,22 @@ defined, that is, one that no code reads, and a key that is there twice.
 
 The configuration as a hash: the file, with defaults for what is not in
 it. Keys that are not defined are kept.
+
+=head2 new_path
+
+  @path = Umi::Config->new_path(@old);
+
+The present path of a key of the old hierarchy, whatever its case. Empty,
+if the key has not moved.
+
+=head2 convert
+
+  $yaml = $c->convert;
+
+The file as a new one: with the present names, the comments of the
+definition, and without the keys that are equal to their default or not
+defined. The hashes of both are the same, but for keys that are not
+defined; dies if they are not. There must be no L</errors>.
 
 =head2 missing
 
@@ -158,15 +178,17 @@ at all places. Empty, if there is no such key.
 
 use constant TODO_VALUE => 'CHANGE-ME';
 
-sub load ($class, $file, $data = undef) {
+sub load ($class, $file, $data = undef, $fh = undef) {
   local $.;	# or each later message of Perl has "<DATA> line N" in it
   my $self = $class->new;
   _named( $self->lexicon );
-  $self->{umi} = { file => $file, note => [], empty => [] };
+  $self->{umi} = { file => $file, note => [], empty => [], unknown => [] };
   if ( $data ) {
+    $data = dclone $data;
+    $self->_move($data);
     $self->_add( $data, $self->lexicon );
     $self->commit;
-  } elsif ( $self->parse($file) ) {
+  } elsif ( $self->parse( $file, fh => $fh ) ) {
     $self->commit;
   }
   return $self;
@@ -185,6 +207,7 @@ sub _named ($lex) {
 
 sub errors   ($self) { return $self->_notes('error') }
 sub warnings ($self) { return $self->_notes('warning') }
+sub renamed  ($self) { return $self->_notes('renamed') }
 
 sub hash ($self) {
   my $hash = dclone $self->as_hash;
@@ -286,6 +309,7 @@ sub parse ($self, $file, %o) {
     return 0;
   }
   $self->{umi}->{line} = $lines;
+  $self->_move( $data->[0] );
   $self->_add( $data->[0], $self->lexicon );
   return 1;
 }
@@ -328,10 +352,14 @@ sub _add ($self, $d, $lex, @path) {
       my $like = _like( $k, grep { $_ ne '*' } keys %$lex );
       $self->_note( warning => $line->{$key}, "$key: is unknown, Umi does not read it"
 		    . ( defined $like ? ", did you mean $like?" : '' ) );
+      push @{$self->{umi}->{unknown}}, [@key];
       # Config::AST can not have a key 0
       $self->set( @key, $v ) if $k;
       next;
     }
+    # start_tls: without keys below it has to be noticed, it is not absent
+    $v = {} if $x->{section} && ! _defaults( $x->{section} )
+      && ( ! defined $v || ref $v eq 'HASH' && ! grep { defined } values %$v );
     next unless defined $v;
 
     if ( $x->{free} ) {
@@ -351,6 +379,151 @@ sub _add ($self, $d, $lex, @path) {
       $self->_value( \@key, $x, $v );
     }
   }
+}
+
+# is there any default in a section, for a key with a fixed name
+sub _defaults ($lex) {
+  foreach my $k ( grep { $_ ne '*' } keys %$lex ) {
+    my $x = $lex->{$k};
+    return 1 if exists $x->{default} || $x->{section} && _defaults( $x->{section} );
+  }
+  return 0;
+}
+
+# keys of the old hierarchy (before R29) and where they are now; "=": one
+# key that was there twice; * is any name. The order counts
+my @MOVED = map { my ($old, $same, $new) = /^(\S+) (=?)>? *(\S+)$/; [ [ split /\./, $old ], [ split /\./, $new ], $same ] } (
+  'ldap.base.dc > ldap.dc',
+  ( map { "ldap.base.$_ = ldap.object.acc_root.base" } qw( people acc_svc_common acc_svc_branch ) ),
+  'ldap.base.* > ldap.object.*.base',
+  'ldap.objectClass.* > ldap.object.*.objectClass',
+  'ldap.defaults.group > ldap.object.acc_root.group',
+  'ldap.defaults.uidNumberShift > ldap.object.acc_root.uidNumberShift',
+  'ldap.defaults.gidNumberShift > ldap.object.group.gidNumberShift',
+  'ldap.defaults.rdn > ldap.object.acc_svc_common.rdn',
+  'ldap.defaults.attr.jpegPhoto > ldap.object.acc_root.jpegPhoto',
+  'ldap.defaults.attr.gidNumber.onboarding = ldap.object.acc_root.group.onboardee.gidnumber',
+  'ldap.defaults.attr.*.val > ui.form_fields.*.ph',
+  'ldap.defaults.ldif > tool.ldif',
+  ( map { "ldap.defaults.$_ > ldap.action.search.$_" } qw( attrs deref filter scope sizelimit timelimit ) ),
+  ( map { "ldap.conn.management.healthcheck_$_ > ldap.conn.management.healthcheck.$_" } qw( dn attr value ) ),
+  'ui.onboarding > onboarding',
+  'ui.project.team.roles > ldap.object.project.role',
+);
+
+# the new path of an old one, () if it has not moved
+sub new_path ($class, @path) {
+  foreach ( @MOVED ) {
+    my ($old, $new) = @$_;
+    next if @path < @$old || grep { $old->[$_] ne '*' && lc $old->[$_] ne lc $path[$_] } 0 .. $#$old;
+    my ($name) = map { $path[$_] } grep { $old->[$_] eq '*' } 0 .. $#$old;
+    return ( ( map { $_ eq '*' ? $name : $_ } @$new ), @path[ @$old .. $#path ] );
+  }
+  return;
+}
+
+# the hash that holds the last key of a path; undef if there is none.
+# With $make missing ones are made
+sub _parent ($data, $path, $make = 0) {
+  foreach ( @$path[ 0 .. $#$path - 1 ] ) {
+    $data->{$_} //= {} if $make;
+    $data = $data->{$_};
+    return unless ref $data eq 'HASH';
+  }
+  return $data;
+}
+
+# move the keys of the old hierarchy in %$data to where they are now
+sub _move ($self, $data) {
+  my $line = $self->{umi}->{line} //= {};
+  my $note = sub ($kind, $key, $text) { $self->_note( $kind => $line->{$key}, "$key: $text" ) };
+  my $ldap = ref $data->{ldap} eq 'HASH' ? $data->{ldap} : {};
+  my $is_old = grep { exists $ldap->{$_} } qw( base objectClass defaults );
+
+  # login_delim was read by no code; delim_mandatory meant @
+  my $svcs = ref $ldap->{authorizedService} eq 'HASH' ? $ldap->{authorizedService} : {};
+  foreach my $svc ( sort keys %$svcs ) {
+    my $sc = $svcs->{$svc};
+    next unless ref $sc eq 'HASH';
+    my $key = "ldap.authorizedService.$svc";
+    if ( exists $sc->{delim_mandatory} ) {
+      my $on = ( delete $sc->{delim_mandatory} // '' ) =~ /^(?:1|yes|true|on|t)\z/i;
+      delete $sc->{login_delim};
+      $sc->{login_delim} = '@' if $on;
+      $note->( renamed => "$key.delim_mandatory", $on ? "is now login_delim: '\@'" : 'is gone: a service without login_delim' );
+    } elsif ( $is_old && exists $sc->{login_delim} ) {
+      delete $sc->{login_delim};
+      $note->( renamed => "$key.login_delim", 'is ignored, as before; with the new names it would count' );
+    }
+  }
+
+  # an empty placeholder gave way to ldap.defaults.attr.X.val
+  my $ff = _parent( $data, [qw( ui form_fields x )] );
+  if ( $is_old && $ff ) {
+    foreach ( grep { ref $ff->{$_} eq 'HASH' && defined $ff->{$_}->{ph} && $ff->{$_}->{ph} eq '' } keys %$ff ) {
+      delete $ff->{$_}->{ph} if /^(?:homeDirectory|loginShell)\z/ || ref( _parent( $data, [ qw( ldap defaults attr ), $_, 'val' ] ) );
+    }
+  }
+
+  foreach my $twice ( '', '=' ) {
+    foreach ( @MOVED ) {
+      my ($old, $new, $same) = @$_;
+      next if $same ne $twice;
+      my ($star) = grep { $old->[$_] eq '*' } 0 .. $#$old;
+      my $above = defined $star ? _parent( $data, [ @$old[ 0 .. $star ] ] ) : undef;
+      foreach my $name ( ! defined $star ? '' : $above ? sort keys %$above : () ) {
+	my @from = map { $_ eq '*' ? $name : $_ } @$old;
+	my @to   = map { $_ eq '*' ? $name : $_ } @$new;
+	my $at   = _parent( $data, \@from );
+	next unless $at && exists $at->{$from[-1]};
+	my ($key, $now) = map { join '.', @$_ } \@from, \@to;
+	next if ! $twice && grep { "@{$_->[0]}" eq "@from" && $_->[2] } @MOVED;	# later
+	next unless $self->_known(@to);
+	my $v  = delete $at->{$from[-1]};
+	next unless defined $v;
+	my $in = _parent( $data, \@to, 1 );
+	if ( ! $in ) {
+	  $note->( error => $key, "is now $now, but there is a value above it" );
+	} elsif ( ! defined $in->{$to[-1]} ) {
+	  $in->{$to[-1]} = $v;
+	  $line->{ $now . substr( $_, length $key ) } //= $line->{$_} foreach grep { /^\Q$key\E(?:\.|\z)/ } keys %$line;
+	  $note->( renamed => $key, "is now $now" );
+	} elsif ( $twice && ! ref $v && ! ref $in->{$to[-1]} && lc $v eq lc $in->{$to[-1]} ) {
+	  $note->( renamed => $key, "is gone, $now is the same" );
+	} else {
+	  $note->( warning => $key, "is ignored, $now is used and is different" );
+	}
+      }
+    }
+  }
+
+  # what is left of the old sections
+  my $left;
+  $left = sub ($at, @path) {
+    my $v = $at->{$path[-1]};
+    if ( ref $v eq 'HASH' ) { $left->( $v, @path, $_ ) foreach sort keys %$v }
+    else                    { $self->_unknown(@path) }
+    delete $at->{$path[-1]};
+  };
+  $left->( $ldap, 'ldap', $_ ) foreach grep { exists $ldap->{$_} } qw( base objectClass defaults );
+  $left->( $data->{ui}, 'ui', 'project' ) if ref $data->{ui} eq 'HASH' && exists $data->{ui}->{project};
+  return;
+}
+
+sub _unknown ($self, @path) {
+  my $key = join '.', @path;
+  return $self->_note( warning => $self->{umi}->{line}->{$key}, "$key: is unknown, Umi does not read it" );
+}
+
+# is the path in the definition
+sub _known ($self, @path) {
+  my $lex = $self->lexicon;
+  foreach ( @path ) {
+    my $x = $lex->{$_} // $lex->{'*'} // return 0;
+    return 1 if $x->{free};
+    $lex = $x->{section} // {};
+  }
+  return 1;
 }
 
 sub _value ($self, $key, $x, $v) {
@@ -491,6 +664,98 @@ sub template ($class, $all = 0) {
   return $out =~ s/^\n//r;
 }
 
+sub convert ($self) {
+  my %def;	# path of a section, with ANY => its keys in order
+  push @{$def{ join '.', @{$_->{path}}[ 0 .. $#{$_->{path}} - 1 ] }}, $_ foreach ( ref $self )->_definition;
+  my $line = $self->{umi}->{line} // {};
+  my $hash = $self->hash;
+  foreach ( @{$self->{umi}->{unknown}} ) {
+    my $at = _parent( $hash, $_ );
+    delete $at->{$_->[-1]} if $at;
+  }
+
+  my %said;	# comments that are printed
+  my $walk;
+  $walk = sub ($at, $lex, $where, @path) {
+    my $out = '';
+    # the keys of the definition in its order, then the other names in
+    # that of the file. A named section has those of its neighbour ANY, too
+    my (%e, @key);
+    foreach my $w ( @$where ) {
+      foreach ( @{$def{$w} // []} ) {
+	next if $e{$_->{key}};
+	$e{$_->{key}} = $_;
+	push @key, $_->{key} if $_->{key} ne 'ANY';
+      }
+    }
+    my $n = sub ($k) { $line->{ join '.', @path, $k } // 0 };
+    push @key, sort { $n->($a) <=> $n->($b) || $a cmp $b } grep { ! $e{$_} } keys %$at;
+    foreach my $k ( grep { exists $at->{$_} } @key ) {
+      my $x = $lex->{$k} // $lex->{'*'} // next;
+      my $e = $e{$k} // $e{ANY};
+      my $v = $at->{$k};
+      next if ! defined $v;
+      my $pad  = '  ' x @path;
+      my $text;
+      if ( $x->{section} ) {
+	my @w = map { ( "$_$k", "${_}ANY" ) } map { length ? "$_." : '' } @$where;
+	$text = %$v ? $walk->( $v, $x->{section}, \@w, @path, $k ) : ' {}';
+	next if ! length $text;
+	$text = "\n$text" if %$v;
+      } else {
+	next if exists $x->{default} && ! $x->{mandatory} && same( $v, $x->{default} );
+	$text = _yaml( $v, 1 + @path );
+      }
+      $out .= "\n" if ! @path || $path[-1] eq 'authorizedService' && length $out;
+      $out .= join '', map { $pad . s/^\s+//r . "\n" } $said{$e}++ ? () : @{$e->{note}};
+      $out .= $pad . _yaml_word($k) . ":$text";
+      $out .= "\n" if $out !~ /\n\z/;
+    }
+    return $out;
+  };
+  my $yaml = "---\n# made by umi-config convert. A key that is not here has its default, see\n# umi-config help\n"
+    . $walk->( $hash, $self->lexicon, [''] );
+
+  # it has to be the same configuration
+  my $new = ( ref $self )->new_from($yaml);
+  die "the new file would not be the same\n" if $new->errors || $new->warnings || $new->renamed || ! _equal( $new->hash, $hash );
+  return $yaml;
+}
+
+sub new_from ($class, $yaml) {
+  open my $fh, '<:encoding(UTF-8)', \encode( 'UTF-8', $yaml ) or die "text: $!\n";
+  return $class->load( 'text', undef, $fh );
+}
+
+sub _equal ($x, $y) {
+  return 0 if ref $x ne ref $y;
+  return @$x == @$y && ! grep { ! _equal( $x->[$_], $y->[$_] ) } 0 .. $#$x if ref $x eq 'ARRAY';
+  return keys %$x == keys %$y && ! grep { ! exists $y->{$_} || ! _equal( $x->{$_}, $y->{$_} ) } keys %$x if ref $x;
+  return defined $x ? defined $y && $x eq $y : ! defined $y;
+}
+
+# a value as YAML, with what is between it and the colon
+sub _yaml ($v, $level) {
+  my $pad = '  ' x $level;
+  if ( ref $v eq 'HASH' ) {
+    return ' {}' if ! %$v;
+    return "\n" . join '', map { $pad . _yaml_word($_) . ':' . _yaml( $v->{$_}, $level + 1 ) } sort keys %$v;
+  }
+  if ( ref $v ) {
+    return " []\n" if ! @$v;
+    die "a list with sections can not be written\n" if grep { ref } @$v;
+    return "\n" . join '', map { "$pad- " . _yaml_word($_) . "\n" } @$v;
+  }
+  return defined $v ? ' ' . _yaml_word($v) . "\n" : "\n";
+}
+
+sub _yaml_word ($v) {
+  return $v if $v =~ m{^[\w/][\w/.;+-]*(?: [\w/.;+-]+)*\z};
+  return "'" . $v =~ s/'/''/gr . "'" if $v !~ /[\x00-\x1f\x7f]/;
+  my %esc = ( "\n" => 'n', "\t" => 't', "\r" => 'r', '"' => '"', '\\' => '\\' );
+  return '"' . $v =~ s/([\n\t\r"\\])/\\$esc{$1}/gr =~ s/([\x00-\x1f\x7f])/sprintf '\\x%02x', ord $1/ger . '"';
+}
+
 sub _quoted ($v) { return $v =~ m{^[\w/][\w/. -]*\z} && $v !~ / \z/ ? $v : "'" . $v =~ s/'/''/gr . "'" }
 
 # type, options and default in words
@@ -576,6 +841,15 @@ remap_env: BOOL 1
 ldap:
   conn:
     host: STRING :mandatory
+    # options of Net::LDAP->new; async and raw are set by Umi
+    options:
+      # seconds, for the connect. Net::LDAP has 120
+      timeout: NUMBER
+      # 1 and 2: packets sent and received, 4 and 8: the same decoded, on
+      # STDERR, with passwords; add up what you need
+      debug: NUMBER
+      # keep-alive packets of TCP
+      keepalive: BOOL
     # STARTTLS is used, and required, if start_tls is there; without it
     # the connection is NOT encrypted, unless host is ldaps://
     # see start_tls in Net::LDAP(3)
@@ -589,110 +863,121 @@ ldap:
       binddn: STRING :mandatory
       bindpw: STRING :mandatory
       # /healthcheck: this attribute of this entry has this value
-      healthcheck_dn: STRING :mandatory
-      healthcheck_attr: STRING :mandatory
-      healthcheck_value: STRING :mandatory
-  defaults:
-    # options of Net::LDAP::LDIF
-    ldif:
-      ANY: STRING
-      onerror: STRING warn
-      sort: BOOL 1
-      version: NUMBER 1
-      wrap: NUMBER 30
-    # defaults of an LDAP search
-    attrs: STRING :array * createTimestamp creatorsName entryCSN entryDN entryExpireTimestamp entryTtl entryUUID modifiersName modifyTimestamp
-    deref: STRING never
-    filter: STRING (objectClass=*)
-    scope: STRING sub
-    sizelimit: NUMBER 0
-    timelimit: NUMBER 0
-    # lowest uidNumber of root accounts and lowest gidNumber of groups: a
-    # new entry gets the largest existing number + 1, but not less than
-    # this. Services have their own uidNumberShift
-    uidNumberShift: NUMBER 10000
-    gidNumberShift: NUMBER 10000
-    # RDN of service accounts, if the service has no rdn
-    rdn: STRING uid
-    # groups that show the state of a root account by its gidNumber
-    group:
-      ANY:
-        gidnumber: NUMBER
-        cn: STRING
-        col: STRING
-        ico: STRING
-      blocked:
-        gidnumber: NUMBER :mandatory
-        cn: STRING disabled
-        col: STRING danger
-        ico: STRING fa-user-xmark
-      occasional:
-        gidnumber: NUMBER :mandatory
-        cn: STRING guest
-        col: STRING warning
-        ico: STRING fa-user-clock
-      onboardee:
-        gidnumber: NUMBER :mandatory
-        cn: STRING nxconboarding
-        col: STRING info
-        ico: STRING fa-person-circle-question
-    attr:
-      # val: placeholder of the field in the form for a new service
-      ANY: 'STRING :free'
-      jpegPhoto:
-        # bytes, pixels, percent
-        max_size: NUMBER 51200
-        max_side: NUMBER 300
-        quality: NUMBER 87
-      gidNumber:
-        # of a new root account
-        onboarding: NUMBER :mandatory
-      homeDirectory:
-        val: STRING /home/
-      loginShell:
-        val: STRING /bin/sh
+      healthcheck:
+        dn: STRING :mandatory
+        attr: STRING :mandatory
+        value: STRING :mandatory
+  # suffix of the directory
+  dc: STRING :mandatory
   accesslog: STRING cn=accesslog
+  # one section for each kind of request
   action:
+    # defaults of a search
+    search:
+      attrs: STRING :array * createTimestamp creatorsName entryCSN entryDN entryExpireTimestamp entryTtl entryUUID modifiersName modifyTimestamp
+      deref: STRING never
+      filter: STRING (objectClass=*)
+      scope: STRING sub
+      sizelimit: NUMBER 0
+      timelimit: NUMBER 0
     delete:
       # a delete of more entries than this asks for the DN
       confirm_above: NUMBER 20
-  # each one, except dc and acc_*, is a button of the search menu, too
-  base:
-    ANY: STRING
-    dc: STRING :mandatory
+  # one section for each kind of entry. base: the DN they are under; each
+  # one, except acc_*, is a button of the search menu. objectClass: of a
+  # new entry
+  object:
+    ANY:
+      base: STRING
     # root accounts
-    acc_root: STRING :mandatory
-    people: STRING :mandatory
-    # domains for new services are looked up here
-    acc_svc_common: STRING :mandatory
-    group: STRING :mandatory
-    netgroup: STRING :mandatory
-    machines: STRING :mandatory
-    project: STRING :mandatory
-    pgp: STRING :mandatory
-    system_role: STRING :mandatory
-    system_priv: STRING :mandatory
-    # needed only if the feature is used
-    docker_registry_group: STRING
-    docker_registry_namespace: STRING
-    org: STRING
-    ovpn: STRING
-    rad_groups: STRING
-    rad_profiles: STRING
-    sargon: STRING
-  # objectClasses of new entries
-  objectClass:
-    acc_root: STRING :array grayAccount inetLocalMailRecipient inetOrgPerson organizationalPerson person posixAccount umiUser
-    acc_svc_branch: STRING :array account authorizedServiceObject domainRelatedObject
-    docker_registry_group: STRING :array ostiariusGroup
-    docker_registry_namespace: STRING :array ostiariusNamespace
-    group: STRING :array posixGroup
-    machines: STRING :array domainRelatedObject grayMachine uidObject
-    netgroup: STRING :array nisNetgroup
-    project: STRING :array domainRelatedObject organizationalRole
-    project_groups: STRING :array posixGroup
-    sargon: STRING :array sargonACL
-    sudo: STRING :array sudoRole
+    acc_root:
+      base: STRING :mandatory
+      objectClass: STRING :array grayAccount inetLocalMailRecipient inetOrgPerson organizationalPerson person posixAccount umiUser
+      # lowest uidNumber: a new entry gets the largest existing number + 1,
+      # but not less than this. Services have their own uidNumberShift
+      uidNumberShift: NUMBER 10000
+      # groups that show the state of a root account by its gidNumber
+      group:
+        ANY:
+          gidnumber: NUMBER
+          cn: STRING
+          col: STRING
+          ico: STRING
+        blocked:
+          gidnumber: NUMBER :mandatory
+          cn: STRING disabled
+          col: STRING danger
+          ico: STRING fa-user-xmark
+        occasional:
+          gidnumber: NUMBER :mandatory
+          cn: STRING guest
+          col: STRING warning
+          ico: STRING fa-user-clock
+        # new root accounts are in it
+        onboardee:
+          gidnumber: NUMBER :mandatory
+          cn: STRING nxconboarding
+          col: STRING info
+          ico: STRING fa-person-circle-question
+      # bytes, pixels, percent
+      jpegPhoto:
+        max_size: NUMBER 51200
+        max_side: NUMBER 300
+        quality: NUMBER 87
+    # the entry above the accounts of one service
+    acc_svc_branch:
+      objectClass: STRING :array account authorizedServiceObject domainRelatedObject
+    acc_svc_common:
+      # RDN of service accounts, if the service has no rdn
+      rdn: STRING uid
+    group:
+      base: STRING :mandatory
+      objectClass: STRING :array posixGroup
+      # lowest gidNumber, as uidNumberShift
+      gidNumberShift: NUMBER 10000
+    netgroup:
+      base: STRING :mandatory
+      objectClass: STRING :array nisNetgroup
+    machines:
+      base: STRING :mandatory
+      objectClass: STRING :array domainRelatedObject grayMachine uidObject
+    project:
+      base: STRING :mandatory
+      objectClass: STRING :array domainRelatedObject organizationalRole
+      # teams of a project
+      role:
+        ANY:
+          ico: STRING
+          title: STRING
+    project_groups:
+      objectClass: STRING :array posixGroup
+    pgp:
+      base: STRING :mandatory
+    system_role:
+      base: STRING :mandatory
+    system_priv:
+      base: STRING :mandatory
+    # base is needed only if the feature is used
+    docker_registry_group:
+      base: STRING
+      objectClass: STRING :array ostiariusGroup
+    docker_registry_namespace:
+      base: STRING
+      objectClass: STRING :array ostiariusNamespace
+    sargon:
+      base: STRING
+      objectClass: STRING :array sargonACL
+    sudo:
+      base: STRING
+      objectClass: STRING :array sudoRole
+    org:
+      base: STRING
+    ovpn:
+      base: STRING
+    rad_groups:
+      base: STRING
+    rad_profiles:
+      base: STRING
   # HTML shown instead of an LDAP error, by its code
   err: 'STRING :free'
   # services of a root account; t/conf/umi.yml has examples
@@ -708,9 +993,10 @@ ldap:
       # fields of the form for a new account. In the name of a binary
       # attribute like userCertificate;binary put _ instead of ;
       data_fields: STRING :array
-      # the login has to contain @
-      delim_mandatory: BOOL 0
-      # RDN of the account, ldap.defaults.rdn if not set
+      # the login has to contain this, as @ in user@foo.bar: without it,
+      # it and the domain are added
+      login_delim: STRING
+      # RDN of the account, ldap.object.acc_svc_common.rdn if not set
       rdn: STRING
       # lowest uidNumber, required if an objectClass needs a uidNumber
       uidNumberShift: NUMBER
@@ -720,6 +1006,15 @@ ldap:
       attr:
         ANY: 'STRING :free'
         objectClass: STRING :array
+
+# accounts made by onboarding
+onboarding:
+  services:
+    ANY:
+      # a key of ldap.authorizedService
+      svc: STRING :mandatory
+      fqdn: STRING :array :mandatory
+      icon: STRING
 
 tool:
   dns:
@@ -792,10 +1087,21 @@ tool:
   # comments of new keys. Umi finds its own keys by them, those made
   # before a change are not recognized
   ssh:
+    # of the keys made by onboarding, and the first one of the form
+    key_type: STRING :one=Ed25519|RSA|ECDSA256|ECDSA384|ECDSA521 Ed25519
     comment: STRING by umi for
   gpg:
+    # the same
+    key_type: STRING :one=eddsa|RSA eddsa
     expire: STRING 2y
     comment: STRING by umi
+  # LDIF export: options of Net::LDAP::LDIF
+  ldif:
+    ANY: STRING
+    onerror: STRING warn
+    sort: BOOL 1
+    version: NUMBER 1
+    wrap: NUMBER 30
 
 ui:
   # Bootstrap and the like from a CDN, not from Umi
@@ -839,14 +1145,6 @@ ui:
         wrap: STRING :array grayPublicKey reqMod sshPublicKey
     # attribute => value => text shown instead of it
     subst: 'STRING :free'
-  # accounts made by onboarding
-  onboarding:
-    services:
-      ANY:
-        # a key of ldap.authorizedService
-        svc: STRING :mandatory
-        fqdn: STRING :array :mandatory
-        icon: STRING
   # items of the sidebar
   sidebar:
     new:
@@ -997,13 +1295,6 @@ ui:
       class: STRING :default=
       col: STRING text-info
       ico: STRING fa-address-card
-  # team roles of a project
-  project:
-    team:
-      roles:
-        ANY:
-          ico: STRING
-          title: STRING
   # fields of the form for a new service; ph: placeholder
   form_fields:
     ANY:
@@ -1019,14 +1310,14 @@ ui:
     homeDirectory:
       type: 'STRING text'
       title: 'STRING Absolute path to home directory'
-      ph: 'STRING :default='
+      ph: STRING /home/
     login:
       type: 'STRING text'
       ph: 'STRING :default='
     loginShell:
       type: 'STRING text'
       title: 'STRING Absolute path to login shell'
-      ph: 'STRING :default='
+      ph: STRING /bin/sh
     radiusGroupName:
       type: 'STRING select'
       ph: 'STRING :default='

@@ -140,6 +140,21 @@ subtest 'not cached' => sub {
     foreach [ pwd_alg => 'alg-xkcd', xk_num_words => 5 ], [ %change ], [ pwd_vrf => 'x', pwd_chg_dn => "uid=boss,$P" ];
 };
 
+subtest 'new service, login_delim' => sub {
+  my $svc = $t->app->cfg->{ldap}->{authorizedService}->{web};
+  my $dn  = sub ($delim, %f) {
+    local $svc->{login_delim} = $delim;
+    ($S->{dir}, $S->{calls}) = (directory($S), []);
+    submit('/profile/newsvc', dn_to_new_svc => "uid=plain,$P", authorizedService => 'web', associatedDomain => 'example.org', %f);
+    return ( grep { /^uid=/ && ! /^uid=plain,ou/ } map { $_->[1] } @{ writes() } )[0] =~ s/,.*//r;
+  };
+  is $dn->( '@', login => 'bob' ),       'uid=bob@example.org', 'a login without it: it and the domain are added';
+  is $dn->( '@', login => 'bob@b.org' ), 'uid=bob@b.org',       'a login that has it';
+  is $dn->( '%', login => 'bob' ),       'uid=bob%example.org', 'another one';
+  is $dn->( '@' ),                       'uid=plain@example.org', 'no login';
+  is $dn->( undef, login => 'bob' ),     'uid=bob',             'not set';
+};
+
 subtest 'new service, password fields' => sub {
   my %svc = ( dn_to_new_svc => "uid=plain,$P", authorizedService => 'web', associatedDomain => 'example.org' );
   my $new = sub (%f) {

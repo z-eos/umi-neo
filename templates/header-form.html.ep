@@ -78,17 +78,15 @@
 	  <button type="submit" class="<%= $menu_item %>"
 		  onClick="$('#search_base_case').val(this.value);$('#search_filter').focus()"
 		  value="search_global"
-		  title="base: "><% # c.session.ldap.base.db %>">
+		  title="base: "><% # c.session.ldap.object.db.base %>">
 	    <i class="fas fa-fw fa-database"></i> GLOBAL
 	  </button>
 
 	  %# --- SEARCH BY ONE-LEVEL-UNDER-DC BUTTONS
 	  % $icon_class = "fa-solid text-info";
 	  % $color = "text-info";
-	  % %$b = %{$c->app->{cfg}->{ldap}->{base}};
-	  % delete $b->{dc};
+	  % $b = h_search_bases;
 	  % for my $k (sort(keys( %$b ))) {
-	    % next if $k eq 'dc' || $k =~ /acc_/;
 	    <button type="submit" class="<%= $menu_item %><%= $color %>"
 		    onClick="$('#search_base_case').val(this.value);$('#search_filter').focus()"
 		    name="search_base" value="<%= $b->{$k} %>"

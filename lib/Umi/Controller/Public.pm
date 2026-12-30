@@ -27,7 +27,7 @@ sub do_login ($self) {
       my ($search_arg, $search, $user_obj, $role, %privileges);
 
       ### user's role
-      $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{acc_root},
+      $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
 		      filter => sprintf('(uid=%s)', escape_filter_value($username)),
 		      scope => 'one',
 		      attrs => [qw(uid givenName sn cn gecos mail title description)] };
@@ -45,7 +45,7 @@ sub do_login ($self) {
       $user_obj->{dn} = $e->dn;
 
       ### user's role
-      $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{system_role},
+      $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{system_role}->{base},
 		      filter => sprintf('(memberUid=%s)', escape_filter_value($username)),
 		      attrs => ['cn'] };
       $search = $ldap->search($search_arg);
@@ -63,7 +63,7 @@ sub do_login ($self) {
       $self->{app}->h_log( 'WARNING: user has no role' ) if ! defined $role;
 
       ### user's privileges
-      $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{system_priv},
+      $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{system_priv}->{base},
 		      filter => sprintf('(memberUid=%s)', escape_filter_value($username)),
 		      attrs => ['cn'] };
       $search = $ldap->search($search_arg);
@@ -159,7 +159,7 @@ sub get_gpg_key ($self) {
      $self->h_log($filter);
 
     my $attrs = [qw(pgpCertID pgpKeyID pgpUserID pgpKeyCreateTime pgpKeyExpireTime pgpKey)];
-    my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{base}->{pgp},
+    my $search_arg = { base => $self->{app}->{cfg}->{ldap}->{object}->{pgp}->{base},
 		       filter => $filter,
 		       attrs => $attrs};
     my $search = $ldap->search( $search_arg );

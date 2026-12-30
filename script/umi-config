@@ -5,6 +5,7 @@
 use strict;
 use warnings;
 
+use Fcntl;
 use FindBin;
 use lib "$FindBin::RealBin/../lib";
 
@@ -24,6 +25,8 @@ B<umi-config> B<check> [I<FILE>]
 
 B<umi-config> B<diff> [B<-a>|B<-m>] [I<FILE>]
 
+B<umi-config> B<convert> [I<FILE>]
+
 B<umi-config> B<new>
 
 B<umi-config> B<default>
@@ -41,8 +44,8 @@ and other secrets are not printed.
 =item B<check>
 
 Prints errors (a mandatory key that is not set, a value of the wrong
-type) and warnings (a key that no code reads, a key that is there
-twice), with their lines.
+type), warnings (a key that no code reads, a key that is there twice)
+and keys with an old name, with their lines.
 
 =item B<diff>
 
@@ -51,6 +54,15 @@ that has no default is not printed. With B<-a>, B<--all>, it also prints
 the keys that are equal to their default. With B<-m>, B<--missing>, it
 prints only the keys that are not in I<FILE>, with the default that Umi
 uses for them.
+
+=item B<convert>
+
+Writes I<FILE>B<.new>: the same configuration with the present names of
+the keys and their descriptions, but without the values that are equal
+to the defaults, the keys that Umi does not read and your comments.
+Only its owner can read it. It is not written if it exists, if I<FILE>
+has errors, or if Umi would not get the same values from it. I<FILE> is
+not changed.
 
 =item B<new>
 
@@ -82,7 +94,8 @@ No errors. There may be warnings.
 
 =item B<1>
 
-B<check> or B<diff> found errors, or B<help> no such key.
+I<FILE> has errors, B<convert> wrote nothing, or B<help> found no such
+key.
 
 =item B<2>
 
@@ -95,6 +108,7 @@ Wrong usage.
   script/umi-config new > conf/umi.yml
   script/umi-config check
   script/umi-config diff /etc/umi/umi.yml
+  script/umi-config convert
   script/umi-config help ldap.authorizedService.mail
 
 =head1 SEE ALSO
@@ -107,7 +121,7 @@ GetOptions( 'a|all' => \my $all, 'm|missing' => \my $missing, 'h|help' => \my $h
 pod2usage( -exitval => 0, -verbose => 2, -noperldoc => 1 ) if $help;
 
 my ($cmd, $file, @rest) = @ARGV;
-pod2usage(2) if @rest || ( $cmd // '' ) !~ /^(?:check|diff|new|default|help)$/ || $cmd =~ /^(?:new|default)$/ && defined $file;
+pod2usage(2) if @rest || ( $cmd // '' ) !~ /^(?:check|diff|convert|new|default|help)$/ || $cmd =~ /^(?:new|default)$/ && defined $file;
 
 binmode $_, ':encoding(UTF-8)' foreach *STDOUT, *STDERR;
 
@@ -127,7 +141,17 @@ my $c = Umi::Config->load($file);
 if ( $cmd eq 'check' ) {
   print "error: $_\n"   foreach $c->errors;
   print "warning: $_\n" foreach $c->warnings;
-  printf "%s: %d errors, %d warnings\n", $file, scalar @{[ $c->errors ]}, scalar @{[ $c->warnings ]};
+  print "old name: $_\n" foreach $c->renamed;
+  printf "%s: %d errors, %d warnings, %d old names\n", $file, map { scalar @$_ } [ $c->errors ], [ $c->warnings ], [ $c->renamed ];
+} elsif ( $cmd eq 'convert' ) {
+  if ( ! $c->errors ) {
+    my $yaml = eval { $c->convert } // fail("$file: $@");
+    sysopen my $fh, "$file.new", O_WRONLY | O_CREAT | O_EXCL, 0600 or fail("$file.new: $!");
+    binmode $fh, ':encoding(UTF-8)';
+    print $fh $yaml and close $fh or fail("$file.new: $!");
+    print "left out: $_\n" foreach $c->warnings;
+    print "$file.new is written\n";
+  }
 } elsif ( $missing ) {
   printf "%s: %s\n", $_->[0], show(@$_) foreach $c->missing;
 } else {
@@ -144,8 +168,13 @@ if ( $cmd eq 'check' ) {
   }
   print "$differ keys differ from the default, $same are equal to it\n";
 }
-print STDERR "error: $_\n" foreach $cmd eq 'diff' ? $c->errors : ();
+print STDERR "error: $_\n" foreach $cmd =~ /^(?:diff|convert)$/ ? $c->errors : ();
 exit( $c->errors ? 1 : 0 );
+
+sub fail {
+  print STDERR 'error: ', $_[0] =~ s/\n*\z/\n/r;
+  exit 1;
+}
 
 sub show {
   my ($key, $v) = @_;

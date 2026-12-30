@@ -42,7 +42,7 @@ sub new_grp ($self) {
   return $self->render(template => 'protected/group/new_grp') if $v->has_error;
 
   my $attrs = {
-	       objectClass => $self->{app}->{cfg}->{ldap}->{objectClass}->{group},
+	       objectClass => $self->{app}->{cfg}->{ldap}->{object}->{group}->{objectClass},
 	       cn => $p->{cn},
 	       memberUid => $p->{memberUid}
 	      };
@@ -54,7 +54,7 @@ sub new_grp ($self) {
   $attrs->{gidNumber} = $gn->[0];
   $self->h_log($attrs);
 
-  my $msg = $ldap->add(sprintf("cn=%s,%s", escape_dn_value($p->{cn}), $self->{app}->{cfg}->{ldap}->{base}->{group}),
+  my $msg = $ldap->add(sprintf("cn=%s,%s", escape_dn_value($p->{cn}), $self->{app}->{cfg}->{ldap}->{object}->{group}->{base}),
 		       $attrs);
   push @{$debug{$msg->{status}}}, $msg->{message};
 
@@ -129,12 +129,12 @@ sub new_netgrp ($self) {
     }
 
     $attrs = {
-	      objectClass => $self->{app}->{cfg}->{ldap}->{objectClass}->{netgroup},
+	      objectClass => $self->{app}->{cfg}->{ldap}->{object}->{netgroup}->{objectClass},
 	      cn => $p->{cn},
 	      nisNetgroupTriple => \@tuples
 	     };
 
-    $msg = $ldap->add(sprintf("cn=%s,ou=access,%s", escape_dn_value($p->{cn}), $self->{app}->{cfg}->{ldap}->{base}->{netgroup}),
+    $msg = $ldap->add(sprintf("cn=%s,ou=access,%s", escape_dn_value($p->{cn}), $self->{app}->{cfg}->{ldap}->{object}->{netgroup}->{base}),
 		      $attrs);
     push @{$debug{$msg->{status}}}, $msg->{message};
 

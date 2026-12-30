@@ -41,9 +41,9 @@ Returns a simple health status hash with HTTP status:
 		  return { status => 500, message => 'FATAL: LDAP connect or bind failed' }
 		    unless defined $ldap;
 
-		  my $mesg = $ldap->compare( $cf->{healthcheck_dn},
-					     $cf->{healthcheck_attr},
-					     $cf->{healthcheck_value} );
+		  my $mesg = $ldap->compare( $cf->{healthcheck}->{dn},
+					     $cf->{healthcheck}->{attr},
+					     $cf->{healthcheck}->{value} );
 
 		  if ( $mesg->code == LDAP_COMPARE_TRUE ) {
 		    $res = { status => 200, message => 'OK' };
