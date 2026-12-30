@@ -12,6 +12,7 @@ use Umi::Helpers::SearchResult;
 use Umi::Constants qw( RE );
 use Umi::Html;
 use Umi::Ipam;
+use Umi::Page qw( page );
 use Umi::SearchLook;
 
 use Encode qw(decode_utf8);
@@ -295,14 +296,9 @@ sub _find ($self, $search_arg, $order_by = []) {
 
   my $size = $cf->{ui}->{page}->{search}->{pagination_size} // '';
   $size = 100 if $size !~ /^[1-9]\d*$/;
-  my $pages = int( ( @dn + $size - 1 ) / $size ) || 1;
-  my $page  = $self->param('page') // '';
-  $page = 1 if $page !~ /^[1-9]\d{0,8}$/;
-  $page = $pages if $page > $pages;	# fewer than before, e.g. some are deleted
-  my $from = ( $page - 1 ) * $size;
-  my $to   = $from + $size > @dn ? @dn : $from + $size;
+  my $page = page( scalar @dn, $size, $self->param('page') );
 
-  my @arg = map { { base => $_, scope => 'base', attrs => $search_arg->{attrs} } } @dn[ $from .. $to - 1 ];
+  my @arg = map { { base => $_, scope => 'base', attrs => $search_arg->{attrs} } } @dn[ $page->{first} .. $page->{last} ];
   my @m   = map { $ldap->search($_) } @arg;	# all are sent before the first answer is waited for
   my @entries;
   while ( my ($i, $m) = each @m ) {
@@ -311,8 +307,7 @@ sub _find ($self, $search_arg, $order_by = []) {
     $self->h_log( $self->{app}->h_ldap_err($m, $arg[$i]) );
     $problem //= $self->_search_problem($ldap, $m, { %{$arg[$i]}, filter => $search_arg->{filter} });
   }
-  return { entries => \@entries, total => scalar @dn, page => $page, pages => $pages,
-	   from => $from + 1, to => $to, problem => $problem };
+  return { %$page, entries => \@entries, problem => $problem };
 }
 
 # entries in the order of the attributes @by, numbers as numbers and those

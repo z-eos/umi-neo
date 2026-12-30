@@ -36,6 +36,7 @@ requires 'Net::DNS';
 requires 'Net::LDAP';
 requires 'Text::Locus';
 requires 'Try::Tiny';
+requires 'Unicode::Collate';
 
 test_requires 'Test::More';
 test_requires 'Test::Mojo';

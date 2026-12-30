@@ -1422,6 +1422,9 @@ ui:
         warn: STRING triangle-exclamation
         error: STRING circle-exclamation
         debug: STRING circle-info
+    profile:
+      # Profiles on one page of a list of profiles.
+      pagination_size: NUMBER 20
     search:
       # Entries on one page of a search result.
       pagination_size: NUMBER 120

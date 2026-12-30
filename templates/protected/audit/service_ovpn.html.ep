@@ -30,7 +30,7 @@
   </div>
 % }
 
-% my %ca = ( 'ok' => 'fa-link text-success', 'not ok' => 'fa-link-slash text-danger', unknown => 'fa-question text-secondary' );
+% my %ca = ( 'ok' => 'fa-circle-check text-success', 'not ok' => 'fa-circle-xmark text-danger', unknown => 'fa-circle-question text-secondary' );
 % my @fields = ( '№', 'FName', 'LName', 'Certificate CN', 'Not before', 'Not after', 'CA', 'Days left', 'State', 'VPN server', 'Device', 'Tunnel IP' );
 % my $a_class = 'link-body-emphasis link-underline-opacity-25 link-underline-opacity-75-hover';
 <div class="table-responsive">
