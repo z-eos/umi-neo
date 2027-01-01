@@ -23,7 +23,7 @@ use List::Util qw(tail);
 use Math::BigInt;
 use MIME::Base64 qw(decode_base64 encode_base64);
 use Net::CIDR::Set;
-use Net::LDAP::Constant qw( LDAP_NO_SUCH_OBJECT );
+use Net::LDAP::Constant qw( LDAP_ALREADY_EXISTS LDAP_CONSTRAINT_VIOLATION LDAP_NOT_ALLOWED_ON_NONLEAF LDAP_NO_SUCH_OBJECT );
 use Net::LDAP::Util qw(ldap_explode_dn escape_dn_value escape_filter_value time_to_generalizedTime generalizedTime_to_time);
 use POSIX qw(strftime :sys_wait_h);
 use Text::Unidecode;
@@ -3058,8 +3058,16 @@ Constructs and provisions a new LDAP authorized service entry with schema valida
 A uidNumber, when the schema requires one, comes from
 L<Umi::Ldap/next_svc_uid>: the next in the service's uidNumber
 sequence, not below its C<uidNumberShift>. If there is none (no C<uidNumberShift>, or a search
-error), the error goes to C<$debug> and only C<{ svc_dn }> is returned,
-as for an existing entry.
+error), the error goes to C<$debug> and only C<{ svc_dn }> is returned.
+
+Whether the login is free is decided by LDAP, not looked up before: the
+same DN is refused by slapd (68, alreadyExists), a login another user has
+in the same service by the overlay slapo-unique (19,
+constraintViolation), if its C<unique_uri> has a rule for the service
+and domain. The message then names the login and who has it, see
+L</_svc_taken>. If the account is not created, the service branch is
+deleted, when L</h_branch_add_if_not_exists> created it just before
+(C<< $br->{msg} >>).
 
 =over 4
 
@@ -3128,13 +3136,19 @@ as for an existing entry.
 				       $rdn_val,
 				       $br->{br_dn}
 				      );
-		  # Search for an existing entry with that DN.
-		  my $if_exist = $ldap->search({ base => $svc_dn, scope => 'base', attrs => [qw(uid authorizedService)] });
-		  # If an entry exists, do nothing.
-		  if ( $if_exist->count ) {
-		    push @{$debug->{warn}}, Umi::Html->fmt(q{<mark>%s</mark> exists}, $svc_dn);
-		    return { svc_dn => $svc_dn };
-		  }
+
+		  # no account: the branch created for it is not left empty
+		  my $undo_branch = sub {
+		    my $added = $br->{msg};
+		    return if $dry_run || ! $added || $added->{status} ne 'ok';
+		    my $del = $ldap->delete($br->{br_dn});
+		    if ( $del->{status} eq 'ok' ) {
+		      $debug->{ok} = [ grep { $_ ne $added->{message} } @{$debug->{ok} // []} ];
+		      delete $debug->{ok} if ! @{$debug->{ok}};
+		    } elsif ( $del->{code} != LDAP_NOT_ALLOWED_ON_NONLEAF ) {	# in use meanwhile: stays
+		      push @{$debug->{$del->{status}}}, $del->{message};
+		    }
+		  };
 
 		  # Build a hash of all object classes from the LDAP schema.
 		  my %objectclasses = map { $_->{name} => $_ } $ldap->schema->all_objectclasses;
@@ -3190,6 +3204,7 @@ as for an existing entry.
 		    $uidNumber_next = $ldap->next_svc_uid($p->{authorizedService});
 		    if ( defined $uidNumber_next->[1] ) {
 		      push @{$debug->{error}}, $uidNumber_next->[1];
+		      $undo_branch->();
 		      return { svc_dn => $svc_dn };
 		    }
 		  }
@@ -3232,6 +3247,7 @@ as for an existing entry.
 			: $self->h_pwdgen({ xk_num_words => 5 });
 		      if ( $pwd->{error} ) {
 			push @{$debug->{error}}, Umi::Html->fmt('<mark>%s</mark> is not created: %s', $svc_dn, $pwd->{error});
+			$undo_branch->();
 			return { svc_dn => $svc_dn };
 		      }
 		      $svc_attrs->{userPassword} = $pwd->{ssha};
@@ -3346,6 +3362,10 @@ as for an existing entry.
 		  my $msg;
 		  if ( $dry_run == 0 ) {
 		    $msg =$ldap->add($svc_dn,$svc_attrs);
+		    if ( $msg->{status} ne 'ok' ) {
+		      $msg->{message} = $self->_svc_taken($ldap, $msg, $svc_dn, $svc_attrs) // $msg->{message};
+		      $undo_branch->();
+		    }
 		  } else {
 		    $msg = { status => 'ok',
 			     message => sprintf('DRYRUN: h_service_add_if_not_exists() ldap->add dn: %s', $svc_dn) }
@@ -3388,6 +3408,47 @@ as for an existing entry.
 		  my %r = ( svc_dn => $svc_dn, msg => $msg, svc_details => \%svc_details );$self->h_log(\%r);
 		  return \%r;
 
+		});
+
+=head2 _svc_taken
+
+  my $html = $c->_svc_taken($ldap, $msg, $svc_dn, \%attrs);
+
+If I<$msg>, the answer to C<add> of the service account I<$svc_dn>, says
+that the account or its login exists, return that in plain words: the
+login, the service and who has it, as far as the user may read it.
+Return undef for any other error.
+
+=cut
+
+  $app->helper( _svc_taken => sub {
+		  my ($self, $ldap, $msg, $svc_dn, $attrs) = @_;
+		  my $svc = $attrs->{authorizedService};
+		  # "non-unique attributes found with (&(RULE)(|(uid=LOGIN)))"
+		  my $unique = $msg->{code} == LDAP_CONSTRAINT_VIOLATION && $msg->{text} =~ /non-unique attributes found with .*\(\|(?:\([^()]*\))*\(uid=/i;
+		  return if ! $unique && $msg->{code} != LDAP_ALREADY_EXISTS;
+
+		  my $not_added = Umi::Html->fmt('<b>NOT ADDED</b> <span class="font-monospace small ms-1">%s</span><br>', $svc_dn);
+		  return Umi::Html->fmt('<div class="umi-write-report fs-6">%sThis user already has this account in <mark>%s</mark>.</div>', $not_added, $svc) if ! $unique;
+
+		  # only now, to tell who has it
+		  my $arg = { base   => $self->{app}->{cfg}->{ldap}->{object}->{acc_root}->{base},
+			      filter => sprintf('(uid=%s)', escape_filter_value($attrs->{uid})),
+			      attrs  => [qw( uid authorizedService )] };
+		  my $search = $ldap->search($arg);
+		  $self->h_log( $self->h_ldap_err($search, $arg) ) if $search->code;
+		  # the rule may be for all domains of the service, mail@*
+		  my ($name) = $svc =~ /^([^@]+)/;
+		  my @has = map {
+		    my $user = $self->h_get_root_uid_val($_->dn);
+		    my $in   = $_->get_value('authorizedService') // '';
+		    $_->dn =~ /^authorizedService=/i || ! defined $user || $in !~ /^\Q$name\E(?:@|\z)/i ? ()
+		      : Umi::Html->fmt('<a class="alert-link" href="%s">%s</a>%s', '/profile/' . url_escape($user), $user,
+				       lc $in eq lc $svc ? '' : " ($in)");
+		  } $search->entries;
+		  return Umi::Html->fmt('<div class="umi-write-report fs-6">%sThe login <mark>%s</mark> already exists in <mark>%s</mark>. %s</div>', $not_added, $attrs->{uid}, $svc,
+					@has ? Umi::Html->fmt('It belongs to %s.', Umi::Html->new(join ', ', @has))
+					: 'You are not allowed to see whose it is.');
 		});
 
 =head2 h_vcard

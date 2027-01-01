@@ -108,7 +108,7 @@ subtest 'service account refused' => sub {
 
 # onboarding.services for one onboarding
 sub services ($services, $code) {
-  my $c = $t->app->cfg->{ui}->{onboarding};
+  my $c = $t->app->cfg->{onboarding};
   local $c->{services} = $services;
   $code->();
 }

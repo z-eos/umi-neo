@@ -76,6 +76,7 @@ sub reset ($class) {
 	tree     => {},     # base => [ [ dn, attrs ], ... ]: answered on scope one/sub
 	dir      => undef,  # dn => attrs: a directory searched for real (Test::Umi::Dir)
 	add_fail => undef,  # qr// on DN: that add fails
+	unique   => 0,      # 1: add and delete as slapd with slapo-unique (with dir)
 	mod_fail => undef,  # qr// on DN: that modify fails
 	no_such  => undef,  # qr// on search base: noSuchObject unless in dir
 	base     => {       # dn => attrs: answered on scope => base
@@ -147,6 +148,14 @@ sub add    ($self, $dn, %o) {
   push @{$Test::Umi::FakeLDAP::S{calls}}, [ add => $dn, \%o ];
   my $f = $Test::Umi::FakeLDAP::S{add_fail};
   return Test::Umi::FakeLDAP::Msg->new(50, 'insufficient access (fake)') if $f && $dn =~ $f;
+  if ( $Test::Umi::FakeLDAP::S{unique} && ( my $dir = $Test::Umi::FakeLDAP::S{dir} ) ) {
+    return Test::Umi::FakeLDAP::Msg->new(68) if grep { lc eq lc $dn } keys %$dir;
+    # slapo-unique: a uid once in each service and domain, not the uid of a branch
+    my %a = @{ $o{attrs} // [] };
+    return Test::Umi::FakeLDAP::Msg->new(19, '', "non-unique attributes found with (&(&(authorizedService=$a{authorizedService})(!(uid=x\@*_*)))(|(uid=$a{uid})))")
+      if $dn !~ /^authorizedService=/ && defined $a{uid} && defined $a{authorizedService}
+      && grep { ! /^authorizedService=/ && lc($dir->{$_}->{authorizedService} // '') eq lc $a{authorizedService} && lc($dir->{$_}->{uid} // '') eq lc $a{uid} } keys %$dir;
+  }
   # in directory mode the entry is there for later searches
   $Test::Umi::FakeLDAP::S{dir}->{$dn} = { @{ $o{attrs} // [] } } if $Test::Umi::FakeLDAP::S{dir};
   Test::Umi::FakeLDAP::Msg->new(0);
@@ -156,7 +165,13 @@ sub modify ($self, $dn, %o) {
   my $f = $Test::Umi::FakeLDAP::S{mod_fail};
   return Test::Umi::FakeLDAP::Msg->new( $f && $dn =~ $f ? ( 50, 'insufficient access (fake)' ) : 0 );
 }
-sub delete ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ delete => $dn ];      Test::Umi::FakeLDAP::Msg->new(0) }
+sub delete ($self, $dn, %o) {
+  push @{$Test::Umi::FakeLDAP::S{calls}}, [ delete => $dn ];
+  my $dir = $Test::Umi::FakeLDAP::S{unique} ? $Test::Umi::FakeLDAP::S{dir} : undef;
+  return Test::Umi::FakeLDAP::Msg->new(66) if $dir && grep { /,\Q$dn\E\z/i } keys %$dir;
+  delete $dir->{$dn} if $dir;
+  Test::Umi::FakeLDAP::Msg->new(0);
+}
 sub moddn  ($self, $dn, %o) { push @{$Test::Umi::FakeLDAP::S{calls}}, [ moddn  => $dn, \%o ]; Test::Umi::FakeLDAP::Msg->new(0) }
 
 # ([entries]) when $dir holds entries at or under the base, else ()
@@ -261,7 +276,7 @@ package Test::Umi::FakeLDAP::Msg;
 
 use Mojo::Base -strict, -signatures;
 
-sub new ($class, $code, $text = '') { bless { code => $code, text => $text }, $class }
+sub new ($class, $code, $text = '', $server = '') { bless { code => $code, text => $text, server_error => $server }, $class }
 sub code       ($self) { $self->{code} }
 sub is_error   ($self) { $self->{code} != 0 }
 sub error      ($self) { $self->{text} }
