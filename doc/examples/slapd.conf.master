@@ -1,0 +1,102 @@
+# slapd.conf of the master of dc=foobar
+# To be replaced: foobar and HASH-FROM-SLAPPASSWD. Owner root:ldap, mode 640.
+pidfile		/var/run/openldap/slapd.pid
+argsfile	/var/run/openldap/slapd.args
+loglevel	stats stats2 sync
+
+modulepath	/usr/local/libexec/openldap
+moduleload	back_mdb
+moduleload	back_monitor
+moduleload	accesslog
+moduleload	syncprov
+moduleload	dds
+moduleload	refint
+moduleload	unique
+
+# the replicas need the same files in the same order
+include		/usr/local/etc/openldap/schema/core.schema
+include		/usr/local/etc/openldap/schema/cosine.schema
+include		/usr/local/etc/openldap/schema/inetorgperson.schema
+include		/usr/local/etc/openldap/schema/nis.schema
+include		/usr/local/etc/openldap/schema/openldap.schema
+include		/usr/local/etc/openldap/schema/misc.schema
+include		/usr/local/etc/openldap/schema/ldapns.schema
+include		/usr/local/etc/openldap/schema/gray.schema
+include		/usr/local/etc/openldap/schema/asterisk.schema
+include		/usr/local/etc/openldap/schema/sendmail.schema
+include		/usr/local/etc/openldap/schema/mailutils.schema
+include		/usr/local/etc/openldap/schema/umi.schema
+include		/usr/local/etc/openldap/schema/dhcp.schema
+include		/usr/local/etc/openldap/schema/freeradius.schema
+include		/usr/local/etc/openldap/schema/freeradiusclient.schema
+include		/usr/local/etc/openldap/schema/openssh-lpk_openldap.schema
+include		/usr/local/etc/openldap/schema/ldap2dns.schema
+
+sizelimit	unlimited
+
+# who may do what, for all databases
+include		/usr/local/etc/openldap/access.conf
+
+#######################################################################
+database	mdb
+suffix		"dc=foobar"
+rootdn		"cn=admin,dc=foobar"
+rootpw		{SSHA}HASH-FROM-SLAPPASSWD
+directory	"/var/db/openldap-data/foobar"
+maxsize		1073741824
+limits		dn.onelevel="ou=repl,ou=system,dc=foobar" size=unlimited time=unlimited
+
+index		default eq,sub
+index		objectClass,entryUUID,entryCSN eq
+index		cn,uid,sn,givenName,homeDirectory pres,eq,sub
+index		uidNumber,gidNumber,member,memberUid eq
+index		authorizedService,associatedDomain,physicalDeliveryOfficeName eq,sub
+index		umiOvpnCfgIfconfigPush,umiOvpnCfgIroute pres,eq,sub
+index		sendmailMTACluster,sendmailMTAHost,sendmailMTAMapName eq
+index		sendmailMTAKey,sendmailMTAMapValue,sendmailMTAAliasGrouping eq
+index		ipHostNumber pres,eq
+index		dhcpHWAddress,dhcpStatements,dhcpOption eq,sub
+
+# every change goes to the access log: the history and undo of Umi read it.
+# logdb is ldap.accesslog in umi.yml
+overlay		accesslog
+logdb		"cn=foobar-accesslog"
+logops		writes
+logold		"(objectClass=*)"
+logpurge	1100+00:00 1+00:00
+
+# the replicas ask this database for changes
+overlay		syncprov
+syncprov-checkpoint	50 10
+syncprov-sessionlog	100
+
+# entries that expire by themselves
+overlay		dds
+dds-max-ttl	365d
+dds-min-ttl	30m
+dds-default-ttl	1h
+dds-interval	25m
+dds-tolerance	5s
+
+# a deleted or renamed entry is deleted or renamed in "member" too
+overlay		refint
+refint_attributes	member
+refint_nothing	"cn=admin,dc=foobar"
+
+# which uid must be unique
+include		/usr/local/etc/openldap/unique.conf
+
+#######################################################################
+database	mdb
+suffix		"cn=foobar-accesslog"
+rootdn		"cn=admin,cn=foobar-accesslog"
+directory	"/var/db/openldap-data/foobar-accesslog"
+maxsize		1073741824
+
+index		default eq
+index		objectClass,entryUUID,entryCSN eq
+index		reqDN,reqStart,reqEnd,reqType,reqResult,reqEntryUUID eq
+index		reqNewRDN pres,eq
+
+#######################################################################
+database	monitor
