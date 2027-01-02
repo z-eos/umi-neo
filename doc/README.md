@@ -7,6 +7,7 @@ does not belong to one module.
 | File | What is in it |
 |---|---|
 | **ldap/** | **how the LDAP server is set up, and why** |
+| [ldap/tree.md](ldap/tree.md) | diagrams: what is where in LDAP, and what names what |
 | [ldap/access.md](ldap/access.md) | who may read and change what |
 | [ldap/replication.md](ldap/replication.md) | what a replica receives, and how to load it anew |
 | [ldap/unique.md](ldap/unique.md) | which uid must be unique |
@@ -20,7 +21,6 @@ does not belong to one module.
 | [examples/slapd.conf.mta](examples/slapd.conf.mta) | slapd.conf of an MTA |
 | [examples/reload-replica.sh](examples/reload-replica.sh) | replaces a damaged database of a replica |
 | **others** | |
-| [model-ldap-objects.gv](model-ldap-objects.gv) | graph of the LDAP objects; `sh do` makes a PDF of it |
 | [nonadmin-ui.yml](nonadmin-ui.yml) | draft of a page for users who are not admins |
 
 ## Names used here
