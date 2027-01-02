@@ -699,8 +699,9 @@ sub version ($self) {
 
 Generate passwords, change the password of an account (pwd_chg_dn), or
 compare one with the stored hash (pwd_vrf). A password of one's own
-choice (alg-userdefined) is for the roles admin and coadmin only. A page
-with a password is not to be cached.
+choice (alg-userdefined) is for the roles admin and coadmin only. If LDAP
+refuses a new password, only the error is shown. A page with a password is
+not to be cached.
 
 =cut
 
@@ -821,12 +822,11 @@ sub pwdgen ($self) {
 	  $mesg = $ldap->modify( $par->{pwd_chg_dn}, [ replace => [ 'userPassword' => $pwdgen->{ssha}, ], ] );
 	  $self->h_log($mesg );
 	  # $self->h_log( $self->{app}->h_ldap_err($mesg, undef) ) if $mesg->code;
-	  $self->stash({debug =>
-			{ $mesg->{status} => [ $mesg->{message},
-					       Umi::Html->fmt('new password: <span class="badge text-bg-secondary user-select-all">%s</span>',
-						       $pwdgen->{clear}),
-					       $qr->{html} ]
-			}});
+	  # the password only if it is saved: the old one is still valid otherwise
+	  my @new = $mesg->{status} ne 'ok' ? ()
+	    : ( Umi::Html->fmt('new password: <span class="badge text-bg-secondary user-select-all">%s</span>',
+			       $pwdgen->{clear}), $qr->{html} );
+	  $self->stash({debug => { $mesg->{status} => [ $mesg->{message}, @new ] }});
 	}
       } else {
 	my $badge = '<span class="badge text-bg-secondary user-select-all">%s</span>';
