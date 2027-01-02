@@ -19,21 +19,22 @@ same uid. No other group gives rights in LDAP.
 "Via Umi" means: from the address of the Umi host. slapd can not see which
 program is connected, so every program on that host counts as Umi.
 
-| | admin | coadmin | hr | user |
+| | admin | coadmin | hr, writes via Umi only | user |
 |---|---|---|---|---|
 | Admins and their service accounts | everything | read, no hashes | read, no hashes | [other people](#other-people) |
 | Coadmins and theirs | everything | change | read, no hashes | [other people](#other-people) |
-| Everybody else in ou=People | everything | change | read, hashes too; via Umi: change | [other people](#other-people) |
+| Everybody else: root accounts | everything | change | read, no hashes; [add, modify](#hr) | [other people](#other-people) |
+| Everybody else: service accounts | everything | change | read, no hashes | [other people](#other-people) |
 | Roles, groups in ou=group,ou=system | everything | read | read | read |
 | The rest of ou=system | everything | read, no hashes | nothing | nothing |
-| Projects | everything | change | read; via Umi: change | read |
+| Projects | everything | change | read, add, modify | read |
 | Groups, organizations | everything | change | read | read |
-| PGP keys | everything | change | read; via Umi: change | read; via Umi: change |
+| PGP keys | everything | change | change | read; via Umi: change |
 | Map `mailer` of an MTA | everything | read | read | nothing |
 | DHCP, RADIUS, machines, netgroups, OpenVPN servers, the rest of Sendmail, all other branches | everything | change | read | nothing |
 | Access log, cn=monitor | everything | nothing | nothing | nothing |
 
-"Change" includes create and delete. "Hashes" are `userPassword`, and
+"Change" is add, modify, rename and delete. "Hashes" are `userPassword`, and
 `umiUserBackup`, which has them in it.
 
 - No other rule limits an admin, from any address. [slapo-unique](unique.md)
@@ -42,6 +43,22 @@ program is connected, so every program on that host counts as Umi.
   [whose accounts a replica gets](replication.md#what-a-replica-receives).
 - Without a login nothing can be read, from localhost neither.
 - The configuration of slapd is a file. No role can change it through LDAP.
+
+## hr
+
+hr adds and modifies root accounts and projects. What hr may read, it reads
+without secrets: `userPassword`, `umiUserBackup`, `userPKCS12` and those of
+DHCP, RADIUS and Asterisk. For its own account hr is a [user](#the-own-account).
+
+hr can not:
+- delete or rename a person or a project
+- add or modify service accounts of others
+- set a password or an SSH key (`sshPublicKey`, `grayPublicKey`) in the account
+  of another person: with it hr could log in as that person. An admin or a
+  coadmin does it
+
+slapd checks single attributes only when an entry is modified. So hr can still
+add a new root account with a password or a key in it.
 
 ## The own account
 
@@ -54,8 +71,7 @@ A user:
 A service account changes its own password via Umi or from the Roundcube hosts.
 
 802.1X accounts (`dot1x-eap-*`) are an exception: their owner can neither
-create them nor change their passwords. hr, via Umi, can change and block
-them, but not create or delete them. Only admins and coadmins can do all.
+create them nor change their passwords. Only admins and coadmins can.
 
 Nobody but an admin can create a service account with the uid of the root
 account of somebody else.
