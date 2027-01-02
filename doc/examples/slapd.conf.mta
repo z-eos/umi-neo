@@ -1,0 +1,66 @@
+# slapd.conf of an MTA: a replica of dc=foobar that reads what its
+# object uid=repl-MTA-ID-XXX,ou=repl,ou=system,dc=foobar allows.
+# To be replaced: foobar, MASTER, MTA-ID-XXX, PASSWORD-IN-CLEAR. Owner
+# root:ldap, mode 640. If a program has to read password hashes, or another
+# host asks this slapd, add it to the access rules.
+pidfile		/var/run/openldap/slapd.pid
+argsfile	/var/run/openldap/slapd.args
+loglevel	stats sync
+
+modulepath	/usr/local/libexec/openldap
+moduleload	back_mdb
+
+# the same files in the same order as on the master
+include		/usr/local/etc/openldap/schema/core.schema
+include		/usr/local/etc/openldap/schema/cosine.schema
+include		/usr/local/etc/openldap/schema/inetorgperson.schema
+include		/usr/local/etc/openldap/schema/nis.schema
+include		/usr/local/etc/openldap/schema/openldap.schema
+include		/usr/local/etc/openldap/schema/misc.schema
+include		/usr/local/etc/openldap/schema/ldapns.schema
+include		/usr/local/etc/openldap/schema/gray.schema
+include		/usr/local/etc/openldap/schema/asterisk.schema
+include		/usr/local/etc/openldap/schema/sendmail.schema
+include		/usr/local/etc/openldap/schema/mailutils.schema
+include		/usr/local/etc/openldap/schema/umi.schema
+include		/usr/local/etc/openldap/schema/dhcp.schema
+include		/usr/local/etc/openldap/schema/freeradius.schema
+include		/usr/local/etc/openldap/schema/freeradiusclient.schema
+include		/usr/local/etc/openldap/schema/openssh-lpk_openldap.schema
+include		/usr/local/etc/openldap/schema/ldap2dns.schema
+
+sizelimit	unlimited
+
+# passwords: only to log in
+access to attrs=userPassword
+	by anonymous auth
+	by * none
+
+# the programs of this host read everything else
+access to *
+	by peername.ip="127.0.0.1" read
+	by peername.path="/var/run/openldap/ldapi" read
+	by * none
+
+database	mdb
+suffix		"dc=foobar"
+rootdn		"cn=admin,dc=foobar"
+directory	"/var/db/openldap-data/foobar"
+maxsize		1073741824
+
+index		objectClass,entryUUID,entryCSN eq
+index		uid,cn pres,eq,sub
+index		uidNumber,gidNumber,memberUid eq
+index		authorizedService eq,sub
+index		sendmailMTACluster,sendmailMTAHost,sendmailMTAMapName,sendmailMTAKey eq
+
+syncrepl rid=001
+	provider=ldap://MASTER
+	type=refreshAndPersist
+	retry="60 +"
+	searchbase="dc=foobar"
+	bindmethod=simple
+	binddn="uid=repl-MTA-ID-XXX,ou=repl,ou=system,dc=foobar"
+	credentials=PASSWORD-IN-CLEAR
+# who tries to write here is sent to the master
+updateref	ldap://MASTER

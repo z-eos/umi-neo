@@ -1161,6 +1161,11 @@ ldap:
       # Object classes of a new sudo rule.
       # see: sudoRole in sudoers.ldap(5)
       objectClass: STRING :array sudoRole
+    mta:
+      # LDAP base for the maps of the MTAs, ou=Sendmail. The domains in the
+      # map mailer of each MTA are offered for new services. Needed only if
+      # you use them.
+      base: STRING
     org:
       # LDAP base for organizations.
       base: STRING
@@ -1267,7 +1272,8 @@ tool:
         description: STRING
     # The chart of the DNS records.
     chart:
-      # Type of chart, as pie, doughnut, bar. It is a type of Chart.js.
+      # Type of the chart: a series type of ECharts. The page is made for
+      # pie, which has a hole in the middle; doughnut and bar draw nothing.
       type: STRING pie
       # Number of domains in the chart, the largest ones.
       top_number: NUMBER 15
@@ -1422,6 +1428,9 @@ ui:
         warn: STRING triangle-exclamation
         error: STRING circle-exclamation
         debug: STRING circle-info
+    profile:
+      # Profiles on one page of a list of profiles.
+      pagination_size: NUMBER 20
     search:
       # Entries on one page of a search result.
       pagination_size: NUMBER 120

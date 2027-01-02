@@ -30,9 +30,10 @@
   </div>
 % }
 
-% my %ca = ( 'ok' => 'fa-link text-success', 'not ok' => 'fa-link-slash text-danger', unknown => 'fa-question text-secondary' );
+% my %ca = ( 'ok' => 'fa-circle-check text-success', 'not ok' => 'fa-circle-xmark text-danger', unknown => 'fa-circle-question text-secondary' );
 % my @fields = ( '№', 'FName', 'LName', 'Certificate CN', 'Not before', 'Not after', 'CA', 'Days left', 'State', 'VPN server', 'Device', 'Tunnel IP' );
 % my $a_class = 'link-body-emphasis link-underline-opacity-25 link-underline-opacity-75-hover';
+<!-- see 'umi-config help ldap.object.ovpn.expire_soon' for the days left that are yellow -->
 <div class="table-responsive">
   <table id="dataTableToDraw" class="table table-sm table-hover">
     % foreach my $tag (qw( thead tfoot )) {

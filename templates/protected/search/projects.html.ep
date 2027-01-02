@@ -38,6 +38,7 @@
 </div>
 
 %# vh-100 is important, without it dropwown are not shown for collapsed rows
+<!-- see 'umi-config help ldap.object.project.role' for icons and titles of the roles -->
 <div id="searchresult" class="container-fluid vh-100">
   % my ($col, $cn, $ct, $mn, $mt, $v);
   % for my $en (sort(keys(%$entries))) {

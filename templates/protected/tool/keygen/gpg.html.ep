@@ -10,6 +10,7 @@
   %= csrf_field
   <div class="input-group mb-3">
     <span class="input-group-text">Key Type</span>
+    <!-- see 'umi-config help tool.gpg.key_type' for the type selected first -->
     %= select_field key_type => [ sort { ( $b eq app->{cfg}->{tool}->{gpg}->{key_type} ) <=> ( $a eq app->{cfg}->{tool}->{gpg}->{key_type} ) } 'eddsa', 'RSA' ], id => 'key_type', class => 'form-select'
   </div>
 

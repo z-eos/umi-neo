@@ -3,46 +3,13 @@
 %# than a URL can be
 
 % my $found = stash('search_found');
-% my ($page, $pages) = ( $found->{page} // 1, $found->{pages} // 1 );
-% if ( $pages > 1 ) {
-  % my @near = grep { $_ >= 1 && $_ <= $pages } $page - 2 .. $page + 2;
-  %# a square as wide as the number of the last page, invisible here: a float
-  %# gives the width but no height, ratio makes the height equal to the width
-  % my $square = begin
-    <span class="float-start fs-6 lh-1 invisible" aria-hidden="true"><%= '0' x ( length($pages) > 2 ? length $pages : 2 ) %></span>
-    <span class="d-block ratio ratio-1x1"><span class="d-flex align-items-center justify-content-center"><%= shift %></span></span>
-  % end
-  % my $link = begin
-    % my ($n, $text, $title, $class) = @_;
-    <li class="page-item <%= $class // '' %>"<%== ' aria-current="page"' if ($class // '') eq 'active' %>>
-      <button type="submit" class="page-link p-1" name="page" value="<%= $n %>" title="<%= $title %>"<%== ' disabled' if ($class // '') eq 'disabled' %>><%= $square->($text) %></button>
-    </li>
-  % end
-  % my $icon = begin
-    <i class="fa-solid <%= shift %>"></i>
-  % end
+% if ( ( $found->{pages} // 1 ) > 1 ) {
   %= form_for $search_again->{path} => (method => 'POST', class => 'injectable-form') => begin
     %= csrf_field
     % my @f = @{$search_again->{fields}};
     % while ( my ($name, $value) = splice @f, 0, 2 ) {
       <input type="hidden" name="<%= $name %>" value="<%= $value %>">
     % }
-    <nav aria-label="pages of the search result">
-      <ul class="pagination pagination-sm mb-2">
-	%= $link->( 1, $icon->('fa-angles-left'), 'first page', $page == 1 ? 'disabled' : '' )
-	%= $link->( $page - 1, $icon->('fa-angle-left'), 'previous page', $page == 1 ? 'disabled' : '' )
-	% if ( $near[0] > 1 ) {
-	  <li class="page-item disabled"><span class="page-link p-1"><%= $square->("\x{2026}") %></span></li>
-	% }
-	% for my $n (@near) {
-	  %= $link->( $n, $n, "page $n", $n == $page ? 'active' : '' )
-	% }
-	% if ( $near[-1] < $pages ) {
-	  <li class="page-item disabled"><span class="page-link p-1"><%= $square->("\x{2026}") %></span></li>
-	% }
-	%= $link->( $page + 1, $icon->('fa-angle-right'), 'next page', $page == $pages ? 'disabled' : '' )
-	%= $link->( $pages, $icon->('fa-angles-right'), "last page: $pages", $page == $pages ? 'disabled' : '' )
-      </ul>
-    </nav>
+    %= include 'protected/pages', p => $found, url => undef, label => 'pages of the search result', option => 'ui.page.search.pagination_size'
   % end
 % }

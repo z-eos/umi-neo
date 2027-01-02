@@ -83,6 +83,8 @@
 % end
 
 %# vh-100 is important, without it dropwown are not shown for collapsed rows
+<!-- see 'umi-config help ui.page.search.attr.break' for attributes broken at any character -->
+<!-- see 'umi-config help ui.page.search.attr.wrap' for attributes wrapped between words -->
 <div id="searchresult" class="container-fluid px-0 pb-3">
 
   % my ($cn, $ct, $mn, $mt);

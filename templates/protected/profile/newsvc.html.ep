@@ -20,6 +20,7 @@
     %           app->{cfg}->{ldap}->{authorizedService}->{$_}->{disabled} == 1 );
     % push @{$options}, [app->{cfg}->{ldap}->{authorizedService}->{$_}->{descr} => $_] if !app->{cfg}->{ldap}->{authorizedService}->{$_}->{disabled};
   % }
+  <!-- see 'umi-config help ldap.authorizedService' for services and the fields of each -->
   <div id="authorizedServiceDiv" class="input-group my-3">
     %= label_for authorizedService => 'Service', class => 'input-group-text fw-bold text-end text-uppercase'
     %### document.addEventListener script at the bottom of the page, serves onchange events
@@ -39,6 +40,7 @@
   %   sshKeyFile => 'ssh-acc', sshKeyText => 'ssh-acc',
   %   map { $_ => 'ovpn' } qw(umiOvpnAddDevOS umiOvpnAddDevType umiOvpnCfgIfconfigPush)
   % );
+  <!-- see 'umi-config help ui.form_fields' for types, titles and placeholders of the fields -->
   % foreach my $fld (sort(keys(%$f))) {
     % my $fld_label = $fld =~ s/^umiOvpn(?:Cfg|Add)//r;
     % my @title = length( $fields->{$fld}->{title} // '' ) ? ( title => $fields->{$fld}->{title} ) : ();

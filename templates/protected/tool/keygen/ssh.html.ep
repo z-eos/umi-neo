@@ -28,6 +28,7 @@
       %    ];
       % my $first = app->{cfg}->{tool}->{ssh}->{key_type};
       % $options = [ sort { ( $b->[1] eq $first ) <=> ( $a->[1] eq $first ) } @$options ];
+      <!-- see 'umi-config help tool.ssh.key_type' for the type selected first -->
       %= select_field key_type => $options, id => 'keyType', class => 'custom-select form-control', onchange => 'toggleInputField()'
     </div>
   </div>
@@ -58,7 +59,7 @@
 <hr>
 
 % my $key = stash('key');
-% if (defined $key && %$key && !exists $key->{ssh}->{debug}->{error}) {
+% if (defined $key && length($key->{ssh}->{private} // '')) {
   <h3 class="my-3">
     Your Stuff
   <small class="text-muted"><i>(<%= session->{user_obj}->{gecos} // session->{user_obj}->{givenname} . ' ' . session->{user_obj}->{sn} %> &lt;<%= session->{user_obj}->{mail} %>&gt;)</i></small>

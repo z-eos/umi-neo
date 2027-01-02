@@ -5,6 +5,7 @@ package Umi::Controller::Protected;
 use Mojo::Base 'Mojolicious::Controller', -signatures;
 
 use Umi::Html;
+use Umi::Page qw( page by_text );
 use Umi::QRText qw( qr_text );
 use Mojo::Util qw(b64_encode dumper trim);
 use Mojo::JSON qw(decode_json encode_json to_json);
@@ -665,8 +666,8 @@ sub version ($self) {
   my $git_log_cmd = q{git log --pretty=format:'%H%x1f%an%x1f%ad%x1f%s%x1e' --date=short --max-count=20};
   my $debug = {};
 
-  open my $log_fh, '-|', $git_log_cmd ||
-    $debug->{ 'error' => [ "Failed to run git log: $!" ] };
+  open my $log_fh, '-|', $git_log_cmd
+    or $debug->{error} = [ "Failed to run git log: $!" ];
 
   my $git;
   if ( ! exists $debug->{error} ) {
@@ -698,8 +699,9 @@ sub version ($self) {
 
 Generate passwords, change the password of an account (pwd_chg_dn), or
 compare one with the stored hash (pwd_vrf). A password of one's own
-choice (alg-userdefined) is for the roles admin and coadmin only. A page
-with a password is not to be cached.
+choice (alg-userdefined) is for the roles admin and coadmin only. If LDAP
+refuses a new password, only the error is shown. A page with a password is
+not to be cached.
 
 =cut
 
@@ -820,12 +822,11 @@ sub pwdgen ($self) {
 	  $mesg = $ldap->modify( $par->{pwd_chg_dn}, [ replace => [ 'userPassword' => $pwdgen->{ssha}, ], ] );
 	  $self->h_log($mesg );
 	  # $self->h_log( $self->{app}->h_ldap_err($mesg, undef) ) if $mesg->code;
-	  $self->stash({debug =>
-			{ $mesg->{status} => [ $mesg->{message},
-					       Umi::Html->fmt('new password: <span class="badge text-bg-secondary user-select-all">%s</span>',
-						       $pwdgen->{clear}),
-					       $qr->{html} ]
-			}});
+	  # the password only if it is saved: the old one is still valid otherwise
+	  my @new = $mesg->{status} ne 'ok' ? ()
+	    : ( Umi::Html->fmt('new password: <span class="badge text-bg-secondary user-select-all">%s</span>',
+			       $pwdgen->{clear}), $qr->{html} );
+	  $self->stash({debug => { $mesg->{status} => [ $mesg->{message}, @new ] }});
 	}
       } else {
 	my $badge = '<span class="badge text-bg-secondary user-select-all">%s</span>';
@@ -918,7 +919,7 @@ sub keygen_ssh ($self) {
   $self->stash(kg_ssh_params => $p);
 
   my $k = $self->h_keygen_ssh($p);
-  $self->stash(debug => $k->{debug});
+  $self->stash(debug => { error => $k->{error} }) if $k->{error};
 
   # $self->h_log($k);
   return $self->render(template => 'protected/tool/keygen/ssh',
@@ -1215,7 +1216,7 @@ sub modify ($self) {
 
 =head1 profile
 
-  GET  /profile[/:uid]   POST /profile (uid)
+  GET  /profile[/:uid][?page=N]   POST /profile (uid)
   GET  /audit/users/*
 
 Profiles of root accounts, as a page or, with C<as_json=yes>, as JSON.
@@ -1233,8 +1234,12 @@ givenName and sn, or its mail), projects (PROJECT:ROLE for each team
 cn=ROLE,ou=teams,cn=PROJECT it is in) and modifiersName; for admin,
 coadmin and hr also its groups and the servers of its netgroups.
 
-All of it comes from a fixed number of searches, whatever the number
-of root accounts, made with the logged-in user's credentials; nothing
+The page shows ui.page.profile.pagination_size profiles, in the order of
+last and first names; I<page> is the number of the page, 1 by default.
+Of the others only the names are read. JSON has all of them.
+
+For JSON and the audit all of it comes from a fixed number of searches,
+whatever the number of root accounts. All searches are made with the logged-in user's credentials; nothing
 is cached, so each user sees what their own LDAP access allows.
 
 =cut
@@ -1289,19 +1294,36 @@ sub profile ($self) {
     if $reqpath =~ /^\/audit\/.*$/;
 
   # $self->{app}->h_log( $search_arg);
-  my $search = $ldap->search( $search_arg );
+  # the page: names of all first, then the entries to be shown
+  my $as_json = ( $p->{as_json} // '' ) eq 'yes';
+  my $paged   = ! $as_json && $reqpath !~ /^\/audit\//;
+  my ( $pages, @shown, $incomplete );
+  my $search = $ldap->search( $paged ? { %$search_arg, attrs => [qw( sn givenName uid )] } : $search_arg );
   $self->{app}->h_log( $self->{app}->h_ldap_err($search, $search_arg) ) if $search->code;
-  my $profiled_user = $search->as_struct;
+  my $profiled_user = {};
+  if ($paged) {
+    $incomplete = $search->code && $search->code != LDAP_NO_SUCH_OBJECT;
+    my @all  = by_text( sub ($e) { map { $self->h_decode_text( $e->get_value($_) // '' ) } qw( sn givenName uid ) }, $search->sorted );
+    my $size = $self->{app}->{cfg}->{ui}->{page}->{profile}->{pagination_size};
+    $pages   = page( scalar @all, $size > 0 ? $size : 20, $self->param('page') );
+    @shown   = map { $_->dn } @all[ $pages->{first} .. $pages->{last} ];
+    # all are sent before the first answer is waited for
+    my @m    = map { $ldap->search({ base => $_, scope => 'base' }) } @shown;
+    $profiled_user = { %$profiled_user, %{ $_->as_struct } } foreach @m;
+    @shown   = grep { exists $profiled_user->{$_} } @shown;	# not deleted meanwhile
+  } else {
+    $profiled_user = $search->as_struct;
+  }
   # $self->h_log($profiled_user);
 
   # Everything else comes from a few searches for all the root accounts
-  # at once (one root account: the same searches narrowed to it), and is
-  # matched to each root account here. Nothing is cached across users:
+  # at once (one root account or a page: the same searches narrowed to
+  # it), and is matched to each root account here. Nothing is cached across users:
   # each user gets what their own LDAP access allows.
   my $cf    = $self->{app}->{cfg}->{ldap};
   my @roots = keys %$profiled_user;
   my $bulk  = @roots > 1;
-  my $one   = $bulk ? undef : $roots[0];
+  my $narrow = $paged || ! $bulk;	# ask for these root accounts only
   my ( $groups, $modifiersname, $pgp, $projects, $server_alive, $servers_alive_list, $servers, $service );
 
   # search; "no such object" is an empty answer, not an error
@@ -1319,8 +1341,10 @@ sub profile ($self) {
   my %uid = map { ($_ => exists $profiled_user->{$_}->{uid} ? $profiled_user->{$_}->{uid}->[0] // '' : '') } @roots;
   my %roots_of;
   push @{$roots_of{$uid{$_}}}, $_ foreach @roots;
-  my $uid_filter = sub ($attr) {
-    $bulk ? "($attr=*)" : sprintf('(%s=%s)', $attr, escape_filter_value($uid{$one}));
+  my $any = sub (@f) { @f > 1 ? '(|' . join('', @f) . ')' : $f[0] };
+  my $uid_filter = sub ($attr, $format = '%s') {
+    return "($attr=*)" unless $narrow;
+    return $any->( map { "($attr=" . sprintf($format, escape_filter_value($_)) . ')' } sort keys %roots_of );
   };
 
   ### MODIFIERSNAME: gecos and uid of who last modified each root account
@@ -1345,8 +1369,7 @@ sub profile ($self) {
 
     ### SERVERS: hosts of the netgroups each root account is in
     my $ng = $find->({ base => 'ou=access,' . $cf->{object}->{netgroup}->{base},
-		       filter => $bulk ? '(nisNetgroupTriple=*)'
-		       : sprintf('(nisNetgroupTriple=*,%s,*)', escape_filter_value($uid{$one})),
+		       filter => $uid_filter->('nisNetgroupTriple', '*,%s,*'),
 		       attrs => ['nisNetgroupTriple'] })->as_struct;
     my %names;
     foreach my $e (values %$ng) {
@@ -1384,9 +1407,13 @@ sub profile ($self) {
   my %root = map { ($norm->($_) => $_) } @roots;
   my %branch;			# branch DN => { root, svc, dn, obj }
   if (@roots) {
-    my $sm = $find->({ base => $bulk ? $cf->{object}->{acc_root}->{base} : $one, scope => 'sub',
-		       filter => '(authorizedService=*)', attrs => ['*'] });
-    foreach my $e ($sm->entries) {
+    my @arg = map { { base => $_, scope => 'sub', filter => '(authorizedService=*)', attrs => ['*'] } }
+      $narrow ? sort @roots : $cf->{object}->{acc_root}->{base};
+    my @m = map { $ldap->search($_) } @arg;
+    foreach ( 0 .. $#m ) {
+      $self->h_log( $self->{app}->h_ldap_err($m[$_], $arg[$_]) ) if $m[$_]->code && $m[$_]->code != LDAP_NO_SUCH_OBJECT;
+    }
+    foreach my $e ( map { $_->entries } @m ) {
       # walk up to the service branch: the ancestor right under a root account
       my ($dn, $child, $up) = ($e->dn, $e->dn, $parent->($e->dn));
       ($child, $up) = ($up, $parent->($up)) while defined $up && ! exists $root{$norm->($up)};
@@ -1420,15 +1447,17 @@ sub profile ($self) {
     ($_ => [ $gn, $sn, $mail ])
   } @roots;
   my $pgp_filter;
-  if ($bulk) {
+  if (! $narrow) {
     $pgp_filter = '(pgpUserID=*)';
-  } elsif (@roots) {
-    my ($gn, $sn, $mail) = @{$who{$one}};
+  } else {
     my @or;
-    push @or, sprintf('(&(pgpUserID=*%s*)(pgpUserID=*%s*))', escape_filter_value($gn), escape_filter_value($sn))
-      if defined $gn && defined $sn;
-    push @or, sprintf('(pgpUserID=*%s*)', escape_filter_value($mail)) if defined $mail;
-    $pgp_filter = '(|' . join('', @or) . ')' if @or;
+    foreach (sort @roots) {
+      my ($gn, $sn, $mail) = @{$who{$_}};
+      push @or, sprintf('(&(pgpUserID=*%s*)(pgpUserID=*%s*))', escape_filter_value($gn), escape_filter_value($sn))
+	if defined $gn && defined $sn;
+      push @or, sprintf('(pgpUserID=*%s*)', escape_filter_value($mail)) if defined $mail;
+    }
+    $pgp_filter = $any->(@or) if @or;
   }
   if ($pgp_filter) {
     my $keys = $find->({ base => $cf->{object}->{pgp}->{base}, filter => $pgp_filter,
@@ -1477,6 +1506,15 @@ sub profile ($self) {
 
   $self->stash(
 	       profiled_user => $profiled_user,
+	       shown => \@shown,
+	       pages => $pages,
+	       # the list again, for the page links
+	       page_url => sub ($n) {
+		 my $url = $self->url_for('/profile')->query(page => $n);
+		 push @{$url->path->parts}, $uid if $uid ne '';	# as typed, may have any characters
+		 return $url;
+	       },
+	       incomplete => $incomplete,
 	       groups => $groups,
 	       pgp => $pgp,
 	       servers => $servers,
@@ -1488,7 +1526,7 @@ sub profile ($self) {
 	       modifiersname => $modifiersname,
 	      );
 
-  if ( exists $p->{as_json} && $p->{as_json} eq 'yes' ) {
+  if ($as_json) {
     return $self->render(json => $data);
   } else {
     my $template = $reqpath =~ /^\/audit\/.*/ ? 'protected/audit/users' : 'protected/profile';
@@ -2418,6 +2456,9 @@ sub onboarding ($self) {
     $self->stash( debug => { error => [ 'The keys could not be made. Nothing is changed, your password is the same.', @key_err ] } );
     return $self->render(template => 'protected/profile/onboarding');
   }
+
+  # the keys are good, but a file with one may have stayed
+  push @{$debug{error}}, @{$k_ssh->{error}} if $k_ssh->{error};
 
   $self->stash( is_submited => 1 );
   # private keys and passwords: for this page view only

@@ -221,6 +221,16 @@ subtest 'hash and verify' => sub {
   is scalar( ( $a->h_pwd_check(writes()->[0]->[2]->{changes}->[1]->[1], $clear) )[0] ), 1, 'the password shown is the one stored';
 };
 
+subtest 'LDAP refuses the new password (B128)' => sub {
+  my %own = ( pwd_alg => 'alg-userdefined', pwd_userdefined => 'Own-1', pwd_chg_dn => "uid=boss,$P" );
+  $S->{mod_fail} = qr/^uid=boss,/;
+  submit('/tool/pwdgen', %own)->element_exists('#debug-error', 'the error')
+    ->content_unlike(qr/new password: /, 'no password')->element_exists_not('#debug-error img, #debug-error .user-select-all', '... no QR code');
+  $S->{mod_fail} = undef;
+  submit('/tool/pwdgen', %own)->text_like('#debug-ok .user-select-all' => qr/^Own-1$/, 'saved: shown')
+    ->element_exists('#debug-ok img', '... with a QR code');
+};
+
 subtest 'USERDEFINED by role' => sub {
   my %own = ( pwd_alg => 'alg-userdefined', pwd_userdefined => 'Own-1' );
   $S->{calls} = [];

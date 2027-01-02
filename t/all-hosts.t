@@ -60,6 +60,43 @@ subtest 'errors are not cached' => sub {
   ok !defined $chi->get('all_hosts'), 'partial result not cached';
 };
 
+subtest 'mail domains from the map mailer (B126)' => sub {
+  my $M   = 'ou=Sendmail,dc=example,dc=org';
+  my $cfg = $t->app->cfg->{ldap}->{object};
+  my $hosts = sub (%o) {
+    $chi->remove('all_hosts');
+    my $l = ldap();
+    $S->{$_} = $o{$_} foreach grep { $_ ne 'map' } keys %o;
+    $S->{tree}->{$M} = $o{map} if $o{map};
+    my ($h, $err) = $l->all_hosts;
+    return ( $h, $err );
+  };
+  my $key = sub ($mta, @k) { [ "sendmailMTAKey=$k[0],sendmailMTAMapName=mailer,ou=$mta,$M", { sendmailMTAKey => @k > 1 ? [ @k ] : $k[0] } ] };
+
+  my ($h, $err) = $hosts->( map => [ $key->('a', 'Mail.org'), $key->('b', 'mail.org'), $key->('b', 'two.org', 'three.org'), $key->('b', '.sub.org'), $key->('b', 'local') ] );
+  is_deeply $h, [ qw( b.org example.org mail.org h1 h2 h3.example.org three.org two.org z.example.org ) ], 'of every MTA; only names of domains';
+  ok ! $err, 'no error';
+  my ($s) = grep { $_->[0] eq 'search' && $_->[1] eq $M } @{$S->{calls}};
+  is_deeply [ @$s[2, 3] ], [ '(&(sendmailMTAMapName=mailer)(sendmailMTAKey=*))', 'sub' ], 'the keys of the maps mailer only';
+
+  # nothing there: the list as without it, no error, and cached
+  foreach ( [ 'no map, or an empty one' ], [ 'no ou=Sendmail', no_such => qr/^ou=Sendmail,/ ] ) {
+    my ($what, %o) = @$_;
+    ($h, $err) = $hosts->(%o);
+    is_deeply [ $h, $err ], [ $list, undef ], $what;
+    ok $chi->get('all_hosts'), '... cached';
+  }
+  foreach my $mta ( undef, {}, { base => '' } ) {
+    local $cfg->{mta} = $mta;
+    ($h, $err) = $hosts->();
+    is_deeply [ $h, $err ], [ $list, undef ], 'no ldap.object.mta.base';
+    ok ! ( grep { $_->[0] eq 'search' && ( $_->[1] // '' ) =~ /Sendmail/ } @{$S->{calls}} ), '... not searched';
+  }
+  ($h, $err) = $hosts->( fail => qr/^ou=Sendmail,/ );
+  is scalar @{ $err // [] }, 1, 'another error is reported';
+  ok ! $chi->get('all_hosts'), '... and not cached';
+};
+
 subtest 'old cache format' => sub {
   $chi->set(all_hosts => [ 'stale' ]);
   is_deeply scalar ldap()->all_hosts('frequencies')->[0], $freq, 'a cached list is rebuilt';

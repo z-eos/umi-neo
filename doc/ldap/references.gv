@@ -1,0 +1,114 @@
+// which attribute names which other entry. tree.md says how to make
+// the pictures. Colours are for the light theme, dark.sed changes them.
+digraph ldap {
+	rankdir=LR; bgcolor="#ffffff";
+	nodesep=.22; ranksep=1.1; fontname="DejaVu Sans,Verdana,sans-serif";
+	labelloc=t; labeljust=l; fontcolor="#212529"; fontsize=15;
+	label="Which attribute names which other entry";
+	node [shape=plain, fontname="DejaVu Sans,Verdana,sans-serif", fontsize=12]; edge [fontname="DejaVu Sans,Verdana,sans-serif"];
+repl [ label=<
+<TABLE BORDER="1" COLOR="#997404" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#997404"><B>uid=repl-XXX   replica</B></FONT></TD></TR>
+  <TR><TD PORT="s" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">seeAlso</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  DN of a branch, or of a map mailer</FONT></TD></TR>
+  <TR><TD PORT="a" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">authorizedService</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  SERVICE or SERVICE@DOMAIN</FONT></TD></TR>
+</TABLE>> ];
+roles [ label=<
+<TABLE BORDER="1" COLOR="#997404" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#997404"><B>cn=ROLE   role in Umi</B></FONT></TD></TR>
+  <TR><TD PORT="m" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">memberUid</FONT></TD></TR>
+</TABLE>> ];
+priv [ label=<
+<TABLE BORDER="1" COLOR="#997404" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#997404"><B>cn=PRIVILEGE   privilege</B></FONT></TD></TR>
+  <TR><TD PORT="m" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">memberUid</FONT></TD></TR>
+</TABLE>> ];
+team [ label=<
+<TABLE BORDER="1" COLOR="#146c43" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#146c43"><B>cn=ROLE,ou=teams,cn=PROJECT   team</B></FONT></TD></TR>
+  <TR><TD PORT="m" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">memberUid</FONT></TD></TR>
+</TABLE>> ];
+dhcpe [ label=<
+<TABLE BORDER="1" COLOR="#ca6510" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#ca6510"><B>cn=HOST,...,ou=DHCP   DHCP host</B></FONT></TD></TR>
+  <TR><TD PORT="u" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">uid</FONT></TD></TR>
+</TABLE>> ];
+sudoe [ label=<
+<TABLE BORDER="1" COLOR="#ca6510" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#ca6510"><B>cn=RULE   sudo or Sargon rule</B></FONT></TD></TR>
+  <TR><TD PORT="u" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">sudoUser, sargonUser</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  user or group</FONT></TD></TR>
+  <TR><TD PORT="h" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">sudoHost, sargonHost</FONT></TD></TR>
+</TABLE>> ];
+nge [ label=<
+<TABLE BORDER="1" COLOR="#ca6510" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#ca6510"><B>cn=NETGROUP   netgroup</B></FONT></TD></TR>
+  <TR><TD PORT="n" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">nisNetgroupTriple</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  (host,user,domain)</FONT></TD></TR>
+</TABLE>> ];
+mache [ label=<
+<TABLE BORDER="1" COLOR="#087990" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#087990"><B>cn=HOST   machine</B></FONT></TD></TR>
+  <TR><TD PORT="p" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">grayAssociatedProject</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  PROJECT:ENV</FONT></TD></TR>
+</TABLE>> ];
+root [ label=<
+<TABLE BORDER="1" COLOR="#b02a37" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#b02a37"><B>uid=USER   root account</B></FONT></TD></TR>
+  <TR><TD PORT="g" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">gidNumber</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  also blocked, guest, new</FONT></TD></TR>
+  <TR><TD PORT="o" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">o</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  DN</FONT></TD></TR>
+</TABLE>> ];
+br [ label=<
+<TABLE BORDER="1" COLOR="#b02a37" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#b02a37"><B>authorizedService=SERVICE@DOMAIN   service branch</B></FONT></TD></TR>
+  <TR><TD PORT="m" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">if SERVICE is mail</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  by DOMAIN</FONT></TD></TR>
+  <TR><TD PORT="v" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">if SERVICE is ovpn</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  by the whole name</FONT></TD></TR>
+</TABLE>> ];
+acc [ label=<
+<TABLE BORDER="1" COLOR="#b02a37" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#b02a37"><B>uid=LOGIN   service account of dot1x-eap-...</B></FONT></TD></TR>
+  <TR><TD PORT="r" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">radiusGroupName</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  DN</FONT></TD></TR>
+</TABLE>> ];
+grpe [ label=<
+<TABLE BORDER="1" COLOR="#6f42c1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#6f42c1"><B>cn=GROUP   group</B></FONT></TD></TR>
+  <TR><TD PORT="m" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">memberUid</FONT></TD></TR>
+  <TR><TD PORT="g" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">gidNumber</FONT></TD></TR>
+</TABLE>> ];
+proje [ label=<
+<TABLE BORDER="1" COLOR="#146c43" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#146c43"><B>cn=PROJECT   project</B></FONT></TD></TR>
+</TABLE>> ];
+orge [ label=<
+<TABLE BORDER="1" COLOR="#0a58ca" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#0a58ca"><B>ou=ORGANIZATION   organization</B></FONT></TD></TR>
+</TABLE>> ];
+key [ label=<
+<TABLE BORDER="1" COLOR="#0f5132" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#0f5132"><B>sendmailMTAKey=DOMAIN   key in the map mailer of an MTA</B></FONT></TD></TR>
+</TABLE>> ];
+ovpne [ label=<
+<TABLE BORDER="1" COLOR="#ca6510" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#ca6510"><B>OpenVPN server</B></FONT></TD></TR>
+  <TR><TD PORT="a" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">authorizedService</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  ovpn@DOMAIN</FONT></TD></TR>
+</TABLE>> ];
+rade [ label=<
+<TABLE BORDER="1" COLOR="#ca6510" CELLBORDER="0" CELLSPACING="0" CELLPADDING="4">
+  <TR><TD PORT="t" ALIGN="LEFT"><FONT COLOR="#ca6510"><B>cn=GROUP   RADIUS group</B></FONT></TD></TR>
+  <TR><TD PORT="m" ALIGN="LEFT"><FONT COLOR="#212529" POINT-SIZE="11">member</FONT><FONT COLOR="#6c757d" POINT-SIZE="11">  DN</FONT></TD></TR>
+</TABLE>> ];
+roles:m:e -> root:t:w [color="#997404", penwidth=1.4, arrowsize=.8 ];
+priv:m:e -> root:t:w [color="#997404", penwidth=1.4, arrowsize=.8 ];
+team:m:e -> root:t:w [color="#146c43", penwidth=1.4, arrowsize=.8 ];
+dhcpe:u:e -> root:t:w [color="#ca6510", penwidth=1.4, arrowsize=.8 ];
+sudoe:u:e -> root:t:w [color="#ca6510", penwidth=1.4, arrowsize=.8 ];
+nge:n:e -> root:t:w [color="#ca6510", penwidth=1.4, arrowsize=.8 ];
+repl:a:e -> br:t:w [color="#997404", penwidth=1.4, arrowsize=.8 ];
+repl:s:e -> key:t:w [color="#997404", penwidth=1.4, arrowsize=.8 ];
+sudoe:h:e -> mache:t:w [color="#ca6510", penwidth=1.4, arrowsize=.8 ];
+nge:n:e -> mache:t:w [color="#ca6510", penwidth=1.4, arrowsize=.8 ];
+mache:p:e -> proje:t:w [color="#087990", penwidth=1.4, arrowsize=.8 ];
+root:g:e -> grpe:g:w [color="#b02a37", penwidth=1.4, arrowsize=.8 ];
+root:o:e -> orge:t:w [color="#b02a37", penwidth=1.4, arrowsize=.8 ];
+root:t:e -> grpe:m:w [color="#6f42c1", penwidth=1.4, arrowsize=.8 ,dir=back];
+br:m:e -> key:t:w [color="#b02a37", penwidth=1.4, arrowsize=.8 ];
+br:v:e -> ovpne:a:w [color="#b02a37", penwidth=1.4, arrowsize=.8 ];
+acc:r:e -> rade:t:w [color="#b02a37", penwidth=1.4, arrowsize=.8 ];
+acc:t:e -> rade:m:w [color="#ca6510", penwidth=1.4, arrowsize=.8 ,dir=back];
+}

@@ -2,8 +2,21 @@
 
 <h3 class="fw-bold <%= app->{cfg}->{ui}->{page}->{header}->{css} %>">
   <i class="fa-regular fw-lg fa-id-card mx-2 text-success"></i>
-  User profile
+  % if ( $pages->{pages} > 1 ) {
+    User profiles: <span class="umi-text-tiny align-middle"><%= $pages->{total} %></span>
+  % } else {
+    User profile
+  % }
 </h3>
+% if ( $pages->{pages} > 1 ) {
+  <div id="profile-page" class="umi-text-xs text-secondary"><%= $pages->{from} %> to <%= $pages->{to} %>, page <%= $pages->{page} %> of <%= $pages->{pages} %></div>
+% }
+
+% if ( $incomplete ) {
+  <div id="profile-problem" class="alert alert-warning" role="alert">The list is not complete: LDAP did not give all profiles.</div>
+% }
+
+%= include 'protected/pages', p => $pages, url => $page_url, label => 'pages of the profiles', option => 'ui.page.profile.pagination_size'
 
 % use Net::LDAP::Util qw(generalizedTime_to_time);
 % use POSIX qw(strftime);
@@ -12,7 +25,7 @@
 % my ($dn, $v, %dg);
 % my $na = b('<i class="text-muted text-opacity-50">unavailable</i>');
 % my $iterator = 0;
-% foreach $dn (sort keys %$profiled_user) {
+% foreach $dn (@$shown) {
   % $v = $profiled_user->{$dn};
   %# <pre><%= dumper $v %></pre>
 
@@ -293,3 +306,5 @@
   </div>
 
 % }
+
+%= include 'protected/pages', p => $pages, url => $page_url, label => 'pages of the profiles', option => 'ui.page.profile.pagination_size'

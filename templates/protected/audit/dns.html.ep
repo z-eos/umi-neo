@@ -8,6 +8,7 @@
 %# %insts = map { $_ => 1 } @{[split /\s/, $insts_str]};
 
 %= form_for '/audit/dns/zones' => (class => "form-horizontal mb-3", method => 'GET') => begin
+  <!-- see 'umi-config help tool.dns.zones' for zones of the list -->
   <div id="zone" class="row mt-4">
     %= label_for zone => 'select dns zone', class => 'col-sm-3 fw-bold text-end text-uppercase', title => 'select dns zone'
     <div class="col-sm-9">

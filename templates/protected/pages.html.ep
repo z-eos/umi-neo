@@ -1,0 +1,51 @@
+%# -*- mode: web; eval: (follow-mode) -*-
+%# links to the pages of a list
+%#   p       see Umi::Page/page
+%#   url     sub ($n), address of page $n; undef: the links are buttons, to
+%#           be put in a form
+%#   label   what it is, for screen readers
+%#   option  its option in umi.yml, the size of a page
+
+% my ($page, $pages) = ( $p->{page} // 1, $p->{pages} // 1 );
+% if ( $pages > 1 ) {
+  % my @near = grep { $_ >= 1 && $_ <= $pages } $page - 2 .. $page + 2;
+  %# a square as wide as the number of the last page, invisible here: a float
+  %# gives the width but no height, ratio makes the height equal to the width
+  % my $square = begin
+    <span class="float-start fs-6 lh-1 invisible" aria-hidden="true"><%= '0' x ( length($pages) > 2 ? length $pages : 2 ) %></span>
+    <span class="d-block ratio ratio-1x1"><span class="d-flex align-items-center justify-content-center"><%= shift %></span></span>
+  % end
+  % my $link = begin
+    % my ($n, $text, $title, $class) = @_;
+    <li class="page-item <%= $class // '' %>"<%== ' aria-current="page"' if ($class // '') eq 'active' %>>
+      % if ( ($class // '') eq 'disabled' ) {
+	<span class="page-link p-1" title="<%= $title %>"><%= $square->($text) %></span>
+      % } elsif ( $url ) {
+	<a class="page-link p-1" href="<%= $url->($n) %>" title="<%= $title %>"><%= $square->($text) %></a>
+      % } else {
+	<button type="submit" class="page-link p-1" name="page" value="<%= $n %>" title="<%= $title %>"><%= $square->($text) %></button>
+      % }
+    </li>
+  % end
+  % my $icon = begin
+    <i class="fa-solid <%= shift %>"></i>
+  % end
+  <!-- see 'umi-config help <%= $option %>' for page size -->
+  <nav aria-label="<%= $label %>">
+    <ul class="pagination pagination-sm mb-2">
+      %= $link->( 1, $icon->('fa-angles-left'), 'first page', $page == 1 ? 'disabled' : '' )
+      %= $link->( $page - 1, $icon->('fa-angle-left'), 'previous page', $page == 1 ? 'disabled' : '' )
+      % if ( $near[0] > 1 ) {
+	<li class="page-item disabled"><span class="page-link p-1"><%= $square->("\x{2026}") %></span></li>
+      % }
+      % for my $n (@near) {
+	%= $link->( $n, $n, "page $n", $n == $page ? 'active' : '' )
+      % }
+      % if ( $near[-1] < $pages ) {
+	<li class="page-item disabled"><span class="page-link p-1"><%= $square->("\x{2026}") %></span></li>
+      % }
+      %= $link->( $page + 1, $icon->('fa-angle-right'), 'next page', $page == $pages ? 'disabled' : '' )
+      %= $link->( $pages, $icon->('fa-angles-right'), "last page: $pages", $page == $pages ? 'disabled' : '' )
+    </ul>
+  </nav>
+% }
