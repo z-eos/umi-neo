@@ -666,8 +666,8 @@ sub version ($self) {
   my $git_log_cmd = q{git log --pretty=format:'%H%x1f%an%x1f%ad%x1f%s%x1e' --date=short --max-count=20};
   my $debug = {};
 
-  open my $log_fh, '-|', $git_log_cmd ||
-    $debug->{ 'error' => [ "Failed to run git log: $!" ] };
+  open my $log_fh, '-|', $git_log_cmd
+    or $debug->{error} = [ "Failed to run git log: $!" ];
 
   my $git;
   if ( ! exists $debug->{error} ) {
@@ -919,7 +919,7 @@ sub keygen_ssh ($self) {
   $self->stash(kg_ssh_params => $p);
 
   my $k = $self->h_keygen_ssh($p);
-  $self->stash(debug => $k->{debug});
+  $self->stash(debug => { error => $k->{error} }) if $k->{error};
 
   # $self->h_log($k);
   return $self->render(template => 'protected/tool/keygen/ssh',
@@ -2456,6 +2456,9 @@ sub onboarding ($self) {
     $self->stash( debug => { error => [ 'The keys could not be made. Nothing is changed, your password is the same.', @key_err ] } );
     return $self->render(template => 'protected/profile/onboarding');
   }
+
+  # the keys are good, but a file with one may have stayed
+  push @{$debug{error}}, @{$k_ssh->{error}} if $k_ssh->{error};
 
   $self->stash( is_submited => 1 );
   # private keys and passwords: for this page view only

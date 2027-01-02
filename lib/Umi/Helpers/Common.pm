@@ -923,7 +923,7 @@ dropped; any other warning still reaches the log.
 			     txt =>  $args->{toqr},
 			     ecc =>  $args->{ecc}  || 'M',
 			     mod =>  $args->{mod}  || 1,
-			     html => $args->{html} || 1,
+			     html => $args->{html} // 1,
 			    };
 
 		  $arg->{txt} = encode 'UTF-8', $arg->{txt}; # without it non latin in QR is broken
@@ -1068,6 +1068,10 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 
 =item B<Returns>: HashRef - C<{ private =E<gt> $pvt_key, public =E<gt> $pub_key, date =E<gt> $timestamp, error =E<gt> \@errors }>
 
+No C<private> if C<ssh-keygen> fails. C<error> with C<private>: the keys
+are good, but there is something to read, as a temporary file that is not
+deleted.
+
 =back
 
 =cut
@@ -1128,7 +1132,7 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 		  $arg->{opt} = \@ssh;
 
 		  my ($stdout, $stderr);
-		  run \@ssh, '>', \$stdout, '2>', \$stderr || die "ERROR: ssh-keygen: $?";
+		  my $done = run \@ssh, '>', \$stdout, '2>', \$stderr;
 
 		  # my $obj = new POSIX::Run::Capture(argv => [ @ssh ] );
 		  # push @{$res->{error}},  $obj->errno if ! $obj->run;
@@ -1143,9 +1147,13 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
   <dd class="col-10 text-monospace"><small><pre>%s</pre></small></dd>
 </dl>',
 			    join(' ', @{$arg->{opt}}),
-			    $stderr,
-			    $stdout)
-		    if $stderr;
+			    $stderr // '',
+			    $stdout // '')
+		    if $stderr || ! $done;
+		  if ( ! $done ) {
+		    unlink $key_file, "$key_file.pub";
+		    return $res;
+		  }
 
 		  open($fh, '<', $key_file) or die "Cannot open file $key_file: $!";
 		  {
@@ -1153,7 +1161,6 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 		    $arg->{key}->{pvt} = <$fh>;
 		  }
 		  close($fh) || die "Cannot close file $key_file: $!";
-		  unlink $key_file || die "Could not unlink $key_file: $!";;
 
 		  open($fh, '<', "$key_file.pub") or die "Cannot open file $key_file.pub: $!";
 		  {
@@ -1161,7 +1168,12 @@ Generates an SSH keypair using standard C<ssh-keygen(1)>.
 		    $arg->{key}->{pub} = <$fh>;
 		  }
 		  close($fh) || die "Cannot close file $key_file.pub: $!";
-		  unlink "$key_file.pub" || die "Could not unlink $key_file.pub: $!";;
+
+		  # the keys are good, but the private one must not stay there
+		  foreach ( $key_file, "$key_file.pub" ) {
+		    push @{$res->{error}}, Umi::Html->fmt('The temporary file <code>%s</code> is not deleted: %s. Delete it by hand, it has the new key.', $_, $!)
+		      if ! unlink $_;
+		  }
 
 		  $res->{private} = $arg->{key}->{pvt};
 		  $res->{public}  = $arg->{key}->{pub};
@@ -1421,7 +1433,7 @@ Expire-Date: $app->{cfg}->{tool}->{gpg}->{expire}
 END_INPUT
 		    }
 
-		    close $fh || die "Cannot close file $tf: $!";
+		    close $fh or die "Cannot close file $tf: $!";
 
 		    #############################
 		    # GPG key generation        #
@@ -3282,7 +3294,8 @@ deleted, when L</h_branch_add_if_not_exists> created it just before
 		  $replace{'%associatedDomain%'} = $svc_attrs->{associatedDomain} if exists $svc_attrs->{associatedDomain};
 		  $replace{'%givenName%'} = $root->get_value('givenName') if $root->exists('givenName');
 		  $replace{'%sn%'} = $root->get_value('sn') if $root->exists('sn');
-		  $replace{'%sshPublicKey%'} = $p->{sshPublicKey} // [];
+		  # no key: the attribute is left out below
+		  $replace{'%sshPublicKey%'} = $p->{sshPublicKey} if length( $p->{sshPublicKey} // '' );
 		  $replace{'%mailLocalAddress%'} = $root->get_value('mail') if $root->exists('mail');
 		  $replace{'%gecos%'} = $self->h_get_value_safe( $root, 'gecos' )
 		    // join(' ', grep defined,
@@ -3351,6 +3364,8 @@ deleted, when L</h_branch_add_if_not_exists> created it just before
 			exists $replace{"%$1%"} ? $replace{"%$1%"} : $&/ge;
 		    }
 		  }
+
+		  delete $svc_attrs->{sshPublicKey} if ( $svc_attrs->{sshPublicKey} // '' ) eq '%sshPublicKey%';
 
 		  $svc_attrs->{gecos} =$self->h_translit($svc_attrs->{gecos}) if exists$svc_attrs->{gecos};
 
