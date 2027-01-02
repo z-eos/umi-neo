@@ -124,9 +124,11 @@ out:
   role          roles. Empty: all
   re            regular expression the DN has to match
 
-Besides, password needs the attribute userPassword, and profile on an
-entry of the kind other is for projects only. An unknown name in
-affinity matches nothing.
+Besides, password needs the attribute userPassword, but the roles admin
+and coadmin have it on a root account without one too: a new root account
+has no password until they set the first. And profile on an entry of the
+kind other is for projects only. An unknown name in affinity matches
+nothing.
 
 =cut
 
@@ -156,13 +158,15 @@ sub look ($e, $x) {
 sub items ($e, $kind, $menu, $x) {
   my $dn  = $e->dn;
   my $has = sub ($list, $name) { scalar grep { $_ eq $name } ref $list ? @$list : $list // () };
+  # a new root account has no password yet, somebody has to set the first one
+  my $first_pwd = $kind eq 'root' && $has->([qw( admin coadmin )], $x->{role} // '');
   return grep {
     my $i   = $menu->{$_};
     my $any = sub ($key) { ! defined $i->{$key} || ref $i->{$key} && ! @{$i->{$key}} };
     %$i && ( $any->('affinity') ? $kind ne 'history' : $has->($i->{affinity}, $kind) )
       && ( $any->('role') || $has->($i->{role}, $x->{role} // '') )
       && ( ! defined $i->{re} || $dn =~ /$i->{re}/ )
-      && ( $_ ne 'password' || $e->exists('userPassword') )
+      && ( $_ ne 'password' || $e->exists('userPassword') || $first_pwd )
       && ( $_ ne 'profile' || $kind ne 'other' || $dn =~ /^cn=[^,]+,\Q$x->{project}\E$/i );
   } sort keys %$menu;
 }

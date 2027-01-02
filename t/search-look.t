@@ -177,6 +177,28 @@ subtest 'action menu: affinity and role (B109, B110)' => sub {
   is $m->{namespace}, 'history modify', '... registry entry';
 };
 
+subtest 'password: the first one of a root account (B127)' => sub {
+  my $pwd = sub ($kind, $role, @attr) {
+    scalar Umi::SearchLook::items( Net::LDAP::Entry->new($E{$kind} // $J, objectClass => 'top', @attr), $kind,
+				   { password => { ico => 'fa-key' } }, { role => $role, project => 'ou=x' } ) };
+  is $pwd->('root', $_), 1, "no password yet: $_" foreach qw( admin coadmin );
+  is $pwd->('root', $_), 0, '... not ' . ( $_ || 'without a role' ) foreach qw( hr operator ), '';
+  is $pwd->($_, 'admin'), 0, "... nor on a $_" foreach qw( branch leaf other );
+  is $pwd->($_, 'hr', userPassword => '{SSHA}x'), 1, "with a password, $_: as before" foreach qw( root leaf );
+
+  # from the menu to the new password
+  my $N = "uid=plain,$P";
+  my $t = Test::Umi->new(ldap => sub ($S) { $S->{dir} = directory($S); delete $S->{dir}->{$N}->{userPassword} });
+  $t->post_ok('/login' => form => { username => 'co', password => 'secret' })->status_is(302);
+  my $tok = $t->get_ok('/tool/pwdgen')->tx->res->dom->at('meta[name="csrf-token"]')->{content};
+  $t->post_ok('/search/common' => form => { csrf_token => $tok, search_base_case => $N, search_filter => '(objectClass=*)', search_scope => 'base' })
+    ->element_exists(qq{button[name=pwd_chg_dn][value="$N"]}, 'coadmin: the item is there');
+  $t->post_ok('/tool/pwdgen' => form => { csrf_token => $tok, pwd_chg_dn => $N, pwd_alg => 'alg-xkcd', xk_num_words => 5 })
+    ->status_is(200)->content_like(qr/new password: /);
+  my ($m) = grep { $_->[0] eq 'modify' && $_->[1] eq $N } @{$S->{calls}};
+  is $m->[2]->{changes}->[1]->[0], 'userPassword', 'the password is written' or diag explain $m;
+};
+
 subtest 'keys of an item' => sub {
   my $e = Net::LDAP::Entry->new($J, objectClass => 'top');
   my $shown = sub ($kind, %i) { scalar Umi::SearchLook::items($e, $kind, { x => { ico => 'fa-x', %i } }, { role => 'hr', project => 'ou=x' }) };
