@@ -955,8 +955,9 @@ sub get_cert {
   ($hosts, $err) = $ldap->all_hosts([$format]);
 
 Every host and domain name in use: associatedDomain of machines,
-projects and services, hosts of netgroups, and names from the zones'
-AXFR. Each name is counted once per place it occurs.
+projects and services, hosts of netgroups, names from the zones' AXFR, and
+the domains in the map mailer of each MTA (below ldap.object.mta.base),
+if there is one. Each name is counted once per place it occurs.
 
   unique-alphabetically   (default) arrayref of names, most used
                           first, then alphabetically
@@ -1064,6 +1065,26 @@ sub all_hosts {
 	  $domains_ref = $e->get_value('associatedDomain', asref => 1);
 	  push @$domains, @$domains_ref if defined $domains_ref && $domains_ref->[0] ne 'unknown';
 	}
+      }
+    }
+
+    ###############################################
+    # collecting mail domains from the mailer map #
+    ###############################################
+    # of every MTA. No ldap.object.mta.base, no entry there, no map, or an
+    # empty one: there are no such domains, which is not an error
+    if ( length( my $mta = $self->{app}->{cfg}->{ldap}->{object}->{mta}->{base} // '' ) ) {
+      $search_arg = { base => $mta,
+		      filter => '(&(sendmailMTAMapName=mailer)(sendmailMTAKey=*))',
+		      attrs => ['sendmailMTAKey'] };
+      $mesg = $self->search( $search_arg );
+      if ( $mesg->code && $mesg->code != 32 ) {
+	$self->{app}->h_log( $self->{app}->h_ldap_err($mesg, $search_arg) );
+	push @$err, $self->{app}->h_ldap_err($mesg, $search_arg);
+      } else {
+	# a key can be other than a domain, as .example.org: all below it
+	push @$domains, map { lc } grep { /\A[\w-]+(?:\.[\w-]+)+\z/ }
+	  map { @{ $_->get_value('sendmailMTAKey', asref => 1) // [] } } $mesg->entries;
       }
     }
 

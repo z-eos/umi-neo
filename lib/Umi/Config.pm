@@ -1161,6 +1161,11 @@ ldap:
       # Object classes of a new sudo rule.
       # see: sudoRole in sudoers.ldap(5)
       objectClass: STRING :array sudoRole
+    mta:
+      # LDAP base for the maps of the MTAs, ou=Sendmail. The domains in the
+      # map mailer of each MTA are offered for new services. Needed only if
+      # you use them.
+      base: STRING
     org:
       # LDAP base for organizations.
       base: STRING

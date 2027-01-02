@@ -13,7 +13,7 @@ A domain is two objects in the branch of the MTA, and its accounts.
 1.1. create the object `sendmailMTAKey=To:NEW-MAIL-DOMAIN` in the map `access`  
 1.2. create the object `sendmailMTAKey=NEW-MAIL-DOMAIN` in the map `mailer`  
 1.3. only if they name mail domains: add a record to `unique.conf` on the master and to `slapd.conf` on the MTA  
-1.4. if Umi does not offer the domain, add it as `associatedDomain` to its project  
+1.4. if Umi does not offer the domain yet: user menu, "Purge Cache"  
 1.5. create the mail accounts in Umi; if they existed before 1.2, load the replica anew instead
 
 **2. [Remove a mail domain](#remove-a-mail-domain)**
@@ -76,9 +76,10 @@ sendmailMTAMapValue: esmtp:[x.x.x.x]
 [Check and restart](../README.md#changing-the-configuration-of-slapd) slapd
 where you changed something.
 
-**Accounts.** Create them in Umi. It offers the domains that it finds in
-projects, machines, netgroups, existing accounts and DNS. If the new one is in
-none of them, add it first as `associatedDomain` to its project.
+**Accounts.** Create them in Umi. It offers the domains of the map `mailer`, if
+`umi.yml` has `ldap.object.mta.base`, and those that it finds in projects,
+machines, netgroups, existing accounts and DNS. The list is cached: if the new
+domain is not in it yet, choose "Purge Cache" in the user menu.
 
 If the accounts existed before the two objects,
 [load the replica anew](../ldap/replication.md#loading-a-replica-anew).
